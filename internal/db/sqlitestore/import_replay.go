@@ -613,6 +613,9 @@ func importMeta(ctx context.Context, tx *sql.Tx, m *db.MetaKV, opts db.ImportOpt
 	if strings.HasPrefix(m.Key, db.IssuePublicationMetaPrefix) {
 		return nil
 	}
+	if opts.MergeProject && m.Key == db.MetaKeyInboxProjectUID {
+		return nil
+	}
 	// Always ignore the source's export_version/schema_version; ImportReplay
 	// stamps the current schema_version after the loop (recordImportSchemaVersion).
 	if m.Key == "export_version" || m.Key == "schema_version" {

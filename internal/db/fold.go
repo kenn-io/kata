@@ -123,7 +123,7 @@ func (p *FoldProjection) Apply(e FoldEvent) {
 		}
 	case "project.metadata_updated":
 		if e.ProjectUID != "" {
-			p.ProjectMetadata[e.ProjectUID] = applyCronProjectMetadataDiff(p.ProjectMetadata[e.ProjectUID], payload["diff"])
+			p.ProjectMetadata[e.ProjectUID] = applyCronProjectMetadataDiff(p.ProjectMetadata[e.ProjectUID], stripLegacyInboxRoleFromDiff(payload["diff"]))
 		}
 	case "project.author_rewritten":
 		p.applyAuthorRewritten(e, payload)
@@ -132,7 +132,7 @@ func (p *FoldProjection) Apply(e FoldEvent) {
 		return
 	case "project.federation_enabled":
 		if e.ProjectUID != "" && len(payload["metadata"]) > 0 && string(payload["metadata"]) != "null" {
-			p.ProjectMetadata[e.ProjectUID] = applyCronProjectMetadataBaseline(p.ProjectMetadata[e.ProjectUID], payload["metadata"])
+			p.ProjectMetadata[e.ProjectUID] = applyCronProjectMetadataBaseline(p.ProjectMetadata[e.ProjectUID], stripLegacyInboxRoleFromMetadata(p.ProjectMetadata[e.ProjectUID], payload["metadata"]))
 		}
 	case "claim.acquired", "claim.released", "claim.expired", "claim.force_released", "claim.violated":
 		// Claim events are federation audit records, not issue projection state.

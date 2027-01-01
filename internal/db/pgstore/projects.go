@@ -110,20 +110,37 @@ func (s *Store) createProjectWithUID(ctx context.Context, name, projectUID, acto
 	return project, event, err
 }
 
+func attachLocalInbox(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, project db.Project, err error) (db.Project, error) {
+	if err != nil {
+		return db.Project{}, err
+	}
+	inboxUID, err := db.EffectiveInboxProjectUID(ctx, q, true)
+	if err != nil {
+		return db.Project{}, mapSQLError(err, nil)
+	}
+	db.OverlayLocalInboxMetadata(&project, inboxUID)
+	return project, nil
+}
+
 // ProjectByID returns active or archived projects while hiding the system row.
 func (s *Store) ProjectByID(ctx context.Context, id int64) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, id)))
+	p, err := visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, id)))
+	return attachLocalInbox(ctx, s, p, err)
 }
 
 // ProjectByName returns only active projects.
 func (s *Store) ProjectByName(ctx context.Context, name string) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx,
+	p, err := visibleProject(scanProject(s.QueryRowContext(ctx,
 		projectSelect+` WHERE name = $1 AND deleted_at IS NULL`, name)))
+	return attachLocalInbox(ctx, s, p, err)
 }
 
 // ProjectByNameIncludingArchived returns active or archived projects.
 func (s *Store) ProjectByNameIncludingArchived(ctx context.Context, name string) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE name = $1`, name)))
+	p, err := visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE name = $1`, name)))
+	return attachLocalInbox(ctx, s, p, err)
 }
 
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
@@ -133,12 +150,14 @@ func (s *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bo
 
 // ProjectByUID returns active or archived projects by stable identity.
 func (s *Store) ProjectByUID(ctx context.Context, uid string) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
+	p, err := visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
+	return attachLocalInbox(ctx, s, p, err)
 }
 
 // ProjectByUIDTx resolves a project on the caller's transaction.
 func (s *Store) ProjectByUIDTx(ctx context.Context, tx db.Transaction, uid string) (db.Project, error) {
-	return visibleProject(scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
+	p, err := visibleProject(scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
+	return attachLocalInbox(ctx, tx, p, err)
 }
 
 // projectNameConstraint maps the unique project name to its domain error.
@@ -173,8 +192,8 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 			return db.ErrNotFound
 		}
 		if current.Name == name {
-			project = current
-			return nil
+			project, err = attachLocalInbox(ctx, tx, current, nil)
+			return err
 		}
 		project, err = scanProject(tx.QueryRowContext(ctx,
 			`UPDATE projects SET name = $1 WHERE id = $2 `+
@@ -193,11 +212,16 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			Type: "project.renamed", Actor: actor, Payload: string(payload),
 		})
-		if err == nil {
-			event = &inserted
-			changed = true
+		if err != nil {
+			return err
 		}
-		return err
+		project, err = attachLocalInbox(ctx, tx, project, nil)
+		if err != nil {
+			return err
+		}
+		event = &inserted
+		changed = true
+		return nil
 	})
 	project, err = visibleProject(project, err)
 	return project, event, changed, err
@@ -232,12 +256,17 @@ func listProjects(ctx context.Context, queryContext func(context.Context, string
 		return nil, mapSQLError(err, nil)
 	}
 	defer func() { _ = rows.Close() }()
+	inboxUID, err := db.EffectiveInboxProjectUID(ctx, s, true)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
 	var projects []db.Project
 	for rows.Next() {
 		project, err := scanProject(rows)
 		if err != nil {
 			return nil, err
 		}
+		db.OverlayLocalInboxMetadata(&project, inboxUID)
 		projects = append(projects, project)
 	}
 	if err := rows.Err(); err != nil {

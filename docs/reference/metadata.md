@@ -238,11 +238,18 @@ Content-Type: application/json
 {"actor":"example-actor","patch":{"role":"inbox"}}
 ```
 
-This patch must contain only `role`. The daemon clears any existing Inbox
-designation on other projects in the same transaction, so only one project is
-designated at a time. To clear the designation, set `role` to `null` on the
-designated project. This project role is separate from the issue-level
-`notify.*` requests read by `kata inbox`.
+This patch must contain only `role`. The daemon stores Inbox designation in
+daemon-local state and clears any existing Inbox designation on other projects
+in the same transaction, so only one project is designated at a time and
+choosing a shared federated project as your Inbox does not change any
+teammate's Inbox. To clear the designation, set `role` to `null` on the
+designated project. During a rolling upgrade, an upgraded hub still forwards
+legacy `project.metadata_updated` `role` changes from older spokes to other
+older spokes while upgraded receivers ignore them; upgrade spokes and daemons
+to stop sending `role`. If an upgraded database already holds more than one
+legacy Inbox, the daemon treats neither as designated until you designate one
+Inbox. This project role is separate from the issue-level `notify.*` requests
+read by `kata inbox`.
 
 ## CLI usage
 

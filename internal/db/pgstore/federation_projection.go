@@ -234,11 +234,15 @@ func (s *Store) insertFederationBaselineEventsTx(
 	project db.Project,
 	actor string,
 ) (db.Event, error) {
+	fedMeta, err := db.FederatedProjectMetadata(project.Metadata)
+	if err != nil {
+		return db.Event{}, fmt.Errorf("filter federation enable metadata: %w", err)
+	}
 	payload, err := json.Marshal(struct {
 		ProjectUID  string      `json:"project_uid"`
 		ProjectName string      `json:"project_name"`
 		Metadata    db.JSONBlob `json:"metadata"`
-	}{ProjectUID: project.UID, ProjectName: project.Name, Metadata: project.Metadata})
+	}{ProjectUID: project.UID, ProjectName: project.Name, Metadata: fedMeta})
 	if err != nil {
 		return db.Event{}, fmt.Errorf("marshal federation enable payload: %w", err)
 	}
@@ -1083,6 +1087,19 @@ func (s *Store) materializeFederatedProjectScopedTx(
 	}
 	if len(opts.issueScope) == 0 {
 		if metadata := projection.ProjectMetadata[m.binding.HubProjectUID]; len(metadata) > 0 {
+			var curMetadata string
+			if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1`, projectID).Scan(&curMetadata); err != nil {
+				return mapSQLError(err, nil)
+			}
+			if db.ProjectHasInboxRole(db.JSONBlob(curMetadata)) {
+				curInboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, true)
+				if err != nil {
+					return mapSQLError(err, nil)
+				}
+				if err := db.EnsureInboxProjectUIDInitializedTx(ctx, tx, curInboxUID); err != nil {
+					return mapSQLError(err, nil)
+				}
+			}
 			_, err := tx.ExecContext(ctx, `UPDATE projects SET metadata=$1,revision=revision+1
 WHERE id=$2 AND metadata IS DISTINCT FROM $1`, string(metadata), projectID)
 			return mapSQLError(err, nil)

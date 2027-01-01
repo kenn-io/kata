@@ -3,6 +3,7 @@ package pgstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -87,6 +88,12 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
 			return err
 		}
+		curInboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, true)
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		sourceHadLegacyInbox := db.ProjectHasInboxRole(source.Metadata)
+		transferInbox := curInboxUID == source.UID
 		metadataEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
 		if err != nil {
 			return err
@@ -178,9 +185,40 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, projectNameConstraint)
 			}
 		}
+		finalInboxUID := curInboxUID
+		var inboxEvent *db.Event
+		if transferInbox {
+			if err := db.SetInboxProjectUIDTx(ctx, tx, target.UID); err != nil {
+				return mapSQLError(err, nil)
+			}
+			finalInboxUID = target.UID
+			if metadataEvent == nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE projects SET revision = revision + 1 WHERE id = $1`, target.ID); err != nil {
+					return mapSQLError(err, nil)
+				}
+			}
+		} else if sourceHadLegacyInbox {
+			if err := db.EnsureInboxProjectUIDInitializedTx(ctx, tx, curInboxUID); err != nil {
+				return mapSQLError(err, nil)
+			}
+		}
 		mergedTarget, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, target.ID))
 		if err != nil {
 			return err
+		}
+		if transferInbox {
+			inboxPayload, err := db.MarshalProjectInboxDiffPayload(jsontext.Value("null"), jsontext.Value(`"inbox"`), mergedTarget.Revision)
+			if err != nil {
+				return err
+			}
+			ev, err := s.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: mergedTarget.ID, ProjectUID: mergedTarget.UID, ProjectName: mergedTarget.Name,
+				Type: db.ProjectInboxUpdatedEventType, Actor: params.Actor, Payload: inboxPayload, SkipRelay: true,
+			})
+			if err != nil {
+				return fmt.Errorf("insert project merge inbox event: %w", err)
+			}
+			inboxEvent = &ev
 		}
 		payload, err := json.Marshal(struct {
 			SourceUID string `json:"source_uid"`
@@ -198,11 +236,13 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := bumpProjectAccess(ctx, tx); err != nil {
 			return err
 		}
+		db.OverlayLocalInboxMetadata(&source, curInboxUID)
+		db.OverlayLocalInboxMetadata(&mergedTarget, finalInboxUID)
 		result = db.ProjectMergeResult{
 			Source: source, Target: mergedTarget,
 			IssuesMoved: issuesMoved, AliasesMoved: aliasesMoved,
 			EventsMoved: eventsMoved, PurgeLogsMoved: purgeLogsMoved,
-			ShortIDExtensions: extensions, Event: event, MetadataEvent: metadataEvent,
+			ShortIDExtensions: extensions, Event: event, MetadataEvent: metadataEvent, InboxEvent: inboxEvent,
 		}
 		return nil
 	})

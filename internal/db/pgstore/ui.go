@@ -40,12 +40,16 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 	}
 
 	reuseAuthority := query.ReuseAuthorityCursor != nil && *query.ReuseAuthorityCursor == cursor
+	inboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, true)
+	if err != nil {
+		return db.UISnapshotData{}, mapSQLError(err, nil)
+	}
 	projects := []db.UIProject{}
 	var projectNames map[int64]string
 	if reuseAuthority {
 		projectNames, err = readUIProjectNames(ctx, tx)
 	} else {
-		projects, projectNames, err = readUIProjects(ctx, tx, s.uiProjectStatsRead)
+		projects, projectNames, err = readUIProjects(ctx, tx, inboxUID, s.uiProjectStatsRead)
 	}
 	if err != nil {
 		return db.UISnapshotData{}, err
@@ -67,7 +71,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		data.AuthorityReused = true
 	} else {
 		data.Projects = projects
-		data.Issues, data.ClosedTotal, err = readUIIssues(ctx, tx, query, projectNames)
+		data.Issues, data.ClosedTotal, err = readUIIssues(ctx, tx, query, projectNames, inboxUID)
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
@@ -379,7 +383,11 @@ func (s *Store) ReadUIReferences(ctx context.Context, query db.UIReferencesQuery
 		Projects: []db.Project{}, Issues: []db.UIIssueReference{}, Owners: []string{}, Labels: []string{},
 	}
 	if query.Query == "" {
-		projects, _, err := readUIProjectRows(ctx, tx)
+		inboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, true)
+		if err != nil {
+			return db.UIReferencesData{}, mapSQLError(err, nil)
+		}
+		projects, _, err := readUIProjectRows(ctx, tx, inboxUID)
 		if err != nil {
 			return db.UIReferencesData{}, err
 		}
@@ -466,9 +474,9 @@ func maxUIEventID(ctx context.Context, queryer uiQueryer) (int64, error) {
 }
 
 func readUIProjects(
-	ctx context.Context, tx *sql.Tx, onStatsRead func(),
+	ctx context.Context, tx *sql.Tx, inboxUID string, onStatsRead func(),
 ) ([]db.UIProject, map[int64]string, error) {
-	projects, projectNames, err := readUIProjectRows(ctx, tx)
+	projects, projectNames, err := readUIProjectRows(ctx, tx, inboxUID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -485,7 +493,7 @@ func readUIProjects(
 	return projects, projectNames, nil
 }
 
-func readUIProjectRows(ctx context.Context, tx *sql.Tx) ([]db.UIProject, map[int64]string, error) {
+func readUIProjectRows(ctx context.Context, tx *sql.Tx, inboxUID string) ([]db.UIProject, map[int64]string, error) {
 	args := []any{db.SystemProjectName}
 	statement := projectSelect + ` WHERE deleted_at IS NULL AND name <> $1`
 	// #nosec G202 -- Authorization predicates use fixed SQL identifiers and generated placeholders; all identities remain bound values.
@@ -502,6 +510,7 @@ func readUIProjectRows(ctx context.Context, tx *sql.Tx) ([]db.UIProject, map[int
 			_ = rows.Close()
 			return nil, nil, err
 		}
+		db.OverlayLocalInboxMetadata(&project, inboxUID)
 		projectNames[project.ID] = project.Name
 		projects = append(projects, db.UIProject{Project: project})
 	}
@@ -584,7 +593,7 @@ func readUIProjectStats(ctx context.Context, tx *sql.Tx) (map[int64]db.ProjectSt
 }
 
 func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
-	projectNames map[int64]string,
+	projectNames map[int64]string, inboxUID string,
 ) ([]db.UIIssue, *int, error) {
 	statement := scheduledIssueSelect + ` LEFT JOIN issues_search s ON s.issue_id = i.id WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
@@ -653,7 +662,12 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	}
 	switch query.View {
 	case "inbox":
-		statement += ` AND p.metadata::jsonb ->> 'role' = 'inbox'`
+		if inboxUID == "" {
+			statement += ` AND FALSE`
+		} else {
+			args = append(args, inboxUID)
+			statement += fmt.Sprintf(` AND p.uid = $%d`, len(args))
+		}
 	case "today":
 		statement += ` AND (i.metadata::jsonb ->> 'scheduled_on' IS NOT NULL` +
 			` OR i.metadata::jsonb ->> 'deadline_on' IS NOT NULL)`

@@ -28,6 +28,9 @@ func ProjectMetadataAdoptionPayload(metadata JSONBlob) (string, error) {
 	}
 	diff := make(map[string]diffEntry, len(current))
 	for key, value := range current {
+		if key == ProjectInboxRoleMetadataKey && IsProjectInboxRoleValue(value) {
+			continue
+		}
 		if CronControlKey(key) && value.Kind() == jsontext.KindNull {
 			continue
 		}

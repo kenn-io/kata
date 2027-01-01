@@ -2,7 +2,6 @@ package sqlitestore_test
 
 import (
 	"encoding/json/jsontext"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -294,8 +293,8 @@ func TestDesignateInboxProject_RollsBackWhenAssignmentFails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `
 		CREATE TRIGGER fail_inbox_assignment
-		BEFORE UPDATE OF metadata ON projects
-		WHEN NEW.id = `+fmt.Sprint(target.ID)+` AND json_extract(NEW.metadata, '$.role') = 'inbox'
+		BEFORE UPDATE OF value ON meta
+		WHEN NEW.key = '`+db.MetaKeyInboxProjectUID+`' AND NEW.value = '`+target.UID+`'
 		BEGIN
 			SELECT RAISE(FAIL, 'injected inbox assignment failure');
 		END`)
@@ -313,6 +312,55 @@ func TestDesignateInboxProject_RollsBackWhenAssignmentFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"inbox"}`, string(previous.Metadata))
 	assert.JSONEq(t, `{}`, string(target.Metadata))
+}
+
+func TestLegacyDualInboxRequiresExplicitDesignation(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	personal, err := d.CreateProject(ctx, "personal")
+	require.NoError(t, err)
+	shared, err := d.CreateProject(ctx, "shared")
+	require.NoError(t, err)
+	_, _, err = d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: personal.ID, Title: "personal task", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: shared.ID, Title: "shared task", Author: "tester"})
+	require.NoError(t, err)
+
+	// Simulate a pre-upgrade database that had two legacy role:"inbox" rows
+	// and no meta[inbox_project_uid] entry yet.
+	_, err = d.ExecContext(ctx, `UPDATE projects SET metadata = '{"role":"inbox"}' WHERE id IN (?, ?)`, personal.ID, shared.ID)
+	require.NoError(t, err)
+
+	gotPersonal, err := d.ProjectByID(ctx, personal.ID)
+	require.NoError(t, err)
+	gotShared, err := d.ProjectByID(ctx, shared.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(gotPersonal.Metadata))
+	assert.JSONEq(t, `{}`, string(gotShared.Metadata))
+
+	snap, err := d.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "inbox"})
+	require.NoError(t, err)
+	assert.Empty(t, snap.Issues, "ambiguous legacy Inboxes must not guess a project")
+
+	// Archiving and purging one legacy Inbox must not silently promote the other.
+	_, _, err = d.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: personal.ID, Force: true, Actor: "tester"})
+	require.NoError(t, err)
+	_, err = d.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: personal.ID, Actor: "tester"})
+	require.NoError(t, err)
+	gotShared, err = d.ProjectByID(ctx, shared.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(gotShared.Metadata))
+
+	// Explicit designation restores a single local Inbox.
+	designated, err := d.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: shared.ID, Actor: "tester"})
+	require.NoError(t, err)
+	assert.True(t, designated.Changed)
+	assert.JSONEq(t, `{"role":"inbox"}`, string(designated.Project.Metadata))
+	snap, err = d.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "inbox"})
+	require.NoError(t, err)
+	require.Len(t, snap.Issues, 1)
+	assert.Equal(t, "shared task", snap.Issues[0].Title)
 }
 
 func TestPatchIssueMetadata_ClearKeyWithNull(t *testing.T) {

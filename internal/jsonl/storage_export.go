@@ -75,7 +75,7 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 		if opts.ProjectID > 0 && (omitFederationLocalMeta(record.Key, selectedProjectUID) || strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
-		if opts.ProjectID > 0 && record.Key == "project_access_revision" {
+		if opts.ProjectID > 0 && (record.Key == "project_access_revision" || record.Key == db.MetaKeyInboxProjectUID) {
 			continue
 		}
 		// The key check travels with the subscription rows: full backups only.

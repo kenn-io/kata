@@ -387,6 +387,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if merged.MetadataEvent != nil {
 			httpd.DeliverProjectMutation(cfg, merged.MetadataEvent)
 		}
+		if merged.InboxEvent != nil {
+			httpd.DeliverProjectMutation(cfg, merged.InboxEvent)
+		}
 		httpd.DeliverProjectMutation(cfg, &merged.Event)
 		cfg.Publish().Reset(in.Body.SourceProjectID, merged.Event.ID)
 		extensions := make([]api.MergeShortIDExtension, 0, len(merged.ShortIDExtensions))

@@ -208,22 +208,36 @@ func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 	var (
 		curMetadata string
 		curRevision int64
+		projectUID  string
 		projectName string
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT metadata, revision, name
+		SELECT metadata, revision, uid, name
 		  FROM projects
 		 WHERE id = ? AND deleted_at IS NULL`,
 		in.ProjectID,
-	).Scan(&curMetadata, &curRevision, &projectName)
+	).Scan(&curMetadata, &curRevision, &projectUID, &projectName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, fmt.Errorf("project %d not found", in.ProjectID)
 	}
 	if err != nil {
 		return out, err
 	}
-	if err := ensureProjectWritableTx(ctx, tx, in.ProjectID); err != nil {
+	curInboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, false)
+	if err != nil {
 		return out, err
+	}
+	isCurrentInbox := curInboxUID != "" && curInboxUID == projectUID
+	roleRaw, hasRole := in.Patch[db.ProjectInboxRoleMetadataKey]
+	setInbox := hasRole && db.IsProjectInboxRoleValue(roleRaw)
+	clearRole := hasRole && (len(roleRaw) == 0 || roleRaw.Kind() == jsontext.KindNull)
+	clearInbox := isCurrentInbox && hasRole && !setInbox
+	localOnly := (setInbox || (isCurrentInbox && clearRole)) && len(in.Patch) == 1
+
+	if !localOnly {
+		if err := ensureProjectWritableTx(ctx, tx, in.ProjectID); err != nil {
+			return out, err
+		}
 	}
 	if _, producerChange := in.Patch[db.ProjectEmbeddingMetadataKey]; producerChange {
 		var role string
@@ -241,30 +255,44 @@ func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 		return out, &db.RevisionConflictError{CurrentRevision: curRevision}
 	}
 
-	// Apply the patch onto the current metadata to produce the new blob,
-	// then diff old vs new to detect no-ops and build the event payload.
-	newBlob, err := db.ApplyMetadataPatch(jsontext.Value(curMetadata), in.Patch)
+	baseShared, hadLegacyInbox, err := db.StripLegacyInboxRole(db.JSONBlob(curMetadata))
+	if err != nil {
+		return out, err
+	}
+	sharedPatch := make(map[string]jsontext.Value, len(in.Patch))
+	for k, v := range in.Patch {
+		if k == db.ProjectInboxRoleMetadataKey && (setInbox || (isCurrentInbox && clearRole)) {
+			continue
+		}
+		sharedPatch[k] = v
+	}
+
+	// Apply the shared patch onto the stored shared metadata to produce the new
+	// blob, then diff old vs new to detect no-ops and build the event payload.
+	newBlob, err := db.ApplyMetadataPatch(jsontext.Value(baseShared), sharedPatch)
 	if err != nil {
 		return out, fmt.Errorf("apply patch: %w", err)
 	}
 
-	if _, changed := in.Patch[db.ProjectEmbeddingMetadataKey]; changed {
+	if _, changed := sharedPatch[db.ProjectEmbeddingMetadataKey]; changed {
 		if _, err := db.ProjectEmbeddingProducerFromMetadata(db.JSONBlob(string(newBlob))); err != nil {
 			return out, fmt.Errorf("%w: invalid embedding producer configuration", metadata.ErrInvalidValue)
 		}
 	}
 
-	diff, err := metadata.Diff(jsontext.Value(curMetadata), newBlob)
+	diff, err := metadata.Diff(jsontext.Value(baseShared), newBlob)
 	if err != nil {
 		return out, fmt.Errorf("compute diff: %w", err)
 	}
+	inboxChanged := (setInbox && !isCurrentInbox) || clearInbox
 
-	if len(diff) == 0 {
+	if len(diff) == 0 && !inboxChanged {
 		// No-op: commit (no writes) and return Changed=false. Revision unchanged.
 		project, err := projectByIDTx(ctx, tx, in.ProjectID)
 		if err != nil {
 			return out, err
 		}
+		db.OverlayLocalInboxMetadata(&project, curInboxUID)
 		if err := tx.Commit(); err != nil {
 			return out, err
 		}
@@ -275,6 +303,23 @@ func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 	}
 
 	newRev := curRevision + 1
+	finalInboxUID := curInboxUID
+	if setInbox {
+		if err := db.SetInboxProjectUIDTx(ctx, tx, projectUID); err != nil {
+			return out, err
+		}
+		finalInboxUID = projectUID
+	} else if clearInbox {
+		if err := db.SetInboxProjectUIDTx(ctx, tx, ""); err != nil {
+			return out, err
+		}
+		finalInboxUID = ""
+	} else if hadLegacyInbox {
+		if err := db.EnsureInboxProjectUIDInitializedTx(ctx, tx, curInboxUID); err != nil {
+			return out, err
+		}
+	}
+
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE projects
 		   SET metadata = ?,
@@ -285,50 +330,81 @@ func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 		return out, fmt.Errorf("update project metadata: %w", err)
 	}
 
-	// Build a serializable diff for the event payload: {key: {from, to}}.
-	type keyDiffPayload struct {
-		From jsontext.Value `json:"from"`
-		To   jsontext.Value `json:"to"`
-	}
-	diffPayload := make(map[string]keyDiffPayload, len(diff))
-	for k, kd := range diff {
-		diffPayload[k] = keyDiffPayload{From: kd.From, To: kd.To}
-	}
-	payload, err := json.Marshal(struct {
-		Diff        map[string]keyDiffPayload `json:"diff"`
-		RevisionNew int64                     `json:"revision_new"`
-	}{diffPayload, newRev})
-	if err != nil {
-		return out, fmt.Errorf("marshal event payload: %w", err)
+	var inboxEv *db.Event
+	if inboxChanged {
+		fromVal, toVal := jsontext.Value("null"), jsontext.Value(`"inbox"`)
+		if clearInbox {
+			fromVal, toVal = jsontext.Value(`"inbox"`), jsontext.Value("null")
+		}
+		inboxPayload, err := db.MarshalProjectInboxDiffPayload(fromVal, toVal, newRev)
+		if err != nil {
+			return out, err
+		}
+		ev, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID:   in.ProjectID,
+			ProjectName: projectName,
+			Type:        db.ProjectInboxUpdatedEventType,
+			Actor:       in.Actor,
+			Payload:     inboxPayload,
+			SkipRelay:   true,
+		})
+		if err != nil {
+			return out, err
+		}
+		inboxEv = &ev
 	}
 
-	ev, err := d.insertEventTx(ctx, tx, eventInsert{
-		ProjectID:   in.ProjectID,
-		ProjectName: projectName,
-		Type:        "project.metadata_updated",
-		Actor:       in.Actor,
-		Payload:     string(payload),
-	})
-	if err != nil {
-		return out, err
+	if len(diff) > 0 {
+		// Build a serializable diff for the event payload: {key: {from, to}}.
+		type keyDiffPayload struct {
+			From jsontext.Value `json:"from"`
+			To   jsontext.Value `json:"to"`
+		}
+		diffPayload := make(map[string]keyDiffPayload, len(diff))
+		for k, kd := range diff {
+			diffPayload[k] = keyDiffPayload{From: kd.From, To: kd.To}
+		}
+		payload, err := json.Marshal(struct {
+			Diff        map[string]keyDiffPayload `json:"diff"`
+			RevisionNew int64                     `json:"revision_new"`
+		}{diffPayload, newRev})
+		if err != nil {
+			return out, fmt.Errorf("marshal event payload: %w", err)
+		}
+
+		ev, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID:   in.ProjectID,
+			ProjectName: projectName,
+			Type:        "project.metadata_updated",
+			Actor:       in.Actor,
+			Payload:     string(payload),
+		})
+		if err != nil {
+			return out, err
+		}
+		out.Event = ev
+		out.InboxEvent = inboxEv
+	} else if inboxEv != nil {
+		out.Event = *inboxEv
 	}
 
 	project, err := projectByIDTx(ctx, tx, in.ProjectID)
 	if err != nil {
 		return out, err
 	}
+	db.OverlayLocalInboxMetadata(&project, finalInboxUID)
 	if err := tx.Commit(); err != nil {
 		return out, err
 	}
 	out.Project = project
-	out.Event = ev
 	out.Changed = true
 	out.NewRevision = newRev
 	return out, nil
 }
 
-// DesignateInboxProject assigns the Inbox role to one active project and clears
-// it from every other project in the same transaction, including archived ones.
+// DesignateInboxProject assigns the daemon-local Inbox role to one active
+// project and clears it from every other project in the same transaction,
+// including archived ones.
 func (d *Store) DesignateInboxProject(ctx context.Context, in db.DesignateInboxProjectIn) (db.DesignateInboxProjectOut, error) {
 	return retryWrite1(ctx, d, func() (db.DesignateInboxProjectOut, error) {
 		return d.designateInboxProject(ctx, in)
@@ -390,66 +466,53 @@ func (d *Store) designateInboxProject(ctx context.Context, in db.DesignateInboxP
 		return out, &db.RevisionConflictError{CurrentRevision: target.revision}
 	}
 
-	roleInbox := jsontext.Value(`"inbox"`)
-	roleClear := jsontext.Value(`null`)
+	curInboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, false)
+	if err != nil {
+		return out, err
+	}
 	authorizedProjects, restricted := db.AuthorizedProjects(ctx)
+
+	var affected []projectState
 	for _, project := range projects {
-		role := roleClear
-		if project.id == in.ProjectID {
-			role = roleInbox
-		} else {
-			var current map[string]jsontext.Value
-			if err := json.Unmarshal([]byte(project.metadata), &current); err != nil {
-				return out, fmt.Errorf("decode project %d metadata: %w", project.id, err)
-			}
-			if string(current["role"]) != `"inbox"` {
-				continue
-			}
+		isTarget := project.id == in.ProjectID
+		wasInbox := (curInboxUID != "" && project.uid == curInboxUID) || db.ProjectHasInboxRole(db.JSONBlob(project.metadata))
+		if !isTarget && !wasInbox {
+			continue
 		}
 		if restricted && !slices.Contains(authorizedProjects, project.uid) {
 			// Reassignment also clears the old Inbox project. Keep hidden
 			// projects indistinguishable from missing ones.
 			return out, db.ErrNotFound
 		}
-		if err := ensureProjectWritableTx(ctx, tx, project.id); err != nil {
-			return out, err
-		}
-		currentMetadata := jsontext.Value(project.metadata)
-		updated, err := db.ApplyMetadataPatch(currentMetadata, map[string]jsontext.Value{"role": role})
-		if err != nil {
-			return out, err
-		}
-		diff, err := metadata.Diff(currentMetadata, updated)
-		if err != nil {
-			return out, err
-		}
-		if len(diff) == 0 {
+		if isTarget && curInboxUID == project.uid {
 			continue
+		}
+		affected = append(affected, project)
+	}
+
+	for _, project := range affected {
+		isTarget := project.id == in.ProjectID
+		cleaned, _, err := db.StripLegacyInboxRole(db.JSONBlob(project.metadata))
+		if err != nil {
+			return out, fmt.Errorf("decode project %d metadata: %w", project.id, err)
 		}
 		newRevision := project.revision + 1
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE projects SET metadata = ?, revision = ? WHERE id = ?`,
-			string(updated), newRevision, project.id); err != nil {
+			string(cleaned), newRevision, project.id); err != nil {
 			return out, fmt.Errorf("update project metadata: %w", err)
 		}
-		type keyDiffPayload struct {
-			From jsontext.Value `json:"from"`
-			To   jsontext.Value `json:"to"`
+		fromVal, toVal := jsontext.Value(`"inbox"`), jsontext.Value("null")
+		if isTarget {
+			fromVal, toVal = jsontext.Value("null"), jsontext.Value(`"inbox"`)
 		}
-		diffPayload := make(map[string]keyDiffPayload, len(diff))
-		for key, value := range diff {
-			diffPayload[key] = keyDiffPayload{From: value.From, To: value.To}
-		}
-		payload, err := json.Marshal(struct {
-			Diff        map[string]keyDiffPayload `json:"diff"`
-			RevisionNew int64                     `json:"revision_new"`
-		}{Diff: diffPayload, RevisionNew: newRevision})
+		payload, err := db.MarshalProjectInboxDiffPayload(fromVal, toVal, newRevision)
 		if err != nil {
 			return out, err
 		}
 		event, err := d.insertEventTx(ctx, tx, eventInsert{
-			ProjectID: project.id, ProjectName: project.name, Type: "project.metadata_updated",
-			Actor: in.Actor, Payload: string(payload),
+			ProjectID: project.id, ProjectName: project.name, Type: db.ProjectInboxUpdatedEventType,
+			Actor: in.Actor, Payload: payload, SkipRelay: true,
 		})
 		if err != nil {
 			return out, err
@@ -457,10 +520,17 @@ func (d *Store) designateInboxProject(ctx context.Context, in db.DesignateInboxP
 		out.Events = append(out.Events, event)
 	}
 
+	if len(affected) > 0 {
+		if err := db.SetInboxProjectUIDTx(ctx, tx, target.uid); err != nil {
+			return out, err
+		}
+	}
+
 	out.Project, err = projectByIDTx(ctx, tx, in.ProjectID)
 	if err != nil {
 		return out, err
 	}
+	db.OverlayLocalInboxMetadata(&out.Project, target.uid)
 	out.NewRevision = out.Project.Revision
 	out.Changed = len(out.Events) > 0
 	if err := tx.Commit(); err != nil {

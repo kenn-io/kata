@@ -683,6 +683,9 @@ type ProjectMergeResult struct {
 	// MetadataEvent records the metadata and cron discard cutoffs carried to the
 	// target, when any. It commits before Event, so publish it first.
 	MetadataEvent *Event `json:"-"`
+	// InboxEvent records a local Inbox transfer onto the target when the source
+	// project held the daemon-local Inbox designation.
+	InboxEvent *Event `json:"-"`
 }
 
 // MoveIssueProjectIn carries inputs for MoveIssueProject.
@@ -786,6 +789,7 @@ type PatchProjectMetadataIn struct {
 type PatchProjectMetadataOut struct {
 	Project     Project
 	Event       Event
+	InboxEvent  *Event `json:"-"`
 	Changed     bool
 	NewRevision int64
 }

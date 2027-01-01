@@ -1222,6 +1222,10 @@ func (d *Store) insertFederationBaselineEventsTx(
 	project db.Project,
 	actor string,
 ) (db.Event, error) {
+	fedMeta, err := db.FederatedProjectMetadata(project.Metadata)
+	if err != nil {
+		return db.Event{}, fmt.Errorf("filter federation enable metadata: %w", err)
+	}
 	enablePayload, err := json.Marshal(struct {
 		ProjectUID  string      `json:"project_uid"`
 		ProjectName string      `json:"project_name"`
@@ -1229,7 +1233,7 @@ func (d *Store) insertFederationBaselineEventsTx(
 	}{
 		ProjectUID:  project.UID,
 		ProjectName: project.Name,
-		Metadata:    project.Metadata,
+		Metadata:    fedMeta,
 	})
 	if err != nil {
 		return db.Event{}, fmt.Errorf("marshal federation enable payload: %w", err)
@@ -1787,6 +1791,19 @@ func (d *Store) rehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, move
 func updateFederatedProjectMetadataTx(ctx context.Context, tx *sql.Tx, projectID int64, raw jsontext.Value) error {
 	if len(raw) == 0 {
 		return nil
+	}
+	var curMetadata string
+	if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id = ?`, projectID).Scan(&curMetadata); err != nil {
+		return fmt.Errorf("read federated project metadata: %w", err)
+	}
+	if db.ProjectHasInboxRole(db.JSONBlob(curMetadata)) {
+		curInboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, false)
+		if err != nil {
+			return err
+		}
+		if err := db.EnsureInboxProjectUIDInitializedTx(ctx, tx, curInboxUID); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE projects
@@ -3896,9 +3913,13 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	if p.EmptyOnly {
+		fedMeta, err := db.FederatedProjectMetadata(project.Metadata)
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, fmt.Errorf("read project metadata before attachment: %w", err)
+		}
 		var metadata map[string]jsontext.Value
-		if len(project.Metadata) > 0 {
-			if err := json.Unmarshal([]byte(project.Metadata), &metadata); err != nil {
+		if len(fedMeta) > 0 {
+			if err := json.Unmarshal([]byte(fedMeta), &metadata); err != nil {
 				return db.AdoptProjectIntoFederationResult{}, fmt.Errorf("read project metadata before attachment: %w", err)
 			}
 		}
@@ -3949,6 +3970,15 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 
+	if db.ProjectHasInboxRole(project.Metadata) {
+		curInboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, false)
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
+		if err := db.EnsureInboxProjectUIDInitializedTx(ctx, tx, curInboxUID); err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
+	}
 	if project.UID != p.HubProjectUID {
 		if err := replaceProjectUIDTx(ctx, tx, project.ID, p.HubProjectUID); err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
@@ -4265,6 +4295,9 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, uid s
 		return err
 	}
 	if err := db.ReplacePrivateIssueHome(ctx, tx, oldUID, uid); err != nil {
+		return err
+	}
+	if err := db.ReplaceInboxProjectUIDTx(ctx, tx, oldUID, uid); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, uid)

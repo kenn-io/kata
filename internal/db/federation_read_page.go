@@ -7,11 +7,15 @@ import (
 	"math"
 )
 
-func federationCandidates(postgres, includeBaselineCloses bool) (string, string) {
-	excluded := `e.type<>'sync.reset_required'`
+func federationPollExcludedSQL(includeBaselineCloses bool) string {
 	if !includeBaselineCloses {
-		excluded = `e.type NOT IN ('sync.reset_required','issue.close_history')`
+		return `e.type NOT IN ('sync.reset_required','` + ProjectInboxUpdatedEventType + `','issue.close_history')`
 	}
+	return `e.type NOT IN ('sync.reset_required','` + ProjectInboxUpdatedEventType + `')`
+}
+
+func federationCandidates(postgres, includeBaselineCloses bool) (string, string) {
+	excluded := federationPollExcludedSQL(includeBaselineCloses)
 	if postgres {
 		movedFrom := `e.payload::jsonb->>'from_project_uid'`
 		// Keep each leading index key out of an equality equivalence class so
@@ -43,10 +47,7 @@ func ReadFederationEventPage(ctx context.Context, tx *sql.Tx, project Project, i
 // ReadFederationEventPageWithOptions is ReadFederationEventPage with optional
 // filtering of hub-baseline issue.close_history events for older spokes.
 func ReadFederationEventPageWithOptions(ctx context.Context, tx *sql.Tx, project Project, issueUID string, afterID int64, limit int, postgres, includeBaselineCloses bool, query func(string, ...any) ([]Event, error)) ([]Event, error) {
-	excluded := `e.type<>'sync.reset_required'`
-	if !includeBaselineCloses {
-		excluded = `e.type NOT IN ('sync.reset_required','issue.close_history')`
-	}
+	excluded := federationPollExcludedSQL(includeBaselineCloses)
 	if issueUID != "" {
 		return query(` WHERE e.issue_uid=$1 AND `+excluded+` AND e.id>$2 ORDER BY e.id LIMIT $3`, issueUID, afterID, limit)
 	}

@@ -180,6 +180,7 @@ func patchProjectMetadataHandler(cfg httpd.Config) func(context.Context, *api.Pa
 			return nil, err
 		}
 		designateInbox := inboxDesignationPatch(in.Body.Patch)
+		_, roleChange := in.Body.Patch[db.ProjectInboxRoleMetadataKey]
 		_, producerChange := in.Body.Patch[db.ProjectEmbeddingMetadataKey]
 		if producerChange && !httpd.ProjectDiagnosticOwnerAuthority(ctx) {
 			return nil, api.NewError(http.StatusForbidden, "forbidden", "producer configuration requires daemon owner authority", "", nil)
@@ -192,8 +193,13 @@ func patchProjectMetadataHandler(cfg httpd.Config) func(context.Context, *api.Pa
 		if err != nil {
 			return nil, err
 		}
-		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
+		if err != nil {
 			return nil, err
+		}
+		if roleChange && len(in.Body.Patch) != 1 && db.ProjectHasInboxRole(project.Metadata) {
+			return nil, api.NewError(400, "invalid_inbox_designation",
+				"Inbox designation cannot be combined with other metadata changes", "", nil)
 		}
 		if designateInbox {
 			res, err := cfg.DB.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{
@@ -249,11 +255,19 @@ func patchProjectMetadataHandler(cfg httpd.Config) func(context.Context, *api.Pa
 		out.Body.Project = res.Project
 		out.Body.Changed = res.Changed
 		if res.Changed {
-			ev := res.Event
-			out.Body.Event = &ev
-			// Wake SSE followers and hook consumers on the persisted
-			// project.metadata_updated event. No broadcast on a no-op patch.
-			cfg.Publish().Event(ev.ProjectID, ev)
+			if res.InboxEvent != nil {
+				cfg.Publish().Event(res.InboxEvent.ProjectID, *res.InboxEvent)
+			}
+			if res.Event.ID != 0 {
+				ev := res.Event
+				out.Body.Event = &ev
+				// Wake SSE followers and hook consumers on the persisted
+				// project metadata or local Inbox event. No broadcast on a no-op patch.
+				cfg.Publish().Event(ev.ProjectID, ev)
+			} else if res.InboxEvent != nil {
+				ev := *res.InboxEvent
+				out.Body.Event = &ev
+			}
 		}
 		return out, nil
 	}
