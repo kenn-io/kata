@@ -39,7 +39,9 @@ func makeIssueResolver(store db.Storage) func(context.Context, db.Event) (hooks.
 		if issue.ProjectID != evt.ProjectID {
 			return hooks.IssueSnapshot{}, fmt.Errorf("issue %s: no longer in project %d", uid, evt.ProjectID)
 		}
-		labels, err := store.LabelsForIssue(ctx, issue.ID)
+		// Scoped to the event's project, so a move between these reads cannot
+		// bring in the other project's labels.
+		labels, err := store.LabelsByIssues(ctx, evt.ProjectID, []int64{issue.ID})
 		if err != nil {
 			return hooks.IssueSnapshot{}, fmt.Errorf("labels for issue %s: %w", uid, err)
 		}
@@ -52,7 +54,7 @@ func makeIssueResolver(store db.Storage) func(context.Context, db.Event) (hooks.
 			ShortID: issue.ShortID,
 			Title:   issue.Title,
 			Status:  issue.Status,
-			Labels:  labels,
+			Labels:  labels[issue.ID],
 			Owner:   owner,
 			Author:  issue.Author,
 		}, nil

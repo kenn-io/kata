@@ -139,6 +139,16 @@ func TestBuildStdin_AliasMissing_OmitsBlock(t *testing.T) {
 	}
 }
 
+func TestBuildStdin_SyncedEventWithoutLocalID_KeepsIssueBlock(t *testing.T) {
+	evt := sampleEvent("issue.closed")
+	evt.IssueID = nil
+	_, got, _ := runBuild(t, evt)
+	issue, ok := got["issue"].(map[string]any)
+	if !ok || issue["uid"] != *evt.IssueUID {
+		t.Fatalf("issue = %v, want the issue of an event that carries only its UID", got["issue"])
+	}
+}
+
 func TestBuildStdin_AliasError_OmitsBlockLogs(t *testing.T) {
 	errAlias := func(_ context.Context, _ db.Event) (AliasSnapshot, bool, error) {
 		return AliasSnapshot{}, false, errors.New("boom")
