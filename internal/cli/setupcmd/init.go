@@ -309,6 +309,9 @@ func runNameInit(ctx context.Context, baseURL string, in cli.LocalInit, opts cli
 	boundary := dest
 	if cli.Flags.Workspace != "" {
 		boundary = in.StartPath
+	} else if in.Disc.GitRoot != "" {
+		// A folder in a repository may share the repository's own binding.
+		boundary = in.Disc.GitRoot
 	}
 	if !opts.SkipLocalWrites {
 		if _, err := bindingTarget(boundary, filepath.Join(dest, config.ProjectConfigFilename)); err != nil {
