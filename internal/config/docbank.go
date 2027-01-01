@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -21,7 +23,10 @@ var ErrDocbankPlainHTTP = errors.New("docbank.url requires HTTPS except on loopb
 // served by this daemon. Folder placement is organization, not authorization.
 type DocbankConfig struct {
 	// Local finds the Docbank on this machine through its runtime record instead of a configured URL.
-	Local      bool   `toml:"local"`
+	Local bool `toml:"local"`
+	// Home pins the local Docbank vault directory when Local is true, ignoring
+	// DOCBANK_HOME so restarts and reboots always connect to the approved vault.
+	Home       string `toml:"home"`
 	URL        string `toml:"url"`
 	APIKey     string `toml:"api_key"`
 	APIKeyFile string `toml:"api_key_file"`
@@ -65,6 +70,12 @@ func (c DocbankConfig) ResolveKey() (string, error) {
 	return key, nil
 }
 func normalizeDocbank(c *DocbankConfig) error {
+	if strings.ContainsFunc(c.Home, unicode.IsControl) {
+		return fmt.Errorf("docbank.home must not contain control characters")
+	}
+	if c.Home != "" && strings.TrimSpace(c.Home) == "" {
+		return fmt.Errorf("docbank.home must not be blank")
+	}
 	c.URL = strings.TrimSpace(c.URL)
 	c.Folder = strings.TrimSpace(c.Folder)
 	if c.Folder == "" {
@@ -72,6 +83,24 @@ func normalizeDocbank(c *DocbankConfig) error {
 	}
 	if !strings.HasPrefix(c.Folder, "/") || path.Clean(c.Folder) != c.Folder || strings.ContainsAny(c.Folder, `\`) || strings.ContainsFunc(c.Folder, unicode.IsControl) {
 		return fmt.Errorf("docbank.folder must be a clean absolute path")
+	}
+	if c.Home != "" {
+		if !c.Local {
+			return fmt.Errorf("docbank.home requires docbank.local = true")
+		}
+		expanded, err := expandHome(c.Home)
+		if err != nil {
+			return fmt.Errorf("docbank.home: %w", err)
+		}
+		if !filepath.IsAbs(expanded) {
+			return fmt.Errorf("docbank.home must be an absolute path or start with ~/")
+		}
+		if runtime.GOOS == "windows" {
+			expanded = filepath.Clean(expanded)
+		} else if trimmed := strings.TrimRight(expanded, "/"); trimmed != "" {
+			expanded = trimmed
+		}
+		c.Home = expanded
 	}
 	if !c.Enabled() || c.UsesLocal() {
 		return nil

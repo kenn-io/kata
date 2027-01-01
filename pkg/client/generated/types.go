@@ -3247,6 +3247,9 @@ type DocbankConfigHealth struct {
 	// Configured Whether a Docbank integration is configured for this daemon.
 	Configured bool `json:"configured"`
 
+	// LocalHome Resolved local Docbank vault directory when state is local.
+	LocalHome *string `json:"local_home,omitempty"`
+
 	// State Docbank configuration mode, independent of reachability.
 	State DocbankConfigHealthState `json:"state" validate:"required"`
 }

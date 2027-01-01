@@ -768,9 +768,10 @@ project it roots:
 
 From API 0.146.0, `docbank_config` reports the daemon's configuration without
 starting or contacting Docbank. Its `state` is `unconfigured` (`configured: false`),
-`local` (runtime discovery) or `remote` (a configured URL). Both configured
-modes report `configured: true` even when Docbank is unreachable. An absent
-block means the mode is unknown.
+`local` (runtime discovery) or `remote` (a configured URL). When `state` is
+`local`, `local_home` reports the resolved local Docbank vault path that the
+daemon uses. Both configured modes report `configured: true` even when Docbank
+is unreachable. An absent block means the mode is unknown.
 
 `docbank` appears when `[docbank]` names a key source. When `local = true` and
 no `url` is set, the key comes from the local Docbank's runtime record and the

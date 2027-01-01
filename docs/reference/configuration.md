@@ -2059,6 +2059,7 @@ the shared-vault trust boundary. Shared projects use the root daemon's configura
 | `api_key_env` | empty | Name of the environment variable containing the key. |
 | `folder` | `/kata` | Clean absolute Docbank folder; uploads go under a project-UID subfolder. |
 | `local` | `false` | Use the Docbank running on this machine, found through its runtime record. |
+| `home` | empty | Pin the local Docbank vault directory (absolute path or `~/...`) when `local = true`, ignoring `DOCBANK_HOME` in the daemon environment. `kata docbank setup` writes it automatically. |
 | `trust_private_network` | `false` | Allow plain HTTP `url` to a private, link-local, or carrier-grade NAT address, or to a host name such as a container name (`http://docbank:8485`). Public IP literals stay refused; host names are not resolved to check their addresses. `kata docbank setup --trust-private-network` writes it. |
 
 A configured URL requires a key source. If the selected source cannot supply a

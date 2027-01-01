@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/diagnostics"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/version"
 	kataapi "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -232,7 +233,13 @@ func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *gener
 	if cfg := health.DocbankConfig; h == nil && cfg != nil {
 		switch cfg.State {
 		case generated.Local:
-			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon uses the local Docbank. Its key comes from the runtime record"}
+			var details []string
+			if cfg.LocalHome != nil {
+				if vault := textsafe.Line(strings.TrimSpace(*cfg.LocalHome)); vault != "" {
+					details = append(details, "vault: "+vault)
+				}
+			}
+			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon uses the local Docbank. Its key comes from the runtime record", Details: details}
 		case generated.Unconfigured:
 			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Docbank is not configured on the selected daemon"}
 		}
