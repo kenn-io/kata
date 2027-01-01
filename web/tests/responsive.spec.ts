@@ -171,6 +171,20 @@ const right = (box: { x: number; width: number } | null) => box!.x + box!.width
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
 
+  test('Today shows the full scheduled date including the year', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    await kata.seedIssue(page, credentials, {
+      title: 'Review release notes',
+      metadata: { scheduled_on: '2020-11-28' },
+    })
+    await page.goto(kata.origin + '/kata?view=today')
+
+    const date = page.locator('.cell-date').filter({ hasText: "Scheduled Nov 28 '20" })
+    await expect(date).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    expect(await date.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  })
+
   for (const layout of ['list', 'board']) {
     test(`a long refusal leaves Dismiss and Complete reachable in the ${layout}`, async ({
       page,
