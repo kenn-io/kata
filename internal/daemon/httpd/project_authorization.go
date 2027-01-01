@@ -668,6 +668,7 @@ func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed Federati
 	if cfg.HostFederationAccess == nil {
 		return ctx, nil
 	}
+	var peerFence db.TransactionFence
 	for _, project := range projects {
 		if project.UID == fed.request.Project.UID {
 			continue
@@ -697,9 +698,10 @@ func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed Federati
 			return ctx, api.NewError(http.StatusServiceUnavailable,
 				"access_unavailable", "federation transaction access decision unavailable", "", nil)
 		}
-		if fence := sanitizeFederationTransactionFence(hostDecision.TransactionFence); fence != nil {
-			ctx = db.WithAdditionalTransactionFence(ctx, fence)
-		}
+		peerFence = composeFederationTransactionFences(peerFence, sanitizeFederationTransactionFence(hostDecision.TransactionFence))
+	}
+	if peerFence != nil {
+		ctx = db.WithAdditionalTransactionFence(ctx, peerFence)
 	}
 	return ctx, nil
 }
