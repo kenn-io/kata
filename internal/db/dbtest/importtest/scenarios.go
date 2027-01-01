@@ -34,6 +34,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("beads import dates", checkBeadsImportDates, "CreateProject", "EditIssue", "ImportBatch", "ImportMappingBySource", "IssueByID", "PatchIssueMetadata", "SoftDeleteIssue", "RestoreIssue", "EventsAfter"),
 	dbtest.Check("beads reimport expanded body", checkBeadsReimportExpandedBody, "CreateProject", "ImportBatch", "ImportMappingBySource", "EditIssue", "IssueByID"),
 	dbtest.Check("beads reimport", checkBeadsReimport, "CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"),
+	dbtest.Check("beads reimport after synced reopen", checkBeadsReimportAfterSyncedReopen, "CloseIssue", "CreateFederationEnrollment", "CreateProject", "EnableProjectFederation", "ImportBatch", "ImportMappingBySource", "IngestFederationEvents", "IssueByID"),
 	dbtest.Check("external import parent cycle", checkImportParentCycle, "CreateLink", "CreateProject", "DeleteLinkByID", "ImportBatch", "ImportMappingBySource", "IssueByID", "LinkByEndpoints", "LinkByID", "MaxEventID"),
 	dbtest.Check("external import parent swap", checkImportParentSwap, "CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints"),
 	dbtest.Check("external import comment timestamp precision", checkImportCommentTimestampPrecision, "CommentsByIssue", "CreateProject", "EventsAfter", "ImportBatch", "ImportMappingBySource"),

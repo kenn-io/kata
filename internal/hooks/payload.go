@@ -26,7 +26,7 @@ const (
 // dispatcher package surface.
 type (
 	projectResolver func(context.Context, int64) (ProjectSnapshot, error)
-	issueResolver   func(context.Context, int64) (IssueSnapshot, error)
+	issueResolver   func(context.Context, db.Event) (IssueSnapshot, error)
 	commentResolver func(context.Context, int64) (CommentSnapshot, error)
 	aliasResolver   func(context.Context, db.Event) (AliasSnapshot, bool, error)
 	logfn           func(format string, args ...any)
@@ -39,14 +39,13 @@ type (
 func buildStdinJSON(
 	ctx context.Context,
 	evt db.Event,
-	rp projectResolver,
 	ri issueResolver,
 	rc commentResolver,
 	ra aliasResolver,
 	log logfn,
 ) ([]byte, bool) {
 	env := baseEnvelope(evt)
-	env["project"] = buildProjectBlock(ctx, evt, rp, log)
+	env["project"] = map[string]any{"id": evt.ProjectID, "name": evt.ProjectName}
 	if a := buildAliasBlock(ctx, evt, ra, log); a != nil {
 		env["alias"] = a
 	}
@@ -69,16 +68,6 @@ func baseEnvelope(evt db.Event) map[string]any {
 	}
 }
 
-func buildProjectBlock(ctx context.Context, evt db.Event, rp projectResolver, log logfn) map[string]any {
-	proj := map[string]any{"id": evt.ProjectID, "name": evt.ProjectName}
-	if ps, err := rp(ctx, evt.ProjectID); err != nil {
-		log("hooks: project resolver: %v", err)
-	} else {
-		proj["name"] = ps.Name
-	}
-	return proj
-}
-
 func buildAliasBlock(ctx context.Context, evt db.Event, ra aliasResolver, log logfn) map[string]any {
 	asnap, has, err := ra(ctx, evt)
 	if err != nil {
@@ -95,10 +84,10 @@ func buildAliasBlock(ctx context.Context, evt db.Event, ra aliasResolver, log lo
 }
 
 func buildIssueBlock(ctx context.Context, evt db.Event, ri issueResolver, log logfn) map[string]any {
-	if evt.IssueID == nil {
+	if evt.IssueUID == nil {
 		return nil
 	}
-	isnap, err := ri(ctx, *evt.IssueID)
+	isnap, err := ri(ctx, evt)
 	if err != nil {
 		log("hooks: issue resolver: %v", err)
 		return nil

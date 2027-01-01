@@ -2359,8 +2359,10 @@ Keep these limits in mind:
 
 - A Kata home that already completed an adoption of a project cannot adopt the
   same project into the same hub again. Push a newer copy from another home.
-- A link from a held issue to an issue that arrives in a later chunk of the
-  same adoption is not created. Add that link on the hub afterward.
+- A parent link from a held issue to an issue that arrives in a later chunk of
+  the same adoption is not created. Add that parent link on the hub afterward.
+  Same-project `blocks` and `related` links travel on both endpoints' snapshots,
+  so they survive when the arriving issue lands.
 - Links are compared only when a copy wins and are not part of the `updated_at`
   rule. An unlink arriving at the hub later still removes a link that a winning
   copy added.
@@ -2535,7 +2537,7 @@ Toggle detach or archive and local-only, then confirm to apply the change.
 
 Removing the spoke's already-pushed data from the hub project is a separate
 hub-admin action. To permanently delete the archived local project, run
-`kata projects purge <project> --force`.
+`kata projects purge <project> --force --confirm "PURGE <project>"`.
 
 ### Rejoining after a leave
 
@@ -3088,9 +3090,30 @@ are pushed into the replacement, because an archived project keeps its issues,
 so their UIDs stay taken. The error does not name the other project, because
 the spoke may not be allowed to see it.
 
-A retry cannot succeed while the other project holds the issue. The hub
-operator must free the UIDs first by purging the archived project or moving the
-issues, and then the spoke operator retries the quarantine.
+A retry cannot succeed while the other project holds the issue. For a
+quarantined adoption snapshot (`fresh issue.snapshot`), a federated hub project
+cannot be purged, so the hub operator must restore the archived project
+(`kata projects restore <archived-project>`), move the held issues into the
+replacement project (`kata --project <archived-project> move <ref> <replacement-project>`),
+and archive the old project again if desired. If any held issue was
+soft-deleted before the old project was archived, restoring the project leaves
+that issue deleted and `move` fails with `not found`; restore each soft-deleted
+issue first (`kata restore <ref>`), move it into the replacement project, and
+delete it again (`kata delete <ref> --force`, adding
+`--confirm "DELETE <qualified-id>"` when non-interactive) if it should stay
+deleted.
+
+Before retrying the quarantine on the spoke, back up local state with
+`kata export --allow-running-daemon --output <backup.jsonl>` (or
+`kata export --output <backup.jsonl>` if the local daemon is stopped) whenever
+the spoke may have offline edits, comments, labels, links, or status changes
+made after its last sync. Moving an issue on the hub advances its `updated_at`,
+so the hub rejects the spoke's older adoption snapshot on retry and the spoke
+drops its unpushed snapshot copy; `kata federation quarantine show <id>` only
+lists event metadata and IDs, so any offline changes must be restored from the
+backup and re-applied after sync resumes. Retrying a quarantined `issue.created`
+batch still fails with `targets existing issue` once the replacement project
+holds that UID, so inspect the held events before retrying or skipping.
 
 ### Two parents that form a cycle
 
@@ -3297,6 +3320,14 @@ signed checkpoint. Purging issues also removes their history from that
 checkpoint, which is how a root hub brings a project back under the
 [relay checkpoint capacity](#relay-checkpoint-capacity). The purged events'
 receipts remain in the checkpoint.
+
+The baseline keeps the order of edits. The hub dates each issue's state at that
+issue's last change, not at the time of the purge. If you edited an issue on an
+offline spoke after that change, your edit wins once the spoke syncs. The
+baseline holds each issue as one record, so if the hub changed the issue after
+your edit, the hub's title, body, status, owner, priority, and metadata all
+replace yours, even in fields the hub did not touch. Comments on both sides are
+kept, and a comment on the hub does not count as such a change.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
 events or an active quarantine. Negotiated relays use the full

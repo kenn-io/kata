@@ -83,6 +83,11 @@ a different `home`, or if a running daemon reports a different vault or cannot
 be verified, setup stops with an error instead of confirming the wrong vault.
 `kata doctor` also reports the local vault path.
 
+Older Kata versions don't know `home` and refuse to start while it is in
+`config.toml`. Before you go back to one, remove the `home` line. That version
+then picks the vault from `DOCBANK_HOME` again, or `~/.docbank`, so set
+`DOCBANK_HOME` in the daemon's environment if you use another vault.
+
 For a Docbank on another host, or a local one whose port and key you already
 fixed in its config (loopback `http://127.0.0.1:<port>` is allowed), run:
 

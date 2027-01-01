@@ -228,19 +228,22 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 		require.Equal(t, "plane-sync", events[0].Actor)
 		var payload map[string]any
 		require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
-		if item.Status != previous.Status {
-			require.Equal(t, item.Status, payload["status"])
-		} else {
-			require.NotContains(t, payload, "status")
-		}
+		// Any change to status, closed_reason, or closed_at emits all three
+		// together so replaying after an offline reopen stays valid.
+		require.Equal(t, item.Status, payload["status"])
 		require.NotContains(t, payload, "body")
 		require.NotContains(t, payload, "owner")
 		require.NotContains(t, payload, "priority")
 		if reason == "" {
+			require.Contains(t, payload, "closed_reason")
+			require.Contains(t, payload, "closed_at")
 			require.Nil(t, payload["closed_reason"])
 			require.Nil(t, payload["closed_at"])
 		} else {
 			require.Equal(t, reason, payload["closed_reason"])
+			require.Equal(t, at.UTC().Format(db.EventTimestampFormat), payload["closed_at"])
+			require.Contains(t, payload, "assignment_expires_on")
+			require.Nil(t, payload["assignment_expires_on"])
 		}
 		got, err := store.IssueByID(ctx, initial.ID)
 		require.NoError(t, err)

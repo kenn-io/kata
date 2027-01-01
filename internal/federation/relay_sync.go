@@ -2,6 +2,7 @@ package federation
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // relaySyncTurnBatches bounds the batches one sync turn exchanges per stream
@@ -23,6 +25,67 @@ var relaySyncTurnBatches = 8
 
 // relaySyncBatchLimit is the delivery count one event or receipt batch carries.
 var relaySyncBatchLimit = federationPollLimit
+
+// relayPushBatchBodyBytes keeps bridge/relay push requests below common 1 MiB
+// reverse-proxy limits (such as nginx client_max_body_size), matching direct
+// spoke pushes. A single envelope larger than this cap is sent alone.
+var relayPushBatchBodyBytes = maxFederationPushIngestBodyBytes
+
+// nextRelayPushBatchEnvelopes returns the longest non-empty prefix of envelopes
+// whose wire JSON request body fits within relayPushBatchBodyBytes. An
+// oversized first envelope is sent alone so one large change cannot stall the
+// stream when the upstream accepts it.
+func nextRelayPushBatchEnvelopes(stream string, after int64, envelopes []db.RelayEnvelope) ([]db.RelayEnvelope, error) {
+	if len(envelopes) <= 1 {
+		return envelopes, nil
+	}
+	overhead, err := relayWireBatchOverhead(stream, after)
+	if err != nil {
+		return nil, err
+	}
+	size := overhead
+	for i, envelope := range envelopes {
+		encodedSize, err := relayWireEnvelopeSize(envelope)
+		if err != nil {
+			return nil, err
+		}
+		size += encodedSize
+		if i > 0 {
+			size++
+		}
+		if size > relayPushBatchBodyBytes && i > 0 {
+			return envelopes[:i], nil
+		}
+	}
+	return envelopes, nil
+}
+
+// Measure using generated.AcceptRelayDeliveriesBody with v1-compatible HTML
+// escaping and nil-slice formatting to match the exact bytes oapi-codegen-dd
+// writes on the wire.
+func marshalRelayWireJSON(v any) ([]byte, error) {
+	return json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), json.FormatNilSliceAsNull(true))
+}
+
+func relayWireBatchOverhead(stream string, after int64) (int, error) {
+	raw, err := marshalRelayWireJSON(generated.AcceptRelayDeliveriesBody{
+		Stream:    stream,
+		After:     after,
+		Envelopes: []generated.RelayEnvelope{},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("marshal relay batch for size check: %w", err)
+	}
+	return len(raw), nil
+}
+
+func relayWireEnvelopeSize(envelope db.RelayEnvelope) (int, error) {
+	encoded, err := marshalRelayWireJSON(envelope)
+	if err != nil {
+		return 0, fmt.Errorf("encode wire relay envelope for size check: %w", err)
+	}
+	return len(encoded), nil
+}
 
 // relaySyncTurn records that a budgeted loop stopped with work still pending.
 type relaySyncTurn struct{ remaining bool }
@@ -278,6 +341,10 @@ func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.Fe
 		if err != nil {
 			return err
 		}
+		pending, err = nextRelayPushBatchEnvelopes(db.RelayStreamEvent, after, pending)
+		if err != nil {
+			return err
+		}
 		batch := db.RelayBatch{Stream: db.RelayStreamEvent, After: after, Envelopes: pending}
 		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 		if err != nil {
@@ -419,6 +486,10 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 				if err != nil {
 					return err
 				}
+			}
+			pending, err = nextRelayPushBatchEnvelopes(stream, after, pending)
+			if err != nil {
+				return err
 			}
 			batch := db.RelayBatch{Stream: stream, After: after, Envelopes: pending}
 			accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
