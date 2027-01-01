@@ -325,11 +325,14 @@ func TestDirectSpokeMoveAfterPurgeReconcilesBaselineCloses(t *testing.T) {
 			purge2, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: srcHub.ID, Title: "Purge 2", Author: "admin"})
 			require.NoError(t, err)
 
-			var deliveredHubCloses int
+			var deliveredHubCloses, deliveredSpokeCloses int
 			onPulled := func(_ int64, events []db.Event) {
 				for _, ev := range events {
-					if ev.UID == hubClose.UID {
+					switch ev.UID {
+					case hubClose.UID:
 						deliveredHubCloses++
+					case spokeClose.UID:
+						deliveredSpokeCloses++
 					}
 				}
 			}
@@ -378,9 +381,10 @@ func TestDirectSpokeMoveAfterPurgeReconcilesBaselineCloses(t *testing.T) {
 			require.NoError(t, err)
 
 			// Syncing both projects must succeed without remote event uid conflict,
-			// without refiring hooks for hubClose, and without creating pending local writes.
+			// without refiring hooks for hubClose or spokeClose, and without creating pending local writes.
 			syncBoth()
 			require.Equal(t, 1, deliveredHubCloses, "move backfill replacing a historical close must not refire hooks")
+			require.Zero(t, deliveredSpokeCloses, "move backfill upgrading an acknowledged spoke-origin close must not refire hooks")
 
 			for _, localProj := range []db.Project{srcLocal, dstLocal} {
 				b, err := spoke.FederationBindingByProject(ctx, localProj.ID)
@@ -542,6 +546,25 @@ func TestDirectSpokeBaselineKeepsEffectiveCloseAfterClosedAtShift(t *testing.T) 
 			effective, err = httpd.EffectiveIssueCloseEvent(ctx, spoke, got)
 			require.NoError(t, err)
 			require.Nil(t, effective, "non-explicit close after reopen must not resurrect the baseline close")
+
+			// Repeating an unrelated purge on the hub must still preserve the
+			// explicit absence of close attribution on both hub and spoke.
+			purgeAgain, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Second unrelated purge", Author: "admin"})
+			require.NoError(t, err)
+			_, err = hub.PurgeIssue(ctx, purgeAgain.ID, "admin", new("cleanup 2"))
+			require.NoError(t, err)
+			binding, err = spoke.FederationBindingByProject(ctx, replica.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, binding, cred))
+
+			for label, st := range map[string]db.Storage{"hub": hub, "spoke": spoke} {
+				gotAgain, err := st.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+				require.NoError(t, err, label)
+				require.Equal(t, "closed", gotAgain.Status, label)
+				effectiveAgain, err := httpd.EffectiveIssueCloseEvent(ctx, st, gotAgain)
+				require.NoError(t, err, label)
+				require.Nil(t, effectiveAgain, "%s must not resurrect obsolete close evidence after repeated purge", label)
+			}
 		})
 	}
 }

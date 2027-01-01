@@ -364,3 +364,19 @@ func AdoptionCloseEvent(item RemoteEvent) (RemoteEvent, error) {
 	item.ContentHash, err = RemoteEventContentHash(item)
 	return item, err
 }
+
+type federationHubPulledKey struct{}
+
+// WithFederationHubPulled marks an InsertRemoteEvents call whose batch was
+// pulled directly from a hub, allowing live own-origin events restored by the
+// hub (for example during move backfill after a baseline reset) to be recorded
+// as acknowledged without affecting direct InsertRemoteEvent callers.
+func WithFederationHubPulled(ctx context.Context) context.Context {
+	return context.WithValue(ctx, federationHubPulledKey{}, true)
+}
+
+// FederationHubPulled reports whether ctx marks a hub pull batch.
+func FederationHubPulled(ctx context.Context) bool {
+	pulled, _ := ctx.Value(federationHubPulledKey{}).(bool)
+	return pulled
+}

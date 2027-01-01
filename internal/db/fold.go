@@ -183,12 +183,8 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 	setFoldStatus(&issue, in.Status, e, false)
 	if e.Type == "issue.snapshot" && in.Status == "closed" {
 		issue.baselineCloseUID = in.EffectiveCloseUID
-		issue.baselineCloseSuperseded = false
 	} else if in.Status != "closed" {
-		if issue.baselineCloseUID != "" {
-			issue.baselineCloseSuperseded = true
-		}
-		issue.baselineCloseUID = ""
+		issue.baselineCloseUID = BaselineNoEffectiveClose
 	}
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
@@ -303,10 +299,8 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 	if !sameClose {
 		// A winning adoption restatement that changes close state replaces the
 		// issue from an adoption snapshot (which carries no effective_close_uid),
-		// so drop any earlier baseline close pin and let restoreImportedCloses
-		// match its closed_at.
+		// so revert to closed_at matching for its imported close.
 		issue.baselineCloseUID = ""
-		issue.baselineCloseSuperseded = false
 	}
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
@@ -511,19 +505,19 @@ func (p *FoldProjection) restoreImportedCloses(ordered []FoldEvent) {
 		if issue.Status != "closed" {
 			continue
 		}
-		if issue.baselineCloseUID != "" {
+		switch issue.baselineCloseUID {
+		case BaselineNoEffectiveClose:
+			continue
+		case "":
+			if issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
+				issue.StatusIntentUID = e.UID
+				p.Issues[e.IssueUID] = issue
+			}
+		default:
 			if e.UID == issue.baselineCloseUID {
 				issue.StatusIntentUID = e.UID
 				p.Issues[e.IssueUID] = issue
 			}
-			continue
-		}
-		if issue.baselineCloseSuperseded {
-			continue
-		}
-		if issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
-			issue.StatusIntentUID = e.UID
-			p.Issues[e.IssueUID] = issue
 		}
 	}
 }
@@ -562,16 +556,10 @@ func (p *FoldProjection) applyDeleted(e FoldEvent, payload map[string]jsontext.V
 func setFoldStatus(issue *FoldIssue, state string, event FoldEvent, explicit bool) {
 	if explicit {
 		issue.StatusIntentUID = event.UID
-		if issue.baselineCloseUID != "" {
-			issue.baselineCloseSuperseded = true
-		}
-		issue.baselineCloseUID = ""
+		issue.baselineCloseUID = BaselineNoEffectiveClose
 	} else if issue.Status != state {
 		issue.StatusIntentUID = ""
-		if issue.baselineCloseUID != "" {
-			issue.baselineCloseSuperseded = true
-		}
-		issue.baselineCloseUID = ""
+		issue.baselineCloseUID = BaselineNoEffectiveClose
 	}
 	issue.Status = state
 	issue.StatusClock = ClockOf(event)

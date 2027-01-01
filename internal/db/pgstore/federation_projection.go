@@ -303,7 +303,11 @@ func (s *Store) insertFederationBaselineEventsTx(
 		if err != nil {
 			return db.Event{}, err
 		}
-		if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+		if !feddb.RelayStateCapture(ctx) && issue.Status == "closed" {
+			closeUID := effectiveCloseByIssue[issue.UID]
+			if closeUID == "" {
+				closeUID = db.BaselineNoEffectiveClose
+			}
 			if snapshot, err = db.WithBaselineEffectiveClose(snapshot, closeUID); err != nil {
 				return db.Event{}, err
 			}

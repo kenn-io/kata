@@ -72,9 +72,16 @@ func AdoptionSnapshotPayload(payload string, mappings []AdoptionMapping) (string
 	return string(encoded), nil
 }
 
-// WithBaselineEffectiveClose attaches the selected effective close event UID to
-// a baseline issue.snapshot payload so spokes restore close provenance even when
-// a same-status update shifted closed_at.
+// BaselineNoEffectiveClose is written into EffectiveCloseUID on a hub baseline
+// issue.snapshot when a closed issue currently has no effective close event,
+// distinguishing an explicit absence of close attribution from legacy or
+// adoption snapshots that omit the field and rely on closed_at matching.
+const BaselineNoEffectiveClose = "none"
+
+// WithBaselineEffectiveClose attaches the selected effective close event UID
+// (or BaselineNoEffectiveClose when none applies) to a baseline issue.snapshot
+// payload so spokes restore close provenance even when a same-status update
+// shifted closed_at and never resurrect stale closes across repeated purges.
 func WithBaselineEffectiveClose(payload, closeUID string) (string, error) {
 	if closeUID == "" {
 		return payload, nil

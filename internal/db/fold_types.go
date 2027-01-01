@@ -82,13 +82,11 @@ type FoldIssue struct {
 	// restatements. Newly accepted intent must outrank the previous projection's
 	// writer; an older delayed event cannot manufacture a pending pointer.
 	StatusClock FoldClock `json:"-"`
-	// baselineCloseUID carries an explicit effective close identity named by a
-	// baseline issue.snapshot so same-status updates that shift closed_at still
-	// resolve the restored historical close. Cleared on any later status change;
-	// baselineCloseSuperseded prevents falling back to timestamp matching once a
-	// baseline close has been superseded by a reopen or newer close.
-	baselineCloseUID        string
-	baselineCloseSuperseded bool
+	// baselineCloseUID carries the close attribution mode for restoreImportedCloses:
+	// "" matches imported closes by closed_at (legacy/adoption snapshots),
+	// BaselineNoEffectiveClose ("none") suppresses imported-close matching,
+	// and any other non-empty value pins that exact historical close UID.
+	baselineCloseUID string `json:"-"`
 }
 
 // FoldComment is the replayed comment state keyed by stable comment UID.

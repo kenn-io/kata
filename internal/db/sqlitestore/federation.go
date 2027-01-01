@@ -929,18 +929,6 @@ func (d *Store) insertRemoteEventTx(
 		return false, err
 	}
 
-	skipRelay := false
-	if ev.Type == "issue.close_history" {
-		unwrapped, err := db.AdoptionCloseEvent(ev)
-		if err != nil {
-			return false, err
-		}
-		ev = unwrapped
-		payload = unwrapped.Payload
-		createdAt = unwrapped.CreatedAt.UTC().Format(sqliteTimeFormat)
-		skipRelay = true
-	}
-
 	if strings.HasPrefix(ev.Type, "cron.") {
 		if err := crondb.ValidateAcceptedCronEvent(ev); err != nil {
 			return false, err
@@ -988,11 +976,10 @@ func (d *Store) insertRemoteEventTx(
 		HLC:               &clock,
 		CreatedAt:         createdAt,
 		ContentHash:       ev.ContentHash,
-		SkipRelay:         skipRelay,
 	}); err != nil {
 		return false, err
 	}
-	if ev.OriginInstanceUID == d.InstanceUID() && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+	if (replacedRetainedClose || db.FederationHubPulled(ctx)) && ev.OriginInstanceUID == d.InstanceUID() && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
 		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{ev.EventUID}); err != nil {
 			return false, err
 		}
@@ -1313,7 +1300,11 @@ func (d *Store) insertFederationBaselineEventsTx(
 		if err != nil {
 			return db.Event{}, err
 		}
-		if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+		if !feddb.RelayStateCapture(ctx) && issue.Status == "closed" {
+			closeUID := effectiveCloseByIssue[issue.UID]
+			if closeUID == "" {
+				closeUID = db.BaselineNoEffectiveClose
+			}
 			if payload, err = db.WithBaselineEffectiveClose(payload, closeUID); err != nil {
 				return db.Event{}, err
 			}

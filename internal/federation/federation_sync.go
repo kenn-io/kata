@@ -1202,9 +1202,20 @@ func pullDirectSpoke(
 		if len(pending) > 0 {
 			batch := make([]db.RemoteEvent, len(pending))
 			for j, i := range pending {
-				batch[j] = remoteEventFromEnvelope(body.Events[i])
+				remote := remoteEventFromEnvelope(body.Events[i])
+				if remote.Type == "issue.close_history" {
+					if _, _, err := db.ValidateRemoteEventContentHash(remote); err != nil {
+						return err
+					}
+					unwrapped, err := db.AdoptionCloseEvent(remote)
+					if err != nil {
+						return err
+					}
+					remote = unwrapped
+				}
+				batch[j] = remote
 			}
-			inserted, err := store.InsertRemoteEvents(ctx, binding.ProjectID, batch)
+			inserted, err := store.InsertRemoteEvents(db.WithFederationHubPulled(ctx), binding.ProjectID, batch)
 			if err != nil {
 				return err
 			}
@@ -1425,14 +1436,17 @@ func shouldDeliverDuplicateLocalEcho(
 		}
 		binding, runStartBinding = actualBinding, actualBinding
 	}
-	if event.ID > binding.PushCursorEventID {
-		acknowledged, err := store.IsFederationEventAcknowledged(ctx, binding.ProjectID, event.UID)
-		if err != nil {
-			return false, err
-		}
-		if !acknowledged {
-			return true, nil
-		}
+	acknowledged, err := store.IsFederationEventAcknowledged(ctx, binding.ProjectID, event.UID)
+	if err != nil {
+		return false, err
+	}
+	if event.ID > binding.PushCursorEventID && !acknowledged {
+		return true, nil
+	}
+	if acknowledged && event.Type == "issue.closed" {
+		// Reconciling a restored historical close to its live copy upgrades
+		// local history without refiring already-completed close automation.
+		return false, nil
 	}
 	if event.IssueID == nil && event.IssueUID != nil {
 		return true, nil
