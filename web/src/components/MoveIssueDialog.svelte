@@ -1,6 +1,6 @@
 <script lang="ts">
   /* eslint-disable svelte/prefer-svelte-reactivity */
-  import { Button, SearchInput, overlayScrollbars } from '@kenn-io/kit-ui'
+  import { Button, SearchInput, matchesWords, overlayScrollbars } from '@kenn-io/kit-ui'
   import Modal from './Modal.svelte'
   import { tick } from 'svelte'
   import type { KataProjectSummary, KataTaskDetail } from '../lib/kata/types'
@@ -79,14 +79,8 @@
     if (pendingProject && !available.some((project) => project.uid === pendingProject?.uid)) {
       available.push(pendingProject)
     }
-    const query = moveQuery.trim().toLocaleLowerCase()
-    return query
-      ? available.filter((project) =>
-          [project.name, destinationContext(project) ?? ''].some((value) =>
-            value.toLocaleLowerCase().includes(query),
-          ),
-        )
-      : available
+    const matches = matchesWords(moveQuery)
+    return available.filter((project) => matches([project.name, destinationContext(project)]))
   })
 
   $effect(() => {

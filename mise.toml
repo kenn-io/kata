@@ -11,8 +11,8 @@ bun = "1.4.4"
 "go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen" = "3.76.5"
 # Each fastgcl release supports one golangci-lint version, which .custom-gcl.yml names.
 "go:go.kenn.io/fastgcl" = "0.0.6"
-"go:go.kenn.io/kit/cmd/huma-check" = "0.82.0"
-"go:go.kenn.io/kit/cmd/kennlint" = "0.72.1-0.20261224164309-5bee9b77d4c1"
+"go:go.kenn.io/kit/cmd/huma-check" = "0.86.0"
+"go:go.kenn.io/kit/cmd/kennlint" = "0.86.0"
 
 # On Windows mise runs tasks in cmd, so tasks with shell syntax name bash.
 [tasks.api-generate]

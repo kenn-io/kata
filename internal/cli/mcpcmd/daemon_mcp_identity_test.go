@@ -97,11 +97,12 @@ func TestDaemonMCPIdentityRequests(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	handler, err := NewDaemonMCPHandler(ctx, store, config.MCPConfig{
+	handler, stopMCP, err := NewDaemonMCPHandler(ctx, store, config.MCPConfig{
 		Actor: "configured-impostor", Projects: []string{project.Name},
 		StartupSections: []string{"issue_discovery", "issue_mutation", "projects"},
 	}, "", kitdaemon.Endpoint{Network: "tcp", Address: address.Host}, auth)
 	require.NoError(t, err)
+	t.Cleanup(stopMCP)
 	gateway := httptest.NewServer(handler)
 	t.Cleanup(gateway.Close)
 	endpoint := gateway.URL + "/mcp"
@@ -283,10 +284,11 @@ func TestDaemonMCPIdentitySessionsAndRequestsReleaseDaemonConnections(t *testing
 	t.Cleanup(func() { _ = rest.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	handler, err := NewDaemonMCPHandler(ctx, store, config.MCPConfig{
+	handler, stopMCP, err := NewDaemonMCPHandler(ctx, store, config.MCPConfig{
 		Projects: []string{project.Name}, StartupSections: []string{"issue_discovery"},
 	}, "", kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: socket}, auth)
 	require.NoError(t, err)
+	t.Cleanup(stopMCP)
 	gateway := httptest.NewServer(handler)
 	t.Cleanup(gateway.Close)
 	base := http.DefaultTransport.(*http.Transport).Clone()
@@ -364,8 +366,9 @@ func TestDaemonMCPIdentityModernDrainsActivityAfterResponse(t *testing.T) {
 		original := http.DefaultTransport
 		http.DefaultTransport = rest.Client().Transport
 		defer func() { http.DefaultTransport = original }()
-		handler, err := NewDaemonMCPHandler(t.Context(), store, config.MCPConfig{AllProjects: true, StartupSections: []string{"projects"}}, "", kitdaemon.Endpoint{Network: "tcp", Address: "127.0.0.1:7777"}, auth)
+		handler, stopMCP, err := NewDaemonMCPHandler(t.Context(), store, config.MCPConfig{AllProjects: true, StartupSections: []string{"projects"}}, "", kitdaemon.Endpoint{Network: "tcp", Address: "127.0.0.1:7777"}, auth)
 		require.NoError(t, err)
+		t.Cleanup(stopMCP)
 		callCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		request := httptest.NewRequestWithContext(callCtx, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kata_projects","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
