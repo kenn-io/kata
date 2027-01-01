@@ -147,9 +147,10 @@ func FederationPrivateEventSQL(alias string) string {
 }
 
 // FederationResolvedEventSQL identifies events the push resolved ahead of its
-// cursor: those the hub accepted out of order and those an operator skipped.
+// cursor: those the hub accepted out of order, those kept local-only after a
+// rejoin refusal, and those an operator skipped.
 func FederationResolvedEventSQL(alias string) string {
-	return federationMarkedEventSQL(alias, `'1'`)
+	return federationMarkedEventSQL(alias, `'1','local'`)
 }
 
 // privateEventIssueSQL reports whether another, unshared project holds the

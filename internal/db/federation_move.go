@@ -274,18 +274,20 @@ func FederationKeptIssue(ctx context.Context, q MoveQuery, projectID int64, issu
 }
 
 // CheckFederationKeptIssueMove blocks moves involving a project with retained
-// events, and moves of a task with a skipped comment. A move sends every
-// comment, and the skipped event can sit in a former project or be gone.
+// events on surviving tasks, and moves of a task with local-only history or a
+// skipped comment. A move sends the full task including comments, and retained
+// events can sit in a former project or be gone.
 func CheckFederationKeptIssueMove(ctx context.Context, q MoveQuery, issueUID string, from, to int64) error {
-	var skipped bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, FederationSkippedCommentPrefix+issueUID).Scan(&skipped); err != nil {
+	var blocked bool
+	//nolint:gosec // G202: the SQL fragment uses a fixed alias; values are bound.
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1) OR EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$2 AND `+federationKeptLocalSQL("e")+`)`, FederationSkippedCommentPrefix+issueUID, issueUID).Scan(&blocked); err != nil {
 		return err
 	}
-	if skipped {
+	if blocked {
 		return errors.Join(ErrFederatedMoveUnsupported, ErrFederatedMoveUnsharedHistory)
 	}
 	for _, projectID := range []int64{from, to} {
-		kept, err := HasKeptFederationEvents(ctx, q, projectID)
+		kept, err := hasLiveKeptFederationEvents(ctx, q, projectID)
 		if err != nil {
 			return err
 		}
@@ -353,30 +355,66 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 	if err != nil || n == 0 {
 		return false, err
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value)
+ SELECT $1 || e.issue_uid,'1' FROM events e
+ WHERE e.project_id=$2 AND e.id=$3 AND e.issue_uid IS NOT NULL
+ AND e.type IN ('issue.commented','issue.comment_edited','issue.created','issue.snapshot','`+RepeatedImportEventType+`')
+ AND EXISTS (SELECT 1 FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.uid=e.issue_uid)
+ ON CONFLICT(key) DO NOTHING`, FederationSkippedCommentPrefix, projectID, eventID); err != nil {
+		return false, err
+	}
 	return true, FoldFederationAcknowledgedEvents(ctx, tx, projectID, origin)
 }
 
-// KeepSkippedFederationEvents marks what a reset keeps of the events a
-// quarantine skip passes over: whole tasks the hub never confirmed, and comments
-// and added labels and links on other tasks. Other edits are left out, because
-// one newer than the hub's snapshot would show a state the hub never gets, and
-// so are tasks that ever moved between projects. Call it before the push cursor advances to through.
-func KeepSkippedFederationEvents(ctx context.Context, tx *sql.Tx, projectID, through int64, origin string) error {
-	skipped := ` FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=e.project_id
- WHERE e.project_id=$2 AND e.origin_instance_uid=$3 AND e.id>b.push_cursor_event_id AND e.id<=$4 AND ` + FederationUnresolvedEventSQL("e")
-	keep := `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'local'` + skipped
-	for _, step := range []struct{ query, prefix string }{
-		{`INSERT INTO meta(key,value) SELECT DISTINCT $1 || e.issue_uid,'1'` + skipped + `
- AND e.type IN ('issue.commented','issue.comment_edited','issue.created','issue.snapshot','` + RepeatedImportEventType + `')
- AND EXISTS (SELECT 1 FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.uid=e.issue_uid)`, FederationSkippedCommentPrefix},
-		{keep + ` AND ` + federationUnsentCreationSQL("e"), FederationAcknowledgedEventPrefix},
-		{keep + ` AND ` + federationNeverMovedSQL("e") + `
+// KeepSkippedFederationEvents marks what a reset keeps of the listed events
+// that a quarantine skip passes over: whole tasks the hub never confirmed, and
+// comments and added labels and links on other tasks. Other edits are left out,
+// because one newer than the hub's snapshot would show a state the hub never
+// gets, and so are tasks that ever moved between projects. Call it before
+// RecordFederationAcknowledgedEvents resolves the skipped events.
+func KeepSkippedFederationEvents(ctx context.Context, tx *sql.Tx, projectID int64, uids []string, origin string) error {
+	if len(uids) == 0 {
+		return nil
+	}
+	const chunkSize = 500
+	steps := []struct{ prefix, head, tail string }{
+		{
+			prefix: FederationSkippedCommentPrefix,
+			head:   `INSERT INTO meta(key,value) SELECT DISTINCT $1 || e.issue_uid,'1'`,
+			tail: ` AND e.type IN ('issue.commented','issue.comment_edited','issue.created','issue.snapshot','` + RepeatedImportEventType + `')
+ AND EXISTS (SELECT 1 FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.uid=e.issue_uid)`,
+		},
+		{
+			prefix: FederationAcknowledgedEventPrefix,
+			head:   `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'local'`,
+			tail:   ` AND ` + federationUnsentCreationSQL("e"),
+		},
+		{
+			prefix: FederationAcknowledgedEventPrefix,
+			head:   `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'local'`,
+			tail: ` AND ` + federationNeverMovedSQL("e") + `
  AND (e.type IN ('issue.commented','issue.comment_edited','issue.labeled','issue.linked')
  OR (e.type='issue.links_changed' AND e.payload NOT LIKE '%_removed_uid%')
- OR EXISTS (SELECT 1 FROM events root WHERE root.project_id=e.project_id AND root.issue_uid=e.issue_uid AND root.type='issue.created' AND ` + federationKeptLocalSQL("root") + `))`, FederationAcknowledgedEventPrefix},
-	} {
-		if _, err := tx.ExecContext(ctx, step.query+` ON CONFLICT(key) DO NOTHING`, step.prefix, projectID, origin, through); err != nil {
-			return err
+ OR EXISTS (SELECT 1 FROM events root WHERE root.project_id=e.project_id AND root.issue_uid=e.issue_uid AND root.type='issue.created' AND ` + federationKeptLocalSQL("root") + `))`,
+		},
+	}
+	for _, step := range steps {
+		for start := 0; start < len(uids); start += chunkSize {
+			chunk := uids[start:min(start+chunkSize, len(uids))]
+			placeholders := make([]string, len(chunk))
+			args := make([]any, 0, 3+len(chunk))
+			args = append(args, step.prefix, projectID, origin)
+			for i, uid := range chunk {
+				placeholders[i] = fmt.Sprintf("$%d", i+4)
+				args = append(args, uid)
+			}
+			skipped := ` FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=e.project_id
+ WHERE e.project_id=$2 AND e.origin_instance_uid=$3 AND e.id>b.push_cursor_event_id
+ AND e.uid IN (` + strings.Join(placeholders, ",") + `) AND ` + FederationUnresolvedEventSQL("e")
+			//nolint:gosec // G202: only fixed fragments and generated placeholders are joined; values are bound.
+			if _, err := tx.ExecContext(ctx, step.head+skipped+step.tail+` ON CONFLICT(key) DO NOTHING`, args...); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -425,6 +463,15 @@ func HasFederationEventsToRestore(ctx context.Context, tx *sql.Tx, projectID int
 func HasKeptFederationEvents(ctx context.Context, q MoveQuery, projectID int64) (bool, error) {
 	var exists bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects p JOIN meta m ON m.key >= $2 || p.uid AND m.key < $2 || p.uid || 'z' AND substr(m.key,1,length($2 || p.uid || '.'))=$2 || p.uid || '.' JOIN events e ON +e.project_id=p.id AND e.uid=substr(m.key,length($2 || p.uid || '.')+1) WHERE p.id=$1 AND m.value='local')`, projectID, FederationAcknowledgedEventPrefix).Scan(&exists)
+	return exists, err
+}
+
+// hasLiveKeptFederationEvents reports whether a project has retained local-only
+// events for tasks that still exist (or non-issue events). Retained events left
+// behind for tasks purged on the hub do not block moves of unrelated tasks.
+func hasLiveKeptFederationEvents(ctx context.Context, q MoveQuery, projectID int64) (bool, error) {
+	var exists bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects p JOIN meta m ON m.key >= $2 || p.uid AND m.key < $2 || p.uid || 'z' AND substr(m.key,1,length($2 || p.uid || '.'))=$2 || p.uid || '.' JOIN events e ON +e.project_id=p.id AND e.uid=substr(m.key,length($2 || p.uid || '.')+1) WHERE p.id=$1 AND m.value='local' AND (e.issue_uid IS NULL OR EXISTS (SELECT 1 FROM issues i WHERE i.uid=e.issue_uid)))`, projectID, FederationAcknowledgedEventPrefix).Scan(&exists)
 	return exists, err
 }
 

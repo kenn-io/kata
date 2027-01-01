@@ -3246,9 +3246,12 @@ resets and [only some of the skipped work stays](#what-a-reset-keeps).
 
 A skipped task that stays local never reaches the hub, and neither do later
 changes to it. To share it, create it again as a new task. A move sends the
-task's comments to the hub, so after a skip the spoke can refuse to move tasks
-into or out of the project, and refuses to move a task with a skipped comment,
-with `federated_move_unsupported`. Move the task on the hub instead.
+task's comments to the hub, so while a project holds surviving skipped or
+local-only work the spoke refuses to move tasks into or out of it, and refuses
+to move a task with a skipped or local-only comment, with
+`federated_move_unsupported`. Move the task on the hub instead. Once a hub purge
+removes the only tasks that had skipped work, unrelated moves in that project
+succeed again.
 
 If you moved the task to another shared project, fix the cause and retry instead
 of skipping. When you skip a comment edit, the hub never gets it, so that task
@@ -3345,7 +3348,7 @@ events or an active quarantine. Negotiated relays use the full
 ### What a reset keeps
 
 A reset replaces a direct spoke's copy of the project with the hub's current
-version. It keeps some work that never reached the hub: batches passed over with
+version. It keeps some work that never reached the hub: events passed over with
 [`quarantine skip`](#other-validation-quarantines), and offline work held by a
 [read-only rejoin](#rejoining-after-a-leave).
 

@@ -14,6 +14,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   logs it, and retries at the next backup interval, creating the storage
   subdirectory once the folder returns. See
   [Scheduled backups](operations/backup-restore.md#scheduled-backups).
+- Keep new tasks that exist only on your computer when the team hub purges
+  another task. The purge used to delete tasks you had passed over with
+  `kata federation quarantine skip`, and tasks you created offline before joining
+  again without `--push`. Comments, and labels and links you added to shared
+  tasks, stay too. Work on tasks that ever moved between projects can still be
+  lost. After a skip, move tasks on the hub while surviving skipped work remains,
+  because your computer can refuse to move them. See
+  [What a reset keeps](operations/federation.md#what-a-reset-keeps).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See
@@ -214,13 +222,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   the error names the task. That one task used to stop the status sync of all
   others. A server error in answer to the change itself still pauses the sync,
   because Kata can't tell whether the change arrived.
-- Keep new tasks that exist only on your computer when the team hub purges
-  another task. The purge used to delete tasks you had passed over with
-  `kata federation quarantine skip`, and tasks you created offline before joining
-  again without `--push`. Comments, and labels and links you added to shared
-  tasks, stay too. Work on tasks that ever moved between projects can still be
-  lost. After a skip, move tasks on the hub, because your computer can refuse to
-  move them. See [What a reset keeps](operations/federation.md#what-a-reset-keeps).
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in

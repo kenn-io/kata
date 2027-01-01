@@ -22,21 +22,22 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 			require.NoError(t, err)
 			bindRejoinSpokes(t, store, project)
 			purged, shared := createHubIssue(t, store, project), createHubIssue(t, store, project)
-			accepted, sent := createLocalWork(t, store, project)
+			accepted, _, sent := createLocalWork(t, store, project)
 			require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, sent.ID))
 			if !skipped {
 				_, err = store.LeaveFederationReplica(ctx, project.ID)
 				require.NoError(t, err)
 			}
-			local, _ := createLocalWork(t, store, project)
-			createLocalComment(t, store, purged)
-			last := createLocalComment(t, store, shared)
+			local, localCreated, localComment := createLocalWork(t, store, project)
+			purgedComment := createLocalComment(t, store, purged)
+			sharedComment := createLocalComment(t, store, shared)
 			if skipped {
 				_, edit, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: shared.ID, Title: new("skipped title"), Actor: "new-actor"})
 				require.NoError(t, err)
-				last = *edit
-				skipFederationPush(t, store, project, last)
-				require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), last.ID))
+				skipFederationPush(t, store, project, localCreated, localComment, purgedComment, sharedComment, *edit)
+				binding, err := store.FederationBindingByProject(ctx, project.ID)
+				require.NoError(t, err)
+				require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
 			} else {
 				_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Actor: "new-actor", Enabled: true})
 				require.NoError(t, err)
@@ -62,6 +63,46 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 			}))
 		})
 	}
+	t.Run("skipping one quarantine keeps only its listed events", func(t *testing.T) {
+		ctx := t.Context()
+		project, err := store.CreateProject(ctx, "skip-listed-only")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, project)
+		earlier, earlierCreated, earlierComment := createLocalWork(t, store, project)
+		later, laterCreated, laterComment := createLocalWork(t, store, project)
+		q1, err := store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
+			ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush,
+			FirstEventID: earlierCreated.ID, LastEventID: earlierComment.ID,
+			EventUIDs: []string{earlierCreated.UID, earlierComment.UID}, Error: "refused", CreatedAt: time.Now().UTC(),
+		})
+		require.NoError(t, err)
+		q2, err := store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
+			ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush,
+			FirstEventID: laterCreated.ID, LastEventID: laterComment.ID,
+			EventUIDs: []string{laterCreated.UID, laterComment.UID}, Error: "refused", CreatedAt: time.Now().UTC(),
+		})
+		require.NoError(t, err)
+		_, err = store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q2.ID, ProjectID: project.ID, Actor: "operator"})
+		require.NoError(t, err)
+		binding, err := store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		require.Zero(t, binding.PushCursorEventID)
+		pending, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		require.Equal(t, []string{earlierCreated.UID, earlierComment.UID}, []string{pending[0].UID, pending[1].UID})
+		require.Len(t, pending, 2)
+
+		// Retrying and accepting the earlier group then resetting must keep only the skipped later task.
+		_, err = store.RetryFederationQuarantine(ctx, db.RetryFederationQuarantineParams{ID: q1.ID, ProjectID: project.ID, Actor: "operator"})
+		require.NoError(t, err)
+		require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, project.ID, []string{earlierCreated.UID, earlierComment.UID}))
+		binding, err = store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		requireLocalWork(t, store, later)
+		_, err = store.IssueByUID(ctx, earlier.UID, db.IncludeDeletedYes)
+		require.ErrorIs(t, err, db.ErrNotFound)
+	})
 	t.Run("a move cannot send a skipped comment", func(t *testing.T) {
 		ctx := t.Context()
 		projects := make([]db.Project, 3)
@@ -73,30 +114,95 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		bindRejoinSpokes(t, store, projects...)
 		issue := createHubIssue(t, store, projects[0])
 		skipFederationPush(t, store, projects[0], createLocalComment(t, store, issue))
-		origin, err := uid.New()
-		require.NoError(t, err)
-		document := string(dbtest.IssueDocument(t, issue.UID, jsontext.Value(`{"uid":"`+issue.UID+`","short_id":"`+issue.ShortID+`","title":"shared"}`)))
-		inserted, err := store.InsertRemoteEvent(ctx, projects[1].ID, dbtest.NewRemoteEvent(t, projects[1], &issue.UID, "issue.moved", "hub-actor", origin, time.Now().UnixMilli()+1, jsontext.Value(
-			`{"issue_uid":"`+issue.UID+`","from_project_uid":"`+projects[0].UID+`","to_project_uid":"`+projects[1].UID+`","from_short_id":"`+issue.ShortID+`","to_short_id":"`+issue.ShortID+`","snapshot":`+document+`}`)))
-		require.NoError(t, err)
-		require.True(t, inserted)
-		require.NoError(t, store.MaterializeFederatedProject(ctx, projects[1].ID))
-		moved, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-		require.NoError(t, err)
-		require.Equal(t, projects[1].ID, moved.ProjectID)
+		moved := hubMoveIssue(t, store, issue, projects[0], projects[1])
 		requireLocalWork(t, store, moved)
 		for _, to := range []db.Project{projects[0], projects[2]} {
 			requireRejoinMove(t, store, moved, projects[1], to, db.ErrFederatedMoveUnsharedHistory)
 		}
 	})
+	t.Run("a move cannot send a kept dependent reply after a hub move", func(t *testing.T) {
+		ctx := t.Context()
+		projects := make([]db.Project, 3)
+		for i, name := range []string{"dependent-reply-a", "dependent-reply-b", "dependent-reply-c"} {
+			var err error
+			projects[i], err = store.CreateProject(ctx, name)
+			require.NoError(t, err)
+		}
+		bindRejoinSpokes(t, store, projects...)
+		taskA := createHubIssue(t, store, projects[0])
+		taskB := createHubIssue(t, store, projects[0])
+		unrelated := createHubIssue(t, store, projects[0])
+		commentA, commentAEvent, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: taskA.ID, Author: "new-actor", Body: "local note"})
+		require.NoError(t, err)
+		skipFederationPush(t, store, projects[0], commentAEvent)
+		_, replyEvent, err := store.CreateComment(ctx, db.CreateCommentParams{
+			IssueID: taskB.ID, Author: "new-actor", Body: "local note",
+			ReplyToUID: commentA.UID, ReplyKind: "reply",
+		})
+		require.NoError(t, err)
+		kept, err := store.KeepFederationCommentDependentLocal(ctx, projects[0].ID, replyEvent.ID)
+		require.NoError(t, err)
+		require.True(t, kept)
+
+		movedB := hubMoveIssue(t, store, taskB, projects[0], projects[1])
+		movedUnrelated := hubMoveIssue(t, store, unrelated, projects[0], projects[1])
+		requireLocalWork(t, store, movedB)
+		for _, to := range []db.Project{projects[0], projects[2]} {
+			requireRejoinMove(t, store, movedB, projects[1], to, db.ErrFederatedMoveUnsharedHistory)
+		}
+		requireRejoinMove(t, store, movedUnrelated, projects[1], projects[2], nil)
+	})
+	t.Run("purged task skipped history does not block unrelated moves", func(t *testing.T) {
+		ctx := t.Context()
+		projectA, err := store.CreateProject(ctx, "purged-skip-a")
+		require.NoError(t, err)
+		projectB, err := store.CreateProject(ctx, "purged-skip-b")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, projectA, projectB)
+		purged := createHubIssue(t, store, projectA)
+		shared := createHubIssue(t, store, projectA)
+		incoming := createHubIssue(t, store, projectB)
+		commentEvent := createLocalComment(t, store, purged)
+		_, labelEvent, err := store.AddLabelAndEvent(ctx, purged.ID, db.LabelEventParams{Label: "triage", EventType: "issue.labeled", Actor: "new-actor"})
+		require.NoError(t, err)
+		skipFederationPush(t, store, projectA, commentEvent, labelEvent)
+		binding, err := store.FederationBindingByProject(ctx, projectA.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projectA.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, projectA, shared)
+		_, err = store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+		require.ErrorIs(t, err, db.ErrNotFound)
+
+		reloadedShared, err := store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		requireRejoinMove(t, store, reloadedShared, projectA, projectB, nil)
+		requireRejoinMove(t, store, incoming, projectB, projectA, nil)
+	})
 	return nil
 }
 
-func createLocalWork(t *testing.T, store db.Storage, project db.Project) (db.Issue, db.Event) {
+func hubMoveIssue(t *testing.T, store db.Storage, issue db.Issue, from, to db.Project) db.Issue {
 	t.Helper()
-	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "local task", Author: "new-actor"})
+	ctx := t.Context()
+	origin, err := uid.New()
 	require.NoError(t, err)
-	return issue, createLocalComment(t, store, issue)
+	document := string(dbtest.IssueDocument(t, issue.UID, jsontext.Value(`{"uid":"`+issue.UID+`","short_id":"`+issue.ShortID+`","title":"`+issue.Title+`"}`)))
+	inserted, err := store.InsertRemoteEvent(ctx, to.ID, dbtest.NewRemoteEvent(t, to, &issue.UID, "issue.moved", "hub-actor", origin, time.Now().UnixMilli()+1, jsontext.Value(
+		`{"issue_uid":"`+issue.UID+`","from_project_uid":"`+from.UID+`","to_project_uid":"`+to.UID+`","from_short_id":"`+issue.ShortID+`","to_short_id":"`+issue.ShortID+`","snapshot":`+document+`}`)))
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, to.ID))
+	moved, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, to.ID, moved.ProjectID)
+	return moved
+}
+
+func createLocalWork(t *testing.T, store db.Storage, project db.Project) (db.Issue, db.Event, db.Event) {
+	t.Helper()
+	issue, created, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "local task", Author: "new-actor"})
+	require.NoError(t, err)
+	return issue, created, createLocalComment(t, store, issue)
 }
 
 func createLocalComment(t *testing.T, store db.Storage, issue db.Issue) db.Event {
@@ -106,13 +212,19 @@ func createLocalComment(t *testing.T, store db.Storage, issue db.Issue) db.Event
 	return event
 }
 
-func skipFederationPush(t *testing.T, store db.Storage, project db.Project, last db.Event) {
+func skipFederationPush(t *testing.T, store db.Storage, project db.Project, events ...db.Event) {
 	t.Helper()
-	binding, err := store.FederationBindingByProject(t.Context(), project.ID)
-	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	uids := make([]string, len(events))
+	firstID, lastID := events[0].ID, events[0].ID
+	for i, event := range events {
+		uids[i] = event.UID
+		firstID = min(firstID, event.ID)
+		lastID = max(lastID, event.ID)
+	}
 	quarantine, err := store.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{
-		ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: binding.PushCursorEventID + 1,
-		LastEventID: last.ID, Error: "references unknown issue", CreatedAt: time.Now().UTC(),
+		ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: firstID,
+		LastEventID: lastID, EventUIDs: uids, Error: "references unknown issue", CreatedAt: time.Now().UTC(),
 	})
 	require.NoError(t, err)
 	_, err = store.SkipFederationQuarantine(t.Context(), db.SkipFederationQuarantineParams{ID: quarantine.ID, ProjectID: project.ID, Actor: "operator"})
