@@ -2245,6 +2245,16 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* A long date takes a second line rather than width from the title. */
+  .cell-date {
+    white-space: normal;
+    line-height: 1.2;
+  }
+
+  .date-day {
+    white-space: nowrap;
+  }
+
   /* The +N stays visible: only the ID list ellipsizes. */
   .cell-blocked-by {
     display: flex;
@@ -2372,15 +2382,8 @@
       visibility: hidden;
     }
 
-    /* The date takes a second line rather than width from the title. */
     .cell-date {
-      white-space: normal;
       font-size: var(--font-size-2xs);
-      line-height: 1.2;
-    }
-
-    .date-day {
-      white-space: nowrap;
     }
 
     /* The second selector outranks the Owner sort's wider minimum. */

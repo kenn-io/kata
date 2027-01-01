@@ -185,6 +185,21 @@ test.describe('on a phone', () => {
     expect(await date.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
   })
 
+  test('Today shows the full scheduled date on a phone turned sideways', async ({ page, kata }) => {
+    await page.setViewportSize({ width: 844, height: 390 })
+    const credentials = await kata.launch(page)
+    await kata.seedIssue(page, credentials, {
+      title: 'Review release notes',
+      metadata: { scheduled_on: '2020-11-28' },
+    })
+    await page.goto(kata.origin + '/kata?view=today')
+
+    const date = page.locator('.cell-date').filter({ hasText: "Scheduled Nov 28 '20" })
+    await expect(date).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    expect(await date.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  })
+
   for (const layout of ['list', 'board']) {
     test(`a long refusal leaves Dismiss and Complete reachable in the ${layout}`, async ({
       page,
