@@ -33,8 +33,9 @@ func (d *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 			}
 			return scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, project.ID))
 		}
+		includeBaselineCloses := db.RequireEventFeatures(in.Features, db.BaselineClosesEventFeature) == nil
 		readPage := func(afterID int64, limit int) ([]db.Event, error) {
-			return db.ReadFederationEventPage(ctx, tx, project, in.IssueUID, afterID, limit, false, func(where string, args ...any) ([]db.Event, error) {
+			return db.ReadFederationEventPageWithOptions(ctx, tx, project, in.IssueUID, afterID, limit, false, includeBaselineCloses, func(where string, args ...any) ([]db.Event, error) {
 				return (sqlquery.Query{SQL: strings.TrimSuffix(eventSelectByID, " WHERE e.id = ?") + where, Args: args}).All(ctx, tx, func(rows *sql.Rows) (db.Event, error) {
 					return scanEvent(rows)
 				})
