@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,7 +28,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
-func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
+func TestDaemonRestartPublishesReachableBrowserAddress(t *testing.T) {
 	for _, listen := range []string{"127.0.0.1:0", "", "0.0.0.0:0"} {
 		t.Run("listen="+listen, func(t *testing.T) {
 			clitest.SetupKataEnv(t)
@@ -75,24 +76,42 @@ func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
 				return cmd, before
 			}
 			cmd, first := start()
+			requireBrowserAddressReachable(t, ns.DataDir, first)
 			require.NoError(t, daemonruntime.SignalDaemonStop(first, ns.DBHash))
 			require.NoError(t, cmd.Wait())
 			_, before := start()
-			require.Equal(t, first.Metadata["web_origin"], before.Metadata["web_origin"])
-			require.Equal(t, first.Address, before.Address)
-			origin := before.Metadata["web_origin"]
+			requireBrowserAddressReachable(t, ns.DataDir, before)
 			after, err := requestDaemonRestart(t.Context(), ns, before, exe, nil)
 			require.NoError(t, err)
 			require.NotEqual(t, restartGeneration(before), restartGeneration(after))
-			require.Equal(t, origin, after.Metadata["web_origin"])
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
-			require.NoError(t, err)
-			resp, err := http.DefaultClient.Do(req)
-			require.NoError(t, err)
-			_ = resp.Body.Close()
-			require.Equal(t, http.StatusOK, resp.StatusCode)
+			requireBrowserAddressReachable(t, ns.DataDir, after)
 		})
 	}
+}
+
+// Each launch may choose a new port if another process has taken the saved one.
+// Address reuse is covered with a controlled listener in the HTTP server tests.
+func requireBrowserAddressReachable(t *testing.T, dataDir string, rec kitdaemon.RuntimeRecord) {
+	t.Helper()
+	origin := rec.Metadata["web_origin"]
+	require.NotEmpty(t, origin)
+	portFile := "daemon.port"
+	if rec.Endpoint().IsUnix() {
+		portFile = "web.port"
+	} else if origin != "http://"+rec.Endpoint().Address {
+		portFile = "local-web.port"
+	}
+	saved, err := os.ReadFile(filepath.Join(dataDir, portFile)) //nolint:gosec // test-owned runtime directory and fixed port filenames
+	require.NoError(t, err)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(origin, "http://"))
+	require.NoError(t, err)
+	require.Equal(t, port, strings.TrimSpace(string(saved)))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestDaemonPrimaryBindUsesCurrentSettings(t *testing.T) {
