@@ -43,7 +43,22 @@ func (b relayResetBackend) RootPin(ctx context.Context, projectUID, keyID string
 }
 
 func (b relayResetBackend) RelayUnacknowledgedEnvelopes(ctx context.Context, bindingUID string, epoch int64, keepStream string, boundaryID int64) ([]string, error) {
-	rows, err := b.tx.QueryContext(ctx, `SELECT envelope FROM federation_relay_outbox WHERE binding_uid=$1 AND reset_epoch=$2 AND acknowledged=0 AND (stream=$3 OR id>$4) ORDER BY id`, bindingUID, epoch, keepStream, boundaryID)
+	rows, err := b.tx.QueryContext(ctx, `SELECT o.envelope
+FROM federation_relay_outbox o
+WHERE o.binding_uid=$1 AND o.reset_epoch=$2
+  AND (
+    (o.acknowledged=0 AND (o.stream=$3 OR o.id>$4))
+    OR (o.stream=$3 AND EXISTS(
+      SELECT 1 FROM federation_relay_outbox e
+      WHERE e.binding_uid=o.binding_uid
+        AND e.reset_epoch=o.reset_epoch
+        AND e.stream='events'
+        AND e.acknowledged=0
+        AND e.id>$4
+        AND (e.source_uid=o.source_uid OR e.source_hash=o.source_hash)
+    ))
+  )
+ORDER BY o.id`, bindingUID, epoch, keepStream, boundaryID)
 	if err != nil {
 		return nil, err
 	}

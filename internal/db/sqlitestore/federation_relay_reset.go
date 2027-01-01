@@ -143,6 +143,10 @@ func (b relayResetBackend) UpdateRelayBindingConfig(ctx context.Context, project
 }
 
 func (b relayResetBackend) InsertRelayCursor(ctx context.Context, seed feddb.RelayCursorSeed) error {
+	if db.RelayUnactivatedEpochSupersede(ctx) {
+		_, err := b.tx.ExecContext(ctx, `INSERT INTO federation_relay_cursors(project_uid,binding_uid,stream,reset_epoch,offered_through,accepted_through) VALUES(?,?,?,?,?,?) ON CONFLICT(binding_uid,stream,reset_epoch) DO UPDATE SET offered_through=excluded.offered_through,accepted_through=excluded.accepted_through`, seed.ProjectUID, seed.BindingUID, seed.Stream, seed.Epoch, seed.Baseline, seed.Baseline)
+		return err
+	}
 	_, err := b.tx.ExecContext(ctx, `INSERT INTO federation_relay_cursors(project_uid,binding_uid,stream,reset_epoch,offered_through,accepted_through) VALUES(?,?,?,?,?,?)`, seed.ProjectUID, seed.BindingUID, seed.Stream, seed.Epoch, seed.Baseline, seed.Baseline)
 	return err
 }

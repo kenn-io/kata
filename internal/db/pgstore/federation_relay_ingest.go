@@ -88,7 +88,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					return err
 				}
 				if divergence > 0 {
-					if err := feddb.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
+					if err := feddb.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence, batch); err != nil {
 						return err
 					}
 					result.Through = divergence - 1

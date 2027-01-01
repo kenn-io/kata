@@ -23,10 +23,16 @@ func ClearDisplacedRelayReceipts(ctx context.Context, tx interface {
 	return nil
 }
 
-// RelayIncomingConflict finds the first changed position in an accepted prefix.
+// RelayIncomingConflict finds the first changed position in an accepted prefix,
+// including previously accepted inbox rows skipped by a re-offered range after
+// a lost acknowledgement and upstream restore.
 func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, batch db.RelayBatch, epoch, through int64) (int64, error) {
 	var first int64
+	offered := make(map[int64]string, len(batch.Envelopes))
+	var lastSeq int64
 	for _, envelope := range batch.Envelopes {
+		offered[envelope.Sequence] = envelope.Digest
+		lastSeq = max(lastSeq, envelope.Sequence)
 		var digest string
 		err := tx.QueryRowContext(ctx, `SELECT envelope_digest FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence=$4`, bindingUID, batch.Stream, epoch, envelope.Sequence).Scan(&digest)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -44,18 +50,60 @@ func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, b
 			first = min(sequence, envelope.Sequence)
 		}
 	}
+	if len(batch.Envelopes) > 0 && through > batch.After && (batch.After > 0 || db.RelayBatchAfterAuthoritative(ctx)) {
+		upper := min(through, lastSeq)
+		if upper > batch.After {
+			rows, err := tx.QueryContext(ctx,
+				`SELECT sequence, envelope_digest FROM federation_relay_inbox
+				 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>$4 AND sequence<=$5
+				 ORDER BY sequence ASC`,
+				bindingUID, batch.Stream, epoch, batch.After, upper)
+			if err != nil {
+				return 0, err
+			}
+			for rows.Next() {
+				var seq int64
+				var digest string
+				if err := rows.Scan(&seq, &digest); err != nil {
+					_ = rows.Close()
+					return 0, err
+				}
+				if offeredDigest, ok := offered[seq]; !ok || offeredDigest != digest {
+					if first == 0 || seq < first {
+						first = seq
+					}
+					break
+				}
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return 0, err
+			}
+			if err := rows.Close(); err != nil {
+				return 0, err
+			}
+		}
+	}
 	return first, nil
 }
 
 // RewindRelayIncoming clears the changed suffix and rewinds its cursor,
-// recording displaced event witnesses before deleting rewound event envelopes
-// so a hub backup restore after a lost ACK cannot hide rolled-back events.
-func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64) error {
-	if stream == db.RelayStreamEvent {
+// recording displaced event witnesses for previously accepted event envelopes
+// strictly above batch.After whose source UID is absent from batch so a hub
+// backup restore after a lost ACK cannot hide rolled-back events without
+// flagging valid already-acknowledged events rewound only because an earlier
+// author event moved to a higher sequence.
+func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64, batch db.RelayBatch) error {
+	if stream == db.RelayStreamEvent && (batch.After > 0 || db.RelayBatchAfterAuthoritative(ctx)) {
+		inBatch := make(map[string]struct{}, len(batch.Envelopes))
+		for _, env := range batch.Envelopes {
+			inBatch[env.SourceUID] = struct{}{}
+		}
+		minSeq := max(from, batch.After+1)
 		rows, err := tx.QueryContext(ctx,
 			`SELECT project_uid, source_uid, envelope FROM federation_relay_inbox
 			 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`,
-			bindingUID, stream, epoch, from)
+			bindingUID, stream, epoch, minSeq)
 		if err != nil {
 			return err
 		}
@@ -65,6 +113,9 @@ func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream str
 			if err := rows.Scan(&projectUID, &sourceUID, &raw); err != nil {
 				_ = rows.Close()
 				return err
+			}
+			if _, present := inBatch[sourceUID]; present {
+				continue
 			}
 			var env db.RelayEnvelope
 			if json.Unmarshal([]byte(raw), &env) != nil {

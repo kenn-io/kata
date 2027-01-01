@@ -625,3 +625,274 @@ func TestRelayOfflineLeafDoesNotBlockIntermediateRelayRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestRelayLeafEarlierEpochRestoreRecoversOwnSyncedTask(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			// Back up leaf at epoch 1.
+			leafEpoch1Backup := collectPreparedRelayBackupRecords(t, leaf.Store)
+
+			// Advance root, relay, and leaf to epoch 2 via a purge.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			purged, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purge trigger", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			_, err = root.Store.PurgeIssue(ctx, purged.ID, root.Account, new("advance epoch"))
+			require.NoError(t, err)
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+			}
+
+			// Leaf creates a task in epoch 2 and syncs it to relay and root.
+			leafTask, _, err := leaf.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf.Project.ID, Title: "Leaf epoch-2 task", Author: leaf.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			_, err = root.Store.IssueByUID(ctx, leafTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore leaf's epoch-1 backup. Leaf must obtain a fresh root
+			// snapshot through the relay so its own previously synced task returns.
+			restoredLeaf := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredLeaf.ImportReplay(ctx, leafEpoch1Backup, db.ImportOptions{}))
+			leaf.Store = restoredLeaf
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, leaf)
+			}
+			got, err := leaf.Store.IssueByUID(ctx, leafTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "leaf must recover its own synced epoch-2 task after restoring an epoch-1 backup")
+			require.Equal(t, "Leaf epoch-2 task", got.Title)
+		})
+	}
+}
+
+func TestRelayInterruptedLeafActivationAcrossRepeatedRootRollbacks(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// First rollback advances relay to root manifest 2 and forwards to leaf's epoch 2.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolled1, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "First rolled-back task", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			_, err = leaf.Store.IssueByUID(ctx, rolled1.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			restoredRoot1 := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot1.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot1
+			root.Serve(t)
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+
+			// Leaf installs manifest 2 locally, then stops BEFORE activating epoch 2 on relay.
+			leafBinding, err := leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
+			require.NoError(t, err)
+			leafFedClient, err := federation.NewClient(ctx, leaf.Credential.HubURL, leaf.Credential.Token, client.Opts{})
+			require.NoError(t, err)
+			cp1, err := leafFedClient.RelayReset(ctx, leafBinding.HubProjectID, 0)
+			require.NoError(t, err)
+			installer, ok := leaf.Store.(db.RelayResetStore)
+			require.True(t, ok)
+			require.NoError(t, installer.InstallRelayReset(db.WithRelayRootRollbackInstall(ctx), leafBinding.RelayConfig.BindingUID, cp1.Manifest, cp1.Snapshot, cp1.Translation))
+			leafBinding, err = leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), leafBinding.RelayConfig.ResetEpoch)
+
+			// Second rollback with an additional retained task advances relay to root manifest 3.
+			rootCtx2 := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolled2, _, err := root.Store.CreateIssue(rootCtx2, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Second rolled-back task", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			_, err = relay.Store.IssueByUID(ctx, rolled2.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			restoredRoot2 := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot2.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot2
+			root.Serve(t)
+			rootCtx3 := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			retainedTask, _, err := root.Store.CreateIssue(rootCtx3, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Retained after second rollback", Author: root.Account,
+			})
+			require.NoError(t, err)
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+			_, err = relay.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Leaf reconnects: it must install manifest 3 before activating epoch 2
+			// and converge on retainedTask.
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, leaf)
+			}
+			got, err := leaf.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "leaf must receive retainedTask from manifest 3 instead of activating stale manifest 2")
+			require.Equal(t, "Retained after second rollback", got.Title)
+			_, err = leaf.Store.IssueByUID(ctx, rolled2.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
+}
+
+func TestRelayHubLostAckWithSequenceGapAndOfflineLeafConverges(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Root creates an obsolete task. Relay pulls the event, then loses the ACK
+			// so neither receipt delivery nor hub ack finishes (leaf stays offline).
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			obsolete, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Obsolete gap task", Author: root.Account,
+			})
+			require.NoError(t, err)
+
+			relayBinding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
+			require.NoError(t, err)
+			relayFedClient, err := federation.NewClient(ctx, relay.Credential.HubURL, relay.Credential.Token, client.Opts{})
+			require.NoError(t, err)
+			batch, err := relayFedClient.OfferRelayDeliveries(ctx, relayBinding.HubProjectID, db.RelayStreamEvent, 100, relayBinding.RelayConfig.ResetEpoch)
+			require.NoError(t, err)
+			require.NotEmpty(t, batch.Envelopes)
+			_, err = relay.Store.AcceptRelayDeliveries(ctx, relayBinding.RelayConfig.BindingUID, batch)
+			require.NoError(t, err)
+			_, err = relay.Store.IssueByUID(ctx, obsolete.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore hub, enroll another spoke (advancing outbox IDs to create a sequence gap),
+			// then create a replacement root task.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+			extraSpoke := federationtest.NewRelayMatrixNode(t, backend, "extra-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, extraSpoke, "extra-project", false)
+			federationtest.SyncRelayMatrixNode(t, extraSpoke)
+
+			rootCtx2 := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			replacement, _, err := root.Store.CreateIssue(rootCtx2, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Replacement after gap", Author: root.Account,
+			})
+			require.NoError(t, err)
+
+			// Relay must detect the displaced sequence across the gap, reconcile even
+			// while leaf is offline without a receipt for obsolete, and keep replacement.
+			for range 4 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+			_, err = relay.Store.IssueByUID(ctx, obsolete.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "obsolete task displaced across a sequence gap must be reconciled")
+			_, err = relay.Store.IssueByUID(ctx, replacement.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Leaf reconnects and never observes the obsolete task.
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			_, err = leaf.Store.IssueByUID(ctx, obsolete.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			_, err = leaf.Store.IssueByUID(ctx, replacement.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestRelayPostRollbackTaskKeepsVerifiedAttributionOnLeaf(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolledBack, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Rolled back before post-rollback task", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			_, err = leaf.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore hub; relay reconciles rollback while leaf stays offline.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+
+			// Create a new root task AFTER relay recovery and sync it to relay
+			// BEFORE leaf reconnects and activates epoch 2.
+			rootCtx2 := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			postRollback, _, err := root.Store.CreateIssue(rootCtx2, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Post-rollback verified task", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			// Leaf syncs: pulls epoch-1 receipts, installs/activates epoch 2,
+			// and receives postRollback with full verified creator attribution.
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, leaf)
+			}
+			_, err = leaf.Store.IssueByUID(ctx, postRollback.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			proof, err := leaf.Store.EntityAttribution(ctx, root.Project.UID, "issue", postRollback.UID)
+			require.NoError(t, err, "post-rollback task must retain verified creator attribution on leaf")
+			require.Equal(t, root.Account, proof.SourceActor)
+			pin, err := leaf.Store.RootAuthority(ctx, root.Project.UID)
+			require.NoError(t, err)
+			require.NoError(t, db.VerifyRootReceipt(pin, proof))
+		})
+	}
+}

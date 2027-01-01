@@ -111,7 +111,15 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		ctx = db.WithRelayMinRootEpoch(ctx, in.MinRootEpoch)
 		checkpoint, err := store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
 		if errors.Is(err, db.ErrRelayResetNeedsUpstream) {
-			if fetchErr := fetchUpstreamRelayCheckpointForChild(ctx, cfg, store, in.ProjectID, in.MinRootEpoch); fetchErr == nil {
+			fetchMinRoot := in.MinRootEpoch
+			if cursorStore, ok := cfg.DB.(db.RelayCursorStore); ok {
+				if project, pErr := cfg.DB.ProjectByID(ctx, in.ProjectID); pErr == nil {
+					if installedRoot, _, mErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); mErr == nil && installedRoot > 0 {
+						fetchMinRoot = max(fetchMinRoot, installedRoot+1)
+					}
+				}
+			}
+			if fetchErr := fetchUpstreamRelayCheckpointForChild(ctx, cfg, store, in.ProjectID, fetchMinRoot); fetchErr == nil {
 				checkpoint, err = store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
 			}
 		}
@@ -152,9 +160,17 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, relayTransportError(httpd.FinishPeerFenceRejection(ctx, err))
 		}
+		var after int64
+		if len(envelopes) > 0 {
+			acked, ackErr := cfg.DB.RelayAcknowledgedThrough(ctx, principal.RelayBindingUID, envelopes[0].Epoch, in.Stream)
+			if ackErr != nil {
+				return nil, relayTransportError(ackErr)
+			}
+			after = min(acked, envelopes[0].Sequence-1)
+		}
 		// Zero is a valid replay baseline. Durable per-hop acceptance rejects
 		// skipped prefixes and deduplicates the retained envelopes after lost ACKs.
-		batch := db.RelayBatch{Stream: in.Stream, Envelopes: envelopes}
+		batch := db.RelayBatch{Stream: in.Stream, After: after, Envelopes: envelopes}
 		required, err := db.RelayBatchRequiredFeatures(batch)
 		if err != nil {
 			return nil, relayTransportError(err)

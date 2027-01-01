@@ -182,7 +182,9 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		}
 	}
 	if translation.Authority.Epoch <= grant.RelayResetEpoch {
-		return errors.New("stale immediate-hop reset epoch")
+		if !db.RelayUnactivatedEpochSupersede(ctx) || !found || translation.Authority.Epoch != grant.RelayResetEpoch {
+			return errors.New("stale immediate-hop reset epoch")
+		}
 	}
 	binding, err := p.Backend.RelayBinding(ctx, install.projectID)
 	if err != nil {

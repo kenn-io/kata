@@ -155,6 +155,9 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	if handshake == nil || handshake.ProtocolVersion != db.RelayProtocolVersion || meta.ProjectUID != project.UID || project.UID != binding.HubProjectUID || handshake.BindingUID != c.BindingUID || handshake.UpstreamInstanceUID != c.UpstreamInstanceUID || handshake.Root.AuthorityUID != c.AuthorityUID || handshake.Root.ProjectUID != project.UID || !slices.Equal(handshake.HubPath, c.HubPath) {
 		return errors.New("relay metadata differs from the pinned project, hop or authority")
 	}
+	if handshake.HasCursors {
+		ctx = db.WithRelayBatchAfterAuthoritative(ctx)
+	}
 	transitions, err := relayRootTransitionPath(pin, handshake.Root, handshake.RootKeyTransitions)
 	if err != nil {
 		return err
@@ -201,7 +204,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			return err
 		}
 		next := handshake.ResetEpoch + 1
-		rewound, rootOmitted, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, validateLease)
+		rewound, rootOmitted, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, handshake.RootRollback, validateLease)
 		if err != nil {
 			return errors.Join(err, relayLostAcknowledgements(rewound))
 		}
@@ -467,7 +470,7 @@ func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding 
 }
 
 // Rewind before activation so an interrupted recovery retries the same epoch.
-func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error) (int, bool, error) {
+func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, rootRollback bool, validateLease func(context.Context) error) (int, bool, error) {
 	c := binding.RelayConfig
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return 0, false, err
@@ -497,20 +500,44 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	rootOmitted := false
 	if epoch == c.ResetEpoch {
 		if cursorStore, ok := store.(db.RelayCursorStore); ok {
-			_, provenance, err := db.DecodeRootResetPayload(historical, checkpoint.Snapshot)
-			if err != nil {
-				return n, false, err
+			installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, binding.HubProjectUID)
+			if metaErr != nil {
+				return n, false, metaErr
 			}
-			receiptUIDs := make(map[string]struct{}, len(provenance.Receipts))
-			for _, r := range provenance.Receipts {
-				receiptUIDs[r.EventUID] = struct{}{}
-			}
-			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-				return n, false, err
-			}
-			rootOmitted, err = cursorStore.RecordRelayCheckpointOmissions(ctx, binding.ProjectID, binding.HubProjectUID, c.BindingUID, c.ResetEpoch, receiptUIDs)
-			if err != nil {
-				return n, false, err
+			if installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch > installedRootEpoch {
+				// Upstream replaced the unactivated hop checkpoint with a newer
+				// signed root manifest (for example after a second rollback).
+				// Install that newer manifest locally before activating epoch.
+				installer, ok := store.(db.RelayResetStore)
+				if !ok {
+					return n, false, ErrFederationResetRequired
+				}
+				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+					return n, false, err
+				}
+				installCtx := db.WithRelayUnactivatedEpochSupersede(ctx)
+				if rootRollback {
+					installCtx = db.WithRelayRootRollbackInstall(installCtx)
+				}
+				if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
+					return n, false, err
+				}
+			} else {
+				_, provenance, err := db.DecodeRootResetPayload(historical, checkpoint.Snapshot)
+				if err != nil {
+					return n, false, err
+				}
+				receiptUIDs := make(map[string]struct{}, len(provenance.Receipts))
+				for _, r := range provenance.Receipts {
+					receiptUIDs[r.EventUID] = struct{}{}
+				}
+				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+					return n, false, err
+				}
+				rootOmitted, err = cursorStore.RecordRelayCheckpointOmissions(ctx, binding.ProjectID, binding.HubProjectUID, c.BindingUID, c.ResetEpoch, receiptUIDs)
+				if err != nil {
+					return n, false, err
+				}
 			}
 		}
 	}

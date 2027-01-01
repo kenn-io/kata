@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"encoding/json/v2"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/feddb"
@@ -28,7 +29,7 @@ func (b relayResetBackend) RelayActiveDownstreamGrants(ctx context.Context, proj
 }
 
 func (b relayResetBackend) RelayUnacknowledgedDeliveries(ctx context.Context, bindingUID string, epoch int64) ([]feddb.RelayDeliveryRow, error) {
-	rows, err := b.tx.QueryContext(ctx, `SELECT o.id,o.stream,o.source_uid,o.source_hash,
+	rows, err := b.tx.QueryContext(ctx, `SELECT o.id,o.stream,o.source_uid,o.source_hash,o.envelope,
   EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=o.project_uid AND p.event_uid=o.source_uid AND p.content_hash=o.source_hash)
 FROM federation_relay_outbox o
 WHERE o.binding_uid=? AND o.reset_epoch=? AND o.acknowledged=0
@@ -40,8 +41,15 @@ ORDER BY o.id`, bindingUID, epoch)
 	var deliveries []feddb.RelayDeliveryRow
 	for rows.Next() {
 		var delivery feddb.RelayDeliveryRow
-		if err := rows.Scan(&delivery.ID, &delivery.Stream, &delivery.SourceUID, &delivery.SourceHash, &delivery.HasReceipt); err != nil {
+		var rawEnv string
+		if err := rows.Scan(&delivery.ID, &delivery.Stream, &delivery.SourceUID, &delivery.SourceHash, &rawEnv, &delivery.HasReceipt); err != nil {
 			return nil, err
+		}
+		if delivery.Stream == db.RelayStreamEvent {
+			var env db.RelayEnvelope
+			if json.Unmarshal([]byte(rawEnv), &env) == nil && len(env.Path) > 0 {
+				delivery.OriginInstanceUID = env.Path[0]
+			}
 		}
 		deliveries = append(deliveries, delivery)
 	}

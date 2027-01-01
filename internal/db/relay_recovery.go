@@ -144,3 +144,35 @@ func RelayMinRootEpoch(ctx context.Context) int64 {
 	epoch, _ := ctx.Value(relayMinRootEpochKey{}).(int64)
 	return epoch
 }
+
+type relayUnactivatedEpochSupersedeKey struct{}
+
+// WithRelayUnactivatedEpochSupersede permits InstallRelayReset to replace a
+// locally installed checkpoint for an unactivated hop epoch when the upstream
+// prepared a strictly newer signed root manifest for that same hop epoch.
+func WithRelayUnactivatedEpochSupersede(ctx context.Context) context.Context {
+	return context.WithValue(ctx, relayUnactivatedEpochSupersedeKey{}, true)
+}
+
+// RelayUnactivatedEpochSupersede reports whether InstallRelayReset may replace
+// an unactivated hop epoch with a newer signed root manifest.
+func RelayUnactivatedEpochSupersede(ctx context.Context) bool {
+	allow, _ := ctx.Value(relayUnactivatedEpochSupersedeKey{}).(bool)
+	return allow
+}
+
+type relayBatchAfterAuthoritativeKey struct{}
+
+// WithRelayBatchAfterAuthoritative marks an upstream relay pull batch whose
+// sender explicitly populated batch.After from its durable acknowledged_through
+// cursor (including zero when nothing has been acknowledged yet).
+func WithRelayBatchAfterAuthoritative(ctx context.Context) context.Context {
+	return context.WithValue(ctx, relayBatchAfterAuthoritativeKey{}, true)
+}
+
+// RelayBatchAfterAuthoritative reports whether batch.After on an inbound pull
+// batch reflects the sender's durable acknowledged_through cursor.
+func RelayBatchAfterAuthoritative(ctx context.Context) bool {
+	auth, _ := ctx.Value(relayBatchAfterAuthoritativeKey{}).(bool)
+	return auth
+}

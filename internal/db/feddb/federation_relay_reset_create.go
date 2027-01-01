@@ -167,6 +167,14 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		// every retained delivery into the activated checkpoint epoch.
 		return p.captureRootCheckpoint(ctx, create, signer, requestedEpoch)
 	}
+	// When a child explicitly requests a fresh next-epoch checkpoint and this
+	// intermediate relay does not already have a prepared next-epoch forward,
+	// its installed root checkpoint predates work accepted in grant.RelayResetEpoch.
+	// Fetch a strictly newer root checkpoint from upstream so the child's own
+	// previously synced history is included in the snapshot.
+	if requestedEpoch == grant.RelayResetEpoch+1 {
+		return db.RelayResetCheckpoint{}, db.ErrRelayResetNeedsUpstream
+	}
 	// A relay hop forwards only what the root already owns. The same per-row
 	// rule as installation applies, whether this is the first forward or a
 	// rebuild of a retained one: an event the root has not receipted blocks,
@@ -176,13 +184,11 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	superseded, foundSuperseded, err := p.SupersededDeliveries(ctx, project.UID, bindingUID)
+	superseded, _, err := p.SupersededDeliveries(ctx, project.UID, bindingUID)
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	if foundSuperseded {
-		deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded)
-	}
+	deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded, pin.AuthorityUID)
 	if err := RelayDownstreamOwesRootWork(grant, deliveries, nil); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
