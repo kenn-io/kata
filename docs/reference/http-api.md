@@ -1626,7 +1626,8 @@ of system roots for this hub. Invalid bundles fail before the replica is created
 
 When a request turns push off, the response has `push_turned_off: true`. While
 push is off, `unsent_change_count` is the number of local changes that wait
-for push. See
+for push. `false` returns `409 federation_binding_conflict` for a project that the
+daemon's `config.toml` maps to a hub. See
 [Stop sending edits to the hub](../operations/federation.md#stop-sending-edits-to-the-hub).
 
 `POST /api/v1/federation/replicas/{project_id}/actions/leave` accepts three

@@ -237,6 +237,10 @@ type Config struct {
 	// reconciler is configured.
 	FederationConfigProjectStatus func(projectName string) (api.FederationConfigReconciliationStatus, bool)
 
+	// FederationConfigManages reports whether the loaded configuration maps a
+	// spoke project to a hub. Nil means this server has no such configuration.
+	FederationConfigManages func(projectName string) bool
+
 	// FederationSyncRetry reports a spoke binding's automatic retry schedule
 	// for federation status. hubURL is the hub whose pause may hold its
 	// downloads, "" for a relay binding. Nil means this server has no federation

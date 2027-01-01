@@ -1398,7 +1398,7 @@ func ensureFederationReplicaState(
 	finishDrain := func() {}
 	if releaseAdoption == nil {
 		var err error
-		finishDrain, err = drainSyncForAccessChange(ctx, store, p)
+		finishDrain, err = drainSyncForJoin(ctx, store, p)
 		if err != nil {
 			return EnsureFederationReplicaResult{}, err
 		}
@@ -1590,13 +1590,14 @@ func ensureFederationReplicaState(
 	return result, nil
 }
 
-// drainSyncForAccessChange waits for running syncs and holds new ones while
-// an attached replica's bound actor moves or push turns on or off. A sync
-// turn reads the binding once; one that started read-only resets the project
-// without checking for local changes, which would delete changes made after
-// writes turn on. Everything after the drain rereads the binding. A relay
-// binding drains later, after its binding is ensured.
-func drainSyncForAccessChange(ctx context.Context, store db.Storage, p EnsureFederationReplicaParams) (func(), error) {
+// drainSyncForJoin waits for running syncs of an attached replica and holds
+// new ones until the join is done. A sync turn reads the binding once, so one
+// that started before push turned off could still send, and one that started
+// before push turned on could reset the project without checking for local
+// changes. It drains even when the join seems to change nothing, because
+// another join can change push in between. Everything after the drain rereads
+// the binding. A relay binding drains later, after its binding is ensured.
+func drainSyncForJoin(ctx context.Context, store db.Storage, p EnsureFederationReplicaParams) (func(), error) {
 	if p.Relay != nil {
 		return func() {}, nil
 	}
@@ -1608,19 +1609,6 @@ func drainSyncForAccessChange(ctx context.Context, store db.Storage, p EnsureFed
 	}
 	if err != nil {
 		return nil, err
-	}
-	binding, err := store.FederationBindingByProject(ctx, project.ID)
-	if errors.Is(err, db.ErrNotFound) {
-		return func() {}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	// A binding for another hub project conflicts later; it has no sync to
-	// drain for this one.
-	if binding.HubProjectUID != p.HubProjectUID ||
-		binding.PushEnabled == p.PushEnabled && strings.TrimSpace(binding.Actor) == strings.TrimSpace(p.Credential.Actor) {
-		return func() {}, nil
 	}
 	return federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
 }
@@ -2498,7 +2486,7 @@ func ensureReplicaBinding(
 		if pushTurnedOff && errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
 			return partial, NewFederationReplicaError(
 				ErrFederationReplicaBindingConflict,
-				"push is still on: the hub has not received a task you moved out of this project",
+				"push is still on: the hub has not received an issue you moved out of this project",
 				"wait until both projects have synced, then join again without --push",
 			)
 		}

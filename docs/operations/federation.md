@@ -2217,7 +2217,7 @@ replace a token, for example, **keep `--push` in the command**, or the
 project stops sending.
 
 After the command reports that push is off, Kata sends no more edits from this
-project:
+project. Lease requests still go to the hub:
 
 - If a sync is running, the command waits for it to finish. That sync can still
   send edits you made before you ran the command.
@@ -2227,9 +2227,9 @@ project:
 - Edits the hub has not received stay on this computer. The command and
   `kata federation status` show how many wait. They go to the hub when you join
   again with `--push`. To keep them off the hub, don't turn push on again.
-- If the hub purges an issue while a new issue or an issue moved into this
-  project waits, receiving stops with `federation reset blocked by pending push`
-  instead of deleting the waiting work. Join with `--push` and sync to continue.
+- If the hub purges an issue while any edit waits, receiving stops with
+  `federation reset blocked by pending push` so that nothing is lost. See
+  [Receive again while edits wait](#receive-again-while-edits-wait).
 
 The output always says what is in effect. The human output warns
 `push was on for <project> and is now OFF`. With `--agent`, read `push_enabled`,
@@ -2237,16 +2237,30 @@ The output always says what is in effect. The human output warns
 `binding.push_enabled`, `push_turned_off`, and `unsent_change_count`; the last two
 are left out when they are false or zero.
 
-Kata refuses to turn push off, and says that push is still on, when:
+Kata keeps push on and says why when:
 
 - An issue you moved out of the project has not reached the hub yet. Let both
   projects sync, then run the command again.
 - The project is connected with `kata federation bridge connect`. A bridge always
   sends. Use `kata federation bridge disconnect` instead.
+- `config.toml` maps the project to a hub, because the next restart would turn
+  push on again. Remove the `[[federation.project]]` entry and restart the daemon
+  first. If the entry uses a credential provider,
+  [change its intent](#change-replica-intent) instead.
+- The project has an active external root binding. Unbind the root first.
 
-A project with an active external root binding also keeps pushing; unbind the
-root first. For a project that gets its access from a credential provider,
-[change its intent](#change-replica-intent) in `config.toml` instead.
+#### Receive again while edits wait
+
+If you can still push, join again with `--push` and let the project sync.
+
+If you can no longer push, or want to keep the edits to yourself, move the issues
+that have waiting edits to a project that is not shared:
+
+1. [Leave the hub](#leaving-a-federation) with `kata federation leave <project>`.
+2. Move each of those issues with `kata move <issue> <private-project>`. They
+   [stay private](#issues-moved-while-disconnected), with your edits.
+3. Join again without `--push`, with a new enrollment token from the hub. A token
+   with only `pull` is enough; then also pass `--capabilities pull`.
 
 ### Adopting an existing project
 
@@ -3285,8 +3299,8 @@ checkpoint, which is how a root hub brings a project back under the
 receipts remain in the checkpoint.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
-events or an active quarantine. A spoke with push off refuses it while an issue
-that was created here or moved into the project waits to be sent. Negotiated relays use the full
+events or an active quarantine. A spoke with push off refuses it while edits
+[wait to be sent](#receive-again-while-edits-wait). Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
 
 ## Consistency limitations

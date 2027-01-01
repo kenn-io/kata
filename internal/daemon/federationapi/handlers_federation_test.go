@@ -532,6 +532,39 @@ func TestCreateFederationReplicaChangesPushOnlyWhenRequested(t *testing.T) {
 	assert.Equal(t, int64(1), status.Statuses[0].PendingPushCount, "status shows the held change")
 }
 
+// config.toml turns push on again at the next restart, so a join cannot turn
+// it off for a project that it maps, whatever name the request gives.
+func TestCreateFederationReplicaKeepsConfiguredPushOn(t *testing.T) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.FederationConfigManages = func(name string) bool { return name == "spoke-project" }
+	})
+	body := map[string]any{
+		"hub_url":                 "http://127.0.0.1:7373",
+		"hub_project_id":          42,
+		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
+		"project_name":            "spoke-project",
+		"replay_horizon_event_id": 9,
+		"actor":                   "sync-agent",
+		"token":                   "first-token",
+		"capabilities":            "pull,push",
+		"push_enabled":            true,
+	}
+	var out api.CreateFederationReplicaResponseBody
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &out)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	body["push_enabled"] = false
+	for _, name := range []string{"spoke-project", "another-name"} {
+		body["project_name"] = name
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
+		assert.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+		assert.Contains(t, string(raw), "config.toml")
+	}
+	binding, err := env.DB.FederationBindingByProject(t.Context(), out.Project.ID)
+	require.NoError(t, err)
+	assert.True(t, binding.PushEnabled)
+}
+
 func TestCreateFederationReplicaRejectsInvalidCertificateBeforeBinding(t *testing.T) {
 	env := testenv.New(t)
 	for _, tc := range []struct{ url, certificate string }{

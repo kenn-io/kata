@@ -2277,17 +2277,19 @@ func checkPushChangeWaitsForRunningSync(t *testing.T, actor, replaces string) {
 	assert.Equal(t, actor, got.result.Binding.Actor)
 }
 
-// A sync that is pushing when push turns off finishes first, so nothing is
-// sent after the join reports that push is off.
+// A sync that is pushing when push turns off finishes first, so no edits are
+// sent after the join reports that push is off. That holds even when push looks
+// off already, because another join can turn it on before this one finishes.
 func TestEnsureFederationReplicaPushOffWaitsForRunningSync(t *testing.T) {
-	for _, name := range []string{"same project name", "other project name"} {
+	for _, name := range []string{"same project name", "other project name", "push already off"} {
 		t.Run(name, func(t *testing.T) {
 			store := daemontest.OpenReplicaServiceStore(t)
 			credentials := daemontest.NewReplicaCredentialStore()
 			params := daemontest.ReplicaServiceParams()
+			params.PushEnabled = name != "push already off"
 			result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 			require.NoError(t, err)
-			require.True(t, result.Binding.PushEnabled)
+			require.Equal(t, params.PushEnabled, result.Binding.PushEnabled)
 			if name == "other project name" {
 				params.ProjectName = "another-name"
 			}
@@ -2324,7 +2326,7 @@ func TestEnsureFederationReplicaPushOffWaitsForRunningSync(t *testing.T) {
 			finishSync()
 			got := <-done
 			require.NoError(t, got.err)
-			assert.True(t, got.result.PushTurnedOff)
+			assert.Equal(t, result.Binding.PushEnabled, got.result.PushTurnedOff)
 			assert.False(t, got.result.Binding.PushEnabled)
 		})
 	}

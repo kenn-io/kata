@@ -638,6 +638,12 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err := db.ValidateTokenActor(actor); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
+		stopPush := in.Body.PushEnabled != nil && !*in.Body.PushEnabled
+		if stopPush {
+			if err := checkPushNotConfigured(ctx, cfg, in.Body.ProjectName, in.Body.HubProjectUID); err != nil {
+				return nil, err
+			}
+		}
 		result, err := replica.EnsureFederationReplica(
 			ctx,
 			cfg.DB,
@@ -661,7 +667,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 					AllowInsecure: in.Body.AllowInsecure,
 				},
 				PushEnabled:   in.Body.PushEnabled != nil && *in.Body.PushEnabled,
-				StopPush:      in.Body.PushEnabled != nil && !*in.Body.PushEnabled,
+				StopPush:      stopPush,
 				AdoptExisting: in.Body.AdoptExisting,
 				ProjectEventSink: func(event db.Event) {
 					httpd.DeliverProjectMutation(cfg, &event)
@@ -1864,19 +1870,33 @@ func federationViolationSummaries(violations []db.ClaimViolationSummary) []api.F
 	return out
 }
 
+// checkPushNotConfigured refuses to turn push off for a project that
+// config.toml maps to a hub, because the next restart would turn it on again.
+func checkPushNotConfigured(ctx context.Context, cfg httpd.Config, projectName, hubProjectUID string) error {
+	if cfg.FederationConfigManages == nil {
+		return nil
+	}
+	projectName = strings.TrimSpace(projectName)
+	// A join finds an attached project by its UID and ignores the given name.
+	project, err := cfg.DB.ProjectByUID(ctx, hubProjectUID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return httpd.InternalAPIError(err)
+	}
+	for _, name := range []string{projectName, project.Name} {
+		if name != "" && cfg.FederationConfigManages(name) {
+			return api.NewError(http.StatusConflict, "federation_binding_conflict",
+				fmt.Sprintf("join refused: config.toml maps project %q to its hub and decides whether it sends edits", name),
+				"change or remove the [[federation.project]] entry in config.toml, restart the daemon, then join again without --push", nil)
+		}
+	}
+	return nil
+}
+
 func federationPendingPushStats(ctx context.Context, store db.Storage, binding db.FederationBinding) (int64, int64, error) {
 	if binding.Role != db.FederationRoleSpoke {
 		return 0, 0, nil
 	}
-	cursor := binding.PushCursorEventID
-	if !binding.PushEnabled {
-		held, found, err := store.HeldFederationPushCursor(ctx, binding.ProjectID)
-		if err != nil || !found {
-			return 0, 0, err
-		}
-		cursor = held
-	}
-	return store.PendingFederationPushStats(ctx, binding.ProjectID, store.InstanceUID(), cursor)
+	return store.PendingFederationPushStats(ctx, binding.ProjectID, store.InstanceUID(), binding.PushCursorEventID)
 }
 
 func federationEnrollmentCount(ctx context.Context, store db.Storage, binding db.FederationBinding) (int64, error) {

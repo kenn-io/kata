@@ -240,9 +240,6 @@ func checkFederationPushStopKeepsUnsentWork(t *testing.T, store db.Storage) erro
 	require.NoError(t, err)
 	require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, accepted))
 	pushing.PushCursorEventID = accepted
-	_, held, err := store.HeldFederationPushCursor(ctx, project.ID)
-	require.NoError(t, err)
-	assert.False(t, held, "nothing waits while push is on")
 	_, comment, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: sent.ID, Author: "bound-agent", Body: "unsent comment"})
 	require.NoError(t, err)
 
@@ -254,10 +251,18 @@ func checkFederationPushStopKeepsUnsentWork(t *testing.T, store db.Storage) erro
 	// Repeating the join while push is off must not forget the unsent work.
 	stopped, err = store.UpsertFederationBinding(ctx, stopped)
 	require.NoError(t, err)
-	cursor, held, err := store.HeldFederationPushCursor(ctx, project.ID)
+	waiting, _, err := store.PendingFederationPushStats(ctx, project.ID, store.InstanceUID(), 0)
 	require.NoError(t, err)
-	assert.True(t, held)
-	assert.Equal(t, accepted, cursor)
+	assert.Equal(t, int64(1), waiting, "only the unsent comment waits, not the accepted task")
+	// The hub may have purged the commented task, so even an unsent comment
+	// must hold back a reset that would rebuild the project around it.
+	require.ErrorIs(t, store.ResetFederatedProject(ctx, project.ID, 20, 19), db.ErrFederationResetBlockedByPendingPush)
+	kept, err := store.IssueByID(ctx, sent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "already sent", kept.Title)
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(8), binding.PullCursorEventID, "a refused reset leaves the pull position alone")
 	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "while off", Author: "bound-agent"})
 	require.ErrorIs(t, err, db.ErrFederatedReadOnly)
 
@@ -270,18 +275,6 @@ func checkFederationPushStopKeepsUnsentWork(t *testing.T, store db.Storage) erro
 	require.Len(t, pending, 1)
 	assert.Equal(t, comment.UID, pending[0].UID)
 
-	unsent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unsent task", Author: "bound-agent"})
-	require.NoError(t, err)
-	resumed.PushEnabled = false
-	_, err = store.UpsertFederationBinding(ctx, resumed)
-	require.NoError(t, err)
-	require.ErrorIs(t, store.ResetFederatedProject(ctx, project.ID, 20, 19), db.ErrFederationResetBlockedByPendingPush)
-	kept, err := store.IssueByID(ctx, unsent.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "unsent task", kept.Title)
-	binding, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	assert.Equal(t, int64(8), binding.PullCursorEventID, "a refused reset leaves the pull position alone")
 	return nil
 }
 

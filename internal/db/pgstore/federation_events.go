@@ -104,10 +104,14 @@ func (s *Store) PendingFederationPushStats(
 	if count, highWater, negotiated, err := s.pendingRelayRootStats(ctx, projectID, originInstanceUID); err != nil || negotiated {
 		return count, highWater, err
 	}
+	afterID, waits, err := db.PendingFederationPushCursor(ctx, s, projectID, afterID)
+	if err != nil || !waits {
+		return 0, 0, mapSQLError(err, nil)
+	}
 
 	var count int64
 	var highWater sql.NullInt64
-	err := s.QueryRowContext(ctx, `SELECT COUNT(*),MAX(e.id) FROM events e
+	err = s.QueryRowContext(ctx, `SELECT COUNT(*),MAX(e.id) FROM events e
 WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+db.FederationUnresolvedEventSQL("e"),
 		projectID, originInstanceUID, afterID).Scan(&count, &highWater)
 	if err != nil {

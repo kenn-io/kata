@@ -40,11 +40,6 @@ func (d *Store) HasKeptFederationEvents(ctx context.Context, projectID int64) (b
 	return db.HasKeptFederationEvents(ctx, d, projectID)
 }
 
-// HeldFederationPushCursor returns the push cursor kept while push is off.
-func (d *Store) HeldFederationPushCursor(ctx context.Context, projectID int64) (int64, bool, error) {
-	return db.HeldFederationPushCursor(ctx, d, projectID)
-}
-
 // KeepFederationCommentDependentLocal retains edits and replies to local comments.
 func (d *Store) KeepFederationCommentDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error) {
 	var kept bool
@@ -160,6 +155,10 @@ func (d *Store) PendingFederationPushStats(
 ) (int64, int64, error) {
 	if count, highWater, negotiated, err := d.pendingRelayRootStats(ctx, projectID, originInstanceUID); err != nil || negotiated {
 		return count, highWater, err
+	}
+	afterID, waits, err := db.PendingFederationPushCursor(ctx, d, projectID, afterID)
+	if err != nil || !waits {
+		return 0, 0, err
 	}
 
 	var count int64
@@ -338,7 +337,7 @@ func (d *Store) enableFederationPush(ctx context.Context, projectID int64, curso
 	}
 	next := existing
 	next.PushEnabled = true
-	nextCursor, err := db.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, existing.PushCursorEventID), existing.PushCursorEventID)
+	nextCursor, err := db.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, existing.PushCursorEventID))
 	if err != nil {
 		return db.FederationBinding{}, err
 	}

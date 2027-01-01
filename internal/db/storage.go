@@ -563,11 +563,10 @@ type Storage interface {
 	HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error)
 	KeepFederationCommentDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error)
 	FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error)
+	// PendingFederationPushStats counts the local events after afterID that
+	// wait for the hub. While push is off, only events held for the next push
+	// wait.
 	PendingFederationPushStats(ctx context.Context, projectID int64, originInstanceUID string, afterID int64) (int64, int64, error)
-	// HeldFederationPushCursor returns the push cursor kept after a spoke left
-	// its hub or stopped pushing. Local events after it wait for the next push.
-	// It reports false when the project keeps none.
-	HeldFederationPushCursor(ctx context.Context, projectID int64) (int64, bool, error)
 	AdvanceFederationPushCursor(ctx context.Context, projectID, nextCursor int64) error
 	// AcknowledgeFederationPush advances the push cursor. It also deletes this
 	// home's own adoption snapshots that the hub acknowledged without storing
