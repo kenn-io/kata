@@ -1059,8 +1059,10 @@ func restoreProjectFederationImportMappings(ctx context.Context, tx *sql.Tx, pro
 		return fmt.Errorf("read saved federation import mappings: %w", err)
 	}
 	if len(pending) == 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, pendingKey); err != nil {
-			return fmt.Errorf("clear empty pending federation import mappings marker: %w", err)
+		if includeLabels {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, pendingKey); err != nil {
+				return fmt.Errorf("clear empty pending federation import mappings marker: %w", err)
+			}
 		}
 		return nil
 	}
@@ -1145,7 +1147,7 @@ func restoreProjectFederationImportMappings(ctx context.Context, tx *sql.Tx, pro
 			remaining++
 		}
 	}
-	if remaining == 0 {
+	if remaining == 0 && includeLabels {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, pendingKey); err != nil {
 			return fmt.Errorf("clear pending federation import mappings marker: %w", err)
 		}

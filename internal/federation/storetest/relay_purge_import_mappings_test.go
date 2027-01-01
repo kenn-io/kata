@@ -534,18 +534,19 @@ func TestDirectSpokeMoveCollisionAndLeaveCleanup(t *testing.T) {
 				ProjectID: dstLocal.ID, Source: "beads", Actor: "member", SourceOwnsContent: true,
 				Items: []db.ImportItem{
 					{ExternalID: "shared-ext", Title: "Destination original", Author: "member", Status: "open", CreatedAt: base, UpdatedAt: base},
-					{ExternalID: "dst-purge", Title: "Purged in dst", Author: "member", Status: "open", CreatedAt: base, UpdatedAt: base},
 				},
+			})
+			require.NoError(t, err)
+			// Create an unmapped hub issue in destination to purge so destination's
+			// only saved mapping is consumed during intermediate materialization.
+			dstHubPurge, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: dstHub.ID, Title: "Hub-created unmapped issue to purge", Author: "admin",
 			})
 			require.NoError(t, err)
 			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, dstBinding, dstCred))
 			dstOrigMap, err := spoke.ImportMappingBySource(ctx, dstLocal.ID, "beads", "issue", "shared-ext")
 			require.NoError(t, err)
 			dstOrigIssue, err := spoke.IssueByID(ctx, *dstOrigMap.IssueID)
-			require.NoError(t, err)
-			dstPurgeMap, err := spoke.ImportMappingBySource(ctx, dstLocal.ID, "beads", "issue", "dst-purge")
-			require.NoError(t, err)
-			dstPurgeIssue, err := spoke.IssueByID(ctx, *dstPurgeMap.IssueID)
 			require.NoError(t, err)
 
 			_, _, err = spoke.ImportBatch(ctx, db.ImportBatchParams{
@@ -578,9 +579,7 @@ func TestDirectSpokeMoveCollisionAndLeaveCleanup(t *testing.T) {
 			require.NoError(t, err)
 			_, err = hub.PurgeIssue(ctx, hubSrcPurge.ID, "admin", new("src purge"))
 			require.NoError(t, err)
-			hubDstPurge, err := hub.IssueByUID(ctx, dstPurgeIssue.UID, db.IncludeDeletedYes)
-			require.NoError(t, err)
-			_, err = hub.PurgeIssue(ctx, hubDstPurge.ID, "admin", new("dst purge"))
+			_, err = hub.PurgeIssue(ctx, dstHubPurge.ID, "admin", new("dst purge"))
 			require.NoError(t, err)
 
 			// Source resets first and hands off shared-ext; destination then resets and replays.
@@ -595,7 +594,13 @@ func TestDirectSpokeMoveCollisionAndLeaveCleanup(t *testing.T) {
 			var collisionErr *db.ProjectMergeImportMappingCollisionError
 			require.ErrorAs(t, err, &collisionErr)
 
-			// Original destination issue must STILL own shared-ext, not the moved issue.
+			// Retry must also preserve original destination issue and its mapping!
+			dstBinding, err = spoke.FederationBindingByProject(ctx, dstLocal.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, spoke, dstBinding, dstCred)
+			require.ErrorAs(t, err, &collisionErr)
+
+			// Original destination issue must STILL exist and own shared-ext, not the moved issue.
 			gotOrig, err := spoke.IssueByUID(ctx, dstOrigIssue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			gotMap, err := spoke.ImportMappingBySource(ctx, dstLocal.ID, "beads", "issue", "shared-ext")
