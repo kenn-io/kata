@@ -69,13 +69,18 @@ func checkFederatedBaselineClock(t *testing.T, hub db.Storage, backend dbtest.Ba
 		record.ContentHash = dbtest.RemoteEventHash(t, record)
 		_, err = hub.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{record})
 		require.NoError(t, err)
+		// Nor does a close that the hub refused.
+		_, err = hub.InsertCloseThrottledEvent(ctx, issue.ID, "worker", db.CloseThrottledPayload{Reason: db.CloseThrottleReasonDuplicateMessage})
+		require.NoError(t, err)
 		// The purge also deletes the issue's newest change, its link to the
 		// purged issue. A comment changes no value a spoke can edit.
 		_, _, err = hub.CreateLinkAndEvent(ctx,
 			db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: purged.ID, Type: "related", Author: "worker"},
 			db.LinkEventParams{EventType: "issue.linked", EventIssueID: issue.ID, FromShortID: issue.ShortID, FromUID: issue.UID, ToShortID: purged.ShortID, ToUID: purged.UID, Actor: "worker"})
 		require.NoError(t, err)
-		_, _, err = hub.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "hub comment"})
+		comment, _, err := hub.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "hub comment"})
+		require.NoError(t, err)
+		_, _, _, err = hub.EditComment(ctx, db.EditCommentParams{IssueID: issue.ID, CommentUID: comment.UID, Actor: "worker", Body: "edited hub comment"})
 		require.NoError(t, err)
 		_, err = hub.PurgeIssue(ctx, purged.ID, "worker", nil)
 		require.NoError(t, err)
