@@ -1123,8 +1123,10 @@ func pullDirectSpoke(
 		deliver := make([]bool, len(body.Events))
 		repairEcho := make([]bool, len(body.Events))
 		duplicate := make([]bool, len(body.Events))
+		historicalLocalEcho := make([]bool, len(body.Events))
 		pending := make([]int, 0, len(body.Events))
 		projectsByUID := map[string]int64{binding.HubProjectUID: binding.ProjectID}
+		retainedByUID := map[string]bool{binding.HubProjectUID: false}
 		projectID := func(ev api.EventEnvelope) (int64, error) {
 			if id := projectsByUID[ev.ProjectUID]; id != 0 {
 				return id, nil
@@ -1136,9 +1138,32 @@ func pullDirectSpoke(
 			projectsByUID[ev.ProjectUID] = project.ID
 			return project.ID, nil
 		}
+		isRetainedPlaceholder := func(projectUID string) (bool, error) {
+			if retained, ok := retainedByUID[projectUID]; ok {
+				return retained, nil
+			}
+			retained, err := store.IsFederationRetainedProject(ctx, projectUID)
+			if err != nil {
+				return false, err
+			}
+			retainedByUID[projectUID] = retained
+			return retained, nil
+		}
 		for i, ev := range body.Events {
 			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
 				id, err := projectID(ev)
+				if errors.Is(err, db.ErrNotFound) {
+					// Backfilled move history can include events this spoke
+					// authored in a project that has since been purged or
+					// adopted under another UID. That project does not exist
+					// locally, so insert the event via InsertRemoteEvents,
+					// which creates the retained placeholder project, without
+					// re-delivering this spoke's own historical events to
+					// hooks or SSE.
+					historicalLocalEcho[i] = true
+					pending = append(pending, i)
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -1159,6 +1184,18 @@ func pullDirectSpoke(
 					}
 					continue
 				}
+				if ev.ProjectUID != binding.HubProjectUID {
+					// A later pull can backfill additional local-origin events
+					// for a retired source project whose retained placeholder
+					// was already created on an earlier pull.
+					retained, err := isRetainedPlaceholder(ev.ProjectUID)
+					if err != nil {
+						return err
+					}
+					if retained {
+						historicalLocalEcho[i] = true
+					}
+				}
 			}
 			pending = append(pending, i)
 		}
@@ -1172,6 +1209,11 @@ func pullDirectSpoke(
 				return err
 			}
 			for j, i := range pending {
+				if historicalLocalEcho[i] {
+					duplicate[i] = !inserted[j]
+					repairEcho[i] = shouldDeliverPage
+					continue
+				}
 				deliver[i] = inserted[j]
 				duplicate[i] = !inserted[j]
 				insertedThisPull[body.Events[i].EventUID] = insertedThisPull[body.Events[i].EventUID] || inserted[j]
@@ -1350,6 +1392,9 @@ func shouldDeliverDuplicateLocalEcho(
 	projectID := binding.ProjectID
 	if ev.ProjectUID != binding.HubProjectUID {
 		project, err := store.ProjectByUID(ctx, ev.ProjectUID)
+		if errors.Is(err, db.ErrNotFound) {
+			return false, nil
+		}
 		if err != nil {
 			return false, err
 		}
