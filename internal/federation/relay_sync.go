@@ -2,6 +2,7 @@ package federation
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // relaySyncTurnBatches bounds the batches one sync turn exchanges per stream
@@ -30,24 +32,24 @@ var relaySyncBatchLimit = federationPollLimit
 var relayPushBatchBodyBytes = maxFederationPushIngestBodyBytes
 
 // nextRelayPushBatchEnvelopes returns the longest non-empty prefix of envelopes
-// whose serialized RelayBatch request body fits within relayPushBatchBodyBytes.
-// An oversized first envelope is sent alone so one large change cannot stall
-// the stream when the upstream accepts it.
+// whose wire JSON request body fits within relayPushBatchBodyBytes. An
+// oversized first envelope is sent alone so one large change cannot stall the
+// stream when the upstream accepts it.
 func nextRelayPushBatchEnvelopes(stream string, after int64, envelopes []db.RelayEnvelope) ([]db.RelayEnvelope, error) {
 	if len(envelopes) <= 1 {
 		return envelopes, nil
 	}
-	overhead, err := json.Marshal(db.RelayBatch{Stream: stream, After: after, Envelopes: []db.RelayEnvelope{}})
+	overhead, err := relayWireBatchOverhead(stream, after)
 	if err != nil {
-		return nil, fmt.Errorf("marshal relay batch for size check: %w", err)
+		return nil, err
 	}
-	size := len(overhead)
+	size := overhead
 	for i, envelope := range envelopes {
-		encoded, err := json.Marshal(envelope)
+		encodedSize, err := relayWireEnvelopeSize(envelope)
 		if err != nil {
-			return nil, fmt.Errorf("marshal relay envelope for size check: %w", err)
+			return nil, err
 		}
-		size += len(encoded)
+		size += encodedSize
 		if i > 0 {
 			size++
 		}
@@ -56,6 +58,33 @@ func nextRelayPushBatchEnvelopes(stream string, after int64, envelopes []db.Rela
 		}
 	}
 	return envelopes, nil
+}
+
+// Measure using generated.AcceptRelayDeliveriesBody with v1-compatible HTML
+// escaping and nil-slice formatting to match the exact bytes oapi-codegen-dd
+// writes on the wire.
+func marshalRelayWireJSON(v any) ([]byte, error) {
+	return json.Marshal(v, jsontext.EscapeForHTML(true), json.FormatNilSliceAsNull(true))
+}
+
+func relayWireBatchOverhead(stream string, after int64) (int, error) {
+	raw, err := marshalRelayWireJSON(generated.AcceptRelayDeliveriesBody{
+		Stream:    stream,
+		After:     after,
+		Envelopes: []generated.RelayEnvelope{},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("marshal relay batch for size check: %w", err)
+	}
+	return len(raw), nil
+}
+
+func relayWireEnvelopeSize(envelope db.RelayEnvelope) (int, error) {
+	encoded, err := marshalRelayWireJSON(envelope)
+	if err != nil {
+		return 0, fmt.Errorf("encode wire relay envelope for size check: %w", err)
+	}
+	return len(encoded), nil
 }
 
 // relaySyncTurn records that a budgeted loop stopped with work still pending.

@@ -73,10 +73,10 @@ func TestRelayBridgeSplitsPushRequestsBelowProxyLimit(t *testing.T) {
 	syncRelayMatrixNode(t, relay)
 	t.Cleanup(federation.SetRelayPushBatchBodyBytesForTest(softBatchLimit))
 
-	// Create 8 offline tasks with ~1.4 KiB bodies on the bridge so the combined
-	// batch (~20 KiB) far exceeds the 6 KiB proxy limit, while split batches stay
-	// under the 4 KiB soft cap.
-	longBody := strings.Repeat("bridge offline description text ", 45)
+	// Create 8 offline tasks with ~1.4 KiB bodies (including characters JSON v1
+	// HTML-escapes) on the bridge so the combined batch far exceeds the 6 KiB
+	// proxy limit, while split batches stay under the 4 KiB soft cap.
+	longBody := strings.Repeat("bridge <offline> & description > text ", 38)
 	for i := range 8 {
 		_, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: relay.Project.ID,
@@ -172,14 +172,34 @@ func TestRelayBridgeSplitsPushRequestsBelowProxyLimit(t *testing.T) {
 }
 
 func TestHubStatusError413Formatting(t *testing.T) {
-	proxyErr := &federation.HubStatusError{
-		Path:       "/api/v1/projects/1/federation/relay:accept",
-		StatusCode: http.StatusRequestEntityTooLarge,
-		Body:       "<html><head><title>413 Request Entity Too Large</title></head><body>nginx</body></html>",
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "nginx html",
+			body: "<html><head><title>413 Request Entity Too Large</title></head><body>nginx</body></html>",
+		},
+		{
+			name: "plain text",
+			body: "413 Request Entity Too Large",
+		},
+		{
+			name: "huma problem json",
+			body: `{"title":"Request Entity Too Large","status":413,"detail":"request body too large"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &federation.HubStatusError{
+				Path:       "/api/v1/projects/1/federation/relay:accept",
+				StatusCode: http.StatusRequestEntityTooLarge,
+				Body:       tc.body,
+			}
+			assert.Contains(t, err.Error(), "413")
+			assert.Contains(t, err.Error(), "proxy")
+			assert.NotContains(t, err.Error(), "<html>")
+		})
 	}
-	assert.Contains(t, proxyErr.Error(), "413")
-	assert.Contains(t, proxyErr.Error(), "proxy")
-	assert.NotContains(t, proxyErr.Error(), "<html>")
 
 	kataErr := &federation.HubStatusError{
 		Path:       "/api/v1/projects/1/federation/relay:accept",
