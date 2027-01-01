@@ -3,6 +3,7 @@ package setupcmd
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,4 +56,27 @@ func TestAgentHooksStatusReadsCommittedGuidanceFromAliasedWorkspace(t *testing.T
 	got, err := readCommittedGuidance(t.Context(), alias)
 	require.NoError(t, err)
 	require.Equal(t, []string{"AGENTS.md"}, got)
+}
+
+// Status only reports what the repository already has. Git must not fetch a
+// missing object, because the repository's configuration names the command.
+func TestAgentHooksStatusDoesNotFetchMissingGuidance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture's transport command is a POSIX shell line")
+	}
+	base := t.TempDir()
+	source, partial, marker := filepath.Join(base, "source"), filepath.Join(base, "partial"), filepath.Join(base, "fetched")
+	require.NoError(t, os.Mkdir(source, 0o700))
+	clitest.RunGit(t, source, "init", "-q")
+	clitest.RunGit(t, source, "config", "uploadpack.allowFilter", "true")
+	require.NoError(t, os.WriteFile(filepath.Join(source, "AGENTS.md"), []byte(agentguide.BlockBegin+"\n"), 0o600))
+	clitest.RunGit(t, source, "add", "AGENTS.md")
+	clitest.RunGit(t, source, "-c", "user.name=Example Actor", "-c", "user.email=actor@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+	clitest.RunGit(t, base, "clone", "-q", "--no-checkout", "--filter=blob:none", "file://"+source, partial)
+	clitest.RunGit(t, partial, "config", "remote.origin.uploadpack", "touch '"+marker+"'; git-upload-pack")
+
+	got, err := readCommittedGuidance(t.Context(), partial)
+	require.Error(t, err)
+	require.Empty(t, got)
+	require.NoFileExists(t, marker)
 }

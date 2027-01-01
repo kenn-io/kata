@@ -160,6 +160,15 @@ func collectAgentHookWorkspaceStatus(ctx context.Context, workspace string) agen
 	return report
 }
 
+// guidanceGit reads objects that the repository already has. In a partial clone
+// Git would otherwise fetch a missing one with a command that the repository's
+// own configuration names.
+func guidanceGit(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: callers pass fixed read-only Git commands, a directory and literal file names; no shell.
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+	return cmd
+}
+
 // Overlap means committed team guidance, not a local or staged-only marker.
 func readCommittedGuidance(ctx context.Context, workspace string) ([]string, error) {
 	result := []string{}
@@ -181,14 +190,14 @@ func readCommittedGuidance(ctx context.Context, workspace string) ([]string, err
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		path := prefix + name
-		tracked, err := exec.CommandContext(ctx, "git", "-C", workspace, "ls-tree", "-z", "HEAD", "--", ":(top)"+path).Output() //nolint:gosec // G204: fixed HEAD and literal guidance filenames passed as arguments, not shell code.
+		tracked, err := guidanceGit(ctx, "-C", workspace, "ls-tree", "-z", "HEAD", "--", ":(top)"+path).Output()
 		if err != nil {
 			return nil, err
 		}
 		if len(tracked) == 0 {
 			continue
 		}
-		data, err := exec.CommandContext(ctx, "git", "-C", workspace, "show", "HEAD:"+path).Output() //nolint:gosec // G204: fixed HEAD and literal guidance filenames passed as arguments, not shell code.
+		data, err := guidanceGit(ctx, "-C", workspace, "show", "HEAD:"+path).Output()
 		if err != nil {
 			return nil, err
 		}

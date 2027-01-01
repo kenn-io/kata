@@ -305,6 +305,16 @@ func nameInitFields(ctx context.Context, baseURL string, in cli.LocalInit, opts 
 // writes .kata.toml and .gitignore on the client's filesystem. The
 // daemon never sees the client's workspace path.
 func runNameInit(ctx context.Context, baseURL string, in cli.LocalInit, opts cli.CallInitOpts) (string, error) {
+	dest := config.WriteDestination(in.Disc, in.StartPath)
+	boundary := dest
+	if cli.Flags.Workspace != "" {
+		boundary = in.StartPath
+	}
+	if !opts.SkipLocalWrites {
+		if _, err := bindingTarget(boundary, filepath.Join(dest, config.ProjectConfigFilename)); err != nil {
+			return "", err
+		}
+	}
 	reqBody, err := nameInitFields(ctx, baseURL, in, opts)
 	if err != nil {
 		return "", err
@@ -339,16 +349,11 @@ func runNameInit(ctx context.Context, baseURL string, in cli.LocalInit, opts cli
 		return "", fmt.Errorf("decode response: %w", err)
 	}
 
-	dest := config.WriteDestination(in.Disc, in.StartPath)
 	if opts.SkipLocalWrites {
 		return formatInitOutput(bs, resp.Project.Name, dest, resp.Created, resp.Created, nil, "")
 	}
-	bindingPath := filepath.Join(dest, config.ProjectConfigFilename)
-	if cli.Flags.Workspace != "" {
-		bindingPath, err = bindingTarget(in.StartPath, bindingPath)
-	} else {
-		bindingPath, err = pathresolve.EvalSymlinksAllowMissing(bindingPath)
-	}
+	// The link can change while the daemon answers.
+	bindingPath, err := bindingTarget(boundary, filepath.Join(dest, config.ProjectConfigFilename))
 	if err != nil {
 		return "", err
 	}
