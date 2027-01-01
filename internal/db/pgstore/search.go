@@ -166,8 +166,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	// Keep NULL until after sorting: a body match can rank zero past the position limit.
 	// OFFSET 0 builds the vectors of each result once instead of once per term.
 	// kata_search_vector can index a body with its title by the separated words at
-	// the start, but the body alone by its original words, so check the start too
-	// where the stored data matches.
+	// the start, but the body alone by its original words, so check the start too.
+	// Only the stored data decides whether the issue's own text matches.
 	query := fmt.Sprintf(`WITH words AS (
  SELECT %s AS q
  FROM jsonb_array_elements_text($1::jsonb)
@@ -193,7 +193,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 SELECT `+issueColumns+`,
        coalesce(candidates.score, 0),
        EXISTS (SELECT 1 FROM terms WHERE vectors.title @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE (stored.tsv @@ terms.q AND vectors.body_start @@ terms.q) OR vectors.body @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       EXISTS (SELECT 1 FROM terms WHERE (stored.tsv @@ terms.q AND (vectors.body_start @@ terms.q OR vectors.body @@ terms.q)) OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
        coalesce(matched.id,0), coalesce(matched.body,''), candidates.in_close
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key

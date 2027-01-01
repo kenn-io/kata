@@ -127,15 +127,23 @@ func TestSearchVectorCutKeepsWholeWords(t *testing.T) {
 		require.Len(t, hits, want, query)
 	}
 
+	search := func(query string, want []string) {
+		t.Helper()
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.Equal(t, want, hits[0].MatchedIn)
+	}
 	// The cut of a long body must not report a word that the body doesn't hold.
-	cut, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "cut", Body: start + "birdcage", Author: "tester"})
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "hawk", Body: start + "hawkweed", Author: "tester"})
 	require.NoError(t, err)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: cut.ID, Body: "a bird", Author: "tester"})
+	search("hawk", []string{"title"})
+	// The title pushes the body's word past the cut, so only the comment matches.
+	pushed, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "pushes it out", Body: start + "wren " + dbtest.LinkList(10_500), Author: "tester"})
 	require.NoError(t, err)
-	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "bird"})
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: pushed.ID, Body: "a wren", Author: "tester"})
 	require.NoError(t, err)
-	require.Len(t, hits, 1)
-	require.Equal(t, []string{"comments"}, hits[0].MatchedIn)
+	search("wren", []string{"comments"})
 }
 
 // A body can fit the limit alone but not together with its title. The stored data
