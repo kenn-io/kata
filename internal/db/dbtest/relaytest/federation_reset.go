@@ -726,6 +726,19 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 		ProjectID: project.ID, IssueID: &claimed.ID,
 	})
 	require.NoError(t, err)
+	_, err = store.AddLabel(ctx, claimed.ID, "removed-on-hub", "alice")
+	require.NoError(t, err)
+	removedLabel := "removed-on-hub"
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "claimed-99", ObjectType: "issue",
+		ProjectID: project.ID, IssueID: &claimed.ID,
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "claimed-99:label:removed-on-hub", ObjectType: "label",
+		ProjectID: project.ID, IssueID: &claimed.ID, Label: &removedLabel,
+	})
+	require.NoError(t, err)
 	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
 		Source: "beads", ExternalID: "purged-99", ObjectType: "issue",
 		ProjectID: project.ID, IssueID: &purged.ID,
@@ -757,8 +770,18 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 	require.NoError(t, err)
 	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
 
-	// Replay claimed issue without closeEv on a full-size page (no WithFederationBaselineComplete),
-	// then complete via a quiet held poll (RecordFederationHeldPullSuccess).
+	// Immediately after reset (before replay finishes), stale pending_event_uid
+	// and stale label mappings on the claim-retained issue must already be cleared
+	// so a backup taken mid-reset restores cleanly.
+	var midResetPending sql.NullString
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT pending_event_uid FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&midResetPending))
+	require.False(t, midResetPending.Valid, "stale pending_event_uid must be cleared immediately during reset")
+	_, err = store.ImportMappingBySource(ctx, project.ID, "beads", "label", "claimed-99:label:removed-on-hub")
+	require.ErrorIs(t, err, db.ErrNotFound, "label mapping on claim-retained issue must be cleared during reset")
+
+	// Replay claimed issue without closeEv or removed-on-hub on a full-size page
+	// (no WithFederationBaselineComplete), then complete via a quiet held poll.
 	hub, err := uid.New()
 	require.NoError(t, err)
 	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &claimed.UID, createdEv.Type, createdEv.Actor, hub, 900, jsontext.Value(createdEv.Payload)))
@@ -778,13 +801,28 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 	require.NoError(t, sqlStore.QueryRowContext(ctx,
 		`SELECT pending_event_uid FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&gotPending))
 	require.False(t, gotPending.Valid, "claim-retained mapping must have stale pending_event_uid cleared")
+	_, err = store.ImportMappingBySource(ctx, project.ID, "beads", "label", "claimed-99:label:removed-on-hub")
+	require.ErrorIs(t, err, db.ErrNotFound, "removed label mapping must stay absent after replay")
 
-	// Overlapping import is now unblocked.
+	// Manually re-adding removed-on-hub on the claim-retained issue must survive
+	// a later Beads import that omits the label.
+	_, err = store.AddLabel(ctx, claimed.ID, "removed-on-hub", "alice")
+	require.NoError(t, err)
 	base := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	res, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
-		ProjectID: project.ID, Source: "beads", Actor: "importer",
-		Items: []db.ImportItem{{ExternalID: "after-held", Title: "After held poll", Author: "alice", Status: "open", CreatedAt: base, UpdatedAt: base}},
+		ProjectID: project.ID, Source: "beads", Actor: "importer", SourceOwnsContent: true,
+		Items: []db.ImportItem{
+			{ExternalID: "claimed-99", Title: "Claimed synced task", Author: "alice", Status: "open", CreatedAt: base, UpdatedAt: base.Add(time.Minute)},
+			{ExternalID: "after-held", Title: "After held poll", Author: "alice", Status: "open", CreatedAt: base, UpdatedAt: base},
+		},
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, res.Created)
+	labels, err := store.LabelsByIssue(ctx, claimed.ID)
+	require.NoError(t, err)
+	labelNames := make([]string, 0, len(labels))
+	for _, l := range labels {
+		labelNames = append(labelNames, l.Label)
+	}
+	require.Contains(t, labelNames, "removed-on-hub", "manually re-added label on claim-retained issue must not be deleted by Beads import")
 }

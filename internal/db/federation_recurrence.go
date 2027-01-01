@@ -30,6 +30,13 @@ const FederationImportMappingMovePendingPrefix = "federation_import_mapping_move
 // project has at least one pending sibling move-mapping handoff to inspect.
 const FederationImportMappingMoveAnyPrefix = "federation_import_mapping_move_any."
 
+// FederationImportMappingMoveStore is an optional storage capability used by
+// federation sync to check whether a spoke has a pending sibling move-mapping
+// handoff that needs one fresh poll before held-poll deferral resumes.
+type FederationImportMappingMoveStore interface {
+	HasPendingFederationImportMappingMove(ctx context.Context, projectUID string) (bool, error)
+}
+
 type federationBaselineCompleteKey struct{}
 
 // WithFederationBaselineComplete marks a pull cursor advance that reached the

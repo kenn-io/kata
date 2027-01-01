@@ -140,15 +140,33 @@ func (d *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 		 WHERE project_id = ?`, projectID))
 }
 
+// HasPendingFederationImportMappingMove reports whether projectUID has a
+// pending sibling move-mapping handoff sentinel in meta.
+func (d *Store) HasPendingFederationImportMappingMove(ctx context.Context, projectUID string) (bool, error) {
+	var exists bool
+	err := d.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?)`, db.FederationImportMappingMoveAnyPrefix+projectUID).Scan(&exists)
+	return exists, err
+}
+
 // RecordFederationSyncPullStarted records the start after any held-poll success.
 func (d *Store) RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error {
 	return d.RetryTransient(ctx, func() error {
-		_, err := d.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
 SELECT ?,? WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=?)
 ON CONFLICT(project_id) DO UPDATE SET last_pull_started_at=MAX(excluded.last_pull_started_at,
 COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',last_pull_started_at,'+0.001 seconds'),excluded.last_pull_started_at),
-COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',last_pull_success_at,'+0.001 seconds'),excluded.last_pull_started_at))`, projectID, at.UTC().Format(sqliteTimeFormat), projectID)
-		return err
+COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',last_pull_success_at,'+0.001 seconds'),excluded.last_pull_started_at))`, projectID, at.UTC().Format(sqliteTimeFormat), projectID); err != nil {
+			return err
+		}
+		if err := feddb.ArmFederationImportMappingMoves(ctx, tx, projectID); err != nil {
+			return err
+		}
+		return tx.Commit()
 	})
 }
 
@@ -2641,7 +2659,7 @@ func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) 
 			return fmt.Errorf("clear federated projection: %w", err)
 		}
 	}
-	return nil
+	return feddb.PruneResetFederationImportMappings(ctx, tx, projectID)
 }
 
 func reconcileFederatedIssues(

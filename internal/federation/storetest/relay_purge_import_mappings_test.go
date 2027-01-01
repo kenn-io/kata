@@ -225,7 +225,22 @@ func TestDirectSpokeMoveBeforeFormerProjectPurgeKeepsImportMappings(t *testing.T
 			require.NoError(t, err)
 			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, srcBinding, srcCred))
 
-			// Then spoke syncs destination project.
+			// A delayed destination poll completion from before the move/reset (no fresh
+			// RecordFederationSyncPullStarted since handoff) must NOT expire the handoff.
+			dstBinding, err = spoke.FederationBindingByProject(ctx, dstLocal.ID)
+			require.NoError(t, err)
+			require.NoError(t, spoke.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), dstLocal.ID, dstBinding.PullCursorEventID))
+			require.NoError(t, spoke.RecordFederationHeldPullSuccess(ctx, dstLocal.ID, time.Now().UTC()))
+
+			// Overlapping import into destination while move handoff is pending must be refused.
+			_, _, err = spoke.ImportBatch(ctx, db.ImportBatchParams{
+				ProjectID: dstLocal.ID, Source: "beads", Actor: "member", SourceOwnsContent: true,
+				Items: []db.ImportItem{movedItem},
+			})
+			require.ErrorIs(t, err, db.ErrImportValidation)
+
+			// A fresh sync of destination arms the handoff, pulls the move, restores
+			// mappings, and expires the handoff.
 			dstBinding, err = spoke.FederationBindingByProject(ctx, dstLocal.ID)
 			require.NoError(t, err)
 			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, dstBinding, dstCred))
@@ -248,6 +263,74 @@ func TestDirectSpokeMoveBeforeFormerProjectPurgeKeepsImportMappings(t *testing.T
 			require.Equal(t, 0, repeat.Created)
 			require.Equal(t, 1, repeat.Unchanged)
 			require.Equal(t, 0, repeat.Comments)
+		})
+	}
+}
+
+func TestRelayPurgeDoesNotHandOffImportMappingsToRelaySiblings(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-first", false)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			secondHubProject, err := root.Store.CreateProject(ctx, "second-hub-project")
+			require.NoError(t, err)
+			_, err = root.Store.EnableProjectFederation(ctx, secondHubProject.ID, "admin")
+			require.NoError(t, err)
+			root2 := &federationtest.RelayMatrixNode{
+				Store: root.Store, HTTP: root.HTTP, Signer: root.Signer,
+				UserToken: root.UserToken, Account: root.Account,
+				Project: secondHubProject, Credentials: root.Credentials,
+			}
+			relay2 := &federationtest.RelayMatrixNode{
+				Store: relay.Store, HTTP: relay.HTTP, Signer: relay.Signer,
+				UserToken: relay.UserToken, Account: relay.Account,
+				Credentials: relay.Credentials,
+			}
+			federationtest.EnrollRelayMatrixReplica(t, root2, relay2, "relay-second", false)
+			federationtest.SyncRelayMatrixNode(t, relay2)
+
+			base := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+			res, _, err := relay.Store.ImportBatch(ctx, db.ImportBatchParams{
+				ProjectID: relay.Project.ID, Source: "beads", Actor: relay.Account, SourceOwnsContent: true,
+				Items: []db.ImportItem{{
+					ExternalID: "relay-purged-1",
+					Title:      "Purged relay Beads task",
+					Body:       "relay-purged-secret-body",
+					Author:     relay.Account,
+					Status:     "open",
+					CreatedAt:  base,
+					UpdatedAt:  base,
+				}},
+			})
+			require.NoError(t, err)
+			require.Equal(t, 1, res.Created)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			m, err := relay.Store.ImportMappingBySource(ctx, relay.Project.ID, "beads", "issue", "relay-purged-1")
+			require.NoError(t, err)
+			localIssue, err := relay.Store.IssueByID(ctx, *m.IssueID)
+			require.NoError(t, err)
+			hubIssue, err := root.Store.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			_, err = root.Store.PurgeIssue(rootCtx, hubIssue.ID, root.Account, new("cleanup"))
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, relay2)
+
+			// Negotiated relays must never retain purged bodies in move-handoff metadata.
+			for row, err := range relay.Store.ExportMeta(ctx) {
+				require.NoError(t, err)
+				require.NotContains(t, row.Value, "relay-purged-secret-body")
+				require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMovePrefix), "unexpected relay move mapping %s", row.Key)
+				require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMovePendingPrefix), "unexpected relay move pending %s", row.Key)
+				require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMoveAnyPrefix), "unexpected relay move any %s", row.Key)
+			}
 		})
 	}
 }

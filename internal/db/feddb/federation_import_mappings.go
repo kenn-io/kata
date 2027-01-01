@@ -83,16 +83,58 @@ func federationImportMappingMoveKey(sourceProjectUID, mappingProjectUID, objectT
 		federationImportMappingDigest(mappingProjectUID, objectType, source, externalID)
 }
 
-func metaKeyExists(ctx context.Context, tx *sql.Tx, key string) (bool, error) {
-	var marker string
-	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&marker)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+const (
+	moveHandoffWaiting = "waiting"
+	moveHandoffArmed   = "armed"
+)
+
+func listProjectUIDs(ctx context.Context, tx *sql.Tx, excludeProjectID int64) ([]string, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if excludeProjectID > 0 {
+		rows, err = tx.QueryContext(ctx, `SELECT uid FROM projects WHERE id <> $1`, excludeProjectID)
+	} else {
+		rows, err = tx.QueryContext(ctx, `SELECT uid FROM projects`)
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return true, nil
+	var out []string
+	for rows.Next() {
+		var uid string
+		if err := rows.Scan(&uid); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out = append(out, uid)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func metaKeyValue(ctx context.Context, tx *sql.Tx, key string) (string, bool, error) {
+	var val string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}
+
+func metaKeyExists(ctx context.Context, tx *sql.Tx, key string) (bool, error) {
+	_, ok, err := metaKeyValue(ctx, tx, key)
+	return ok, err
 }
 
 func readHexPrefixedMeta(ctx context.Context, tx *sql.Tx, basePrefix, projectUID string) ([]savedMetaEntry, error) {
@@ -258,28 +300,21 @@ func SaveFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int
 	}
 	// If another project in a cross-project link already reset (deleting the link
 	// row before this project reset), copy that link mapping under this project
-	// using indexed per-project pending lookups instead of scanning all meta rows.
-	otherRows, err := tx.QueryContext(ctx,
-		`SELECT p.uid FROM projects p JOIN meta m ON m.key = $1 || p.uid WHERE p.id <> $2`,
-		db.FederationImportMappingPendingPrefix, projectID)
+	// using exact primary-key lookups on meta(key) so neither SQLite nor
+	// PostgreSQL scans meta even before planner statistics exist.
+	otherProjectUIDs, err := listProjectUIDs(ctx, tx, projectID)
 	if err != nil {
-		return fmt.Errorf("find other pending federation import mapping projects: %w", err)
+		return fmt.Errorf("list other projects for federation import mappings: %w", err)
 	}
 	var otherPendingUIDs []string
-	for otherRows.Next() {
-		var otherUID string
-		if err := otherRows.Scan(&otherUID); err != nil {
-			_ = otherRows.Close()
-			return fmt.Errorf("scan other pending federation import mapping project: %w", err)
+	for _, otherUID := range otherProjectUIDs {
+		ok, err := metaKeyExists(ctx, tx, federationImportMappingPendingKey(otherUID))
+		if err != nil {
+			return fmt.Errorf("check other pending federation import mapping project: %w", err)
 		}
-		otherPendingUIDs = append(otherPendingUIDs, otherUID)
-	}
-	if err := otherRows.Err(); err != nil {
-		_ = otherRows.Close()
-		return fmt.Errorf("iterate other pending federation import mapping projects: %w", err)
-	}
-	if err := otherRows.Close(); err != nil {
-		return fmt.Errorf("close other pending federation import mapping projects: %w", err)
+		if ok {
+			otherPendingUIDs = append(otherPendingUIDs, otherUID)
+		}
 	}
 	for _, otherUID := range otherPendingUIDs {
 		entries, err := readHexPrefixedMeta(ctx, tx, db.FederationImportMappingMetadataPrefix, otherUID)
@@ -316,8 +351,9 @@ func SaveFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int
 }
 
 // RequireNoPendingFederationImportMappings refuses an overlapping import batch
-// while saved mappings from an in-progress federation reset are still awaiting
-// replay completion, preventing duplicate issues or external-ID hijacking.
+// while saved mappings from an in-progress federation reset or a pending move
+// handoff from a sibling reset are still awaiting sync completion, preventing
+// duplicate issues or external-ID hijacking.
 func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, projectID).Scan(&projectUID); err != nil {
@@ -331,9 +367,41 @@ func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, p
 		return fmt.Errorf("check pending federation import mappings: %w", err)
 	}
 	if !pending {
+		pending, err = metaKeyExists(ctx, tx, federationImportMappingMoveAnyKey(projectUID))
+		if err != nil {
+			return fmt.Errorf("check move-pending federation import mappings: %w", err)
+		}
+	}
+	if !pending {
 		return nil
 	}
 	return fmt.Errorf("%w: project is reloading after a federation reset; wait for sync to finish before importing", db.ErrImportValidation)
+}
+
+// PruneResetFederationImportMappings cleans up claim-retained import_mappings
+// rows immediately during a reset after events and issue_labels have been
+// cleared: label mappings are dropped so only labels surviving replay are
+// restored, and stale pending_event_uid references are cleared so a backup
+// taken before replay finishes remains restorable.
+func PruneResetFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE project_id=$1 AND object_type='label'`, projectID); err != nil {
+		return fmt.Errorf("clear reset label import mappings: %w", err)
+	}
+	return clearStalePendingImportMappings(ctx, tx, projectID)
+}
+
+func pruneOrphanedLabelImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings
+ WHERE project_id = $1
+   AND object_type = 'label'
+   AND NOT EXISTS (
+       SELECT 1 FROM issue_labels il
+        WHERE il.issue_id = import_mappings.issue_id
+          AND il.label = import_mappings.label
+   )`, projectID); err != nil {
+		return fmt.Errorf("prune orphaned label import mappings: %w", err)
+	}
+	return nil
 }
 
 func clearStalePendingImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
@@ -360,8 +428,12 @@ func enabledSiblingSpokeUIDs(ctx context.Context, tx *sql.Tx, projectID int64) (
  FROM federation_bindings b
  JOIN projects p ON p.id = b.project_id
  WHERE b.role = 'spoke'
+   AND b.relay_config IS NULL
    AND b.project_id <> $1
-   AND b.hub_url = (SELECT hub_url FROM federation_bindings WHERE project_id = $1 AND role = 'spoke')`, projectID)
+   AND b.hub_url = (
+       SELECT hub_url FROM federation_bindings
+        WHERE project_id = $1 AND role = 'spoke' AND relay_config IS NULL
+   )`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list sibling spoke projects: %w", err)
 	}
@@ -387,42 +459,79 @@ func enabledSiblingSpokeUIDs(ctx context.Context, tx *sql.Tx, projectID int64) (
 	return out, nil
 }
 
-func movePendingSourceUIDs(ctx context.Context, tx *sql.Tx, siblingUID string) ([]string, error) {
-	prefix := db.FederationImportMappingMovePendingPrefix + siblingUID + "."
-	rows, err := tx.QueryContext(ctx,
-		`SELECT p.uid FROM projects p JOIN meta m ON m.key = $1 || p.uid`, prefix)
+type movePendingEntry struct {
+	sourceUID string
+	state     string
+}
+
+func movePendingEntries(ctx context.Context, tx *sql.Tx, siblingUID string) ([]movePendingEntry, error) {
+	projectUIDs, err := listProjectUIDs(ctx, tx, 0)
 	if err != nil {
-		return nil, fmt.Errorf("list move-pending import mapping sources: %w", err)
+		return nil, fmt.Errorf("list projects for move-pending import mappings: %w", err)
 	}
-	var out []string
-	for rows.Next() {
-		var sourceUID string
-		if err := rows.Scan(&sourceUID); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("scan move-pending import mapping source: %w", err)
+	var out []movePendingEntry
+	for _, sourceUID := range projectUIDs {
+		val, ok, err := metaKeyValue(ctx, tx, federationImportMappingMovePendingKey(siblingUID, sourceUID))
+		if err != nil {
+			return nil, fmt.Errorf("read move-pending import mapping source: %w", err)
 		}
-		out = append(out, sourceUID)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("iterate move-pending import mapping sources: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("close move-pending import mapping sources: %w", err)
+		if ok {
+			out = append(out, movePendingEntry{sourceUID: sourceUID, state: val})
+		}
 	}
 	return out, nil
 }
 
-func cleanupMoveHandoffIfUnreferenced(ctx context.Context, tx *sql.Tx, sourceUID string) error {
-	var stillWaiting bool
-	err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM projects p JOIN meta m ON m.key = $1 || p.uid || '.' || $2)`,
-		db.FederationImportMappingMovePendingPrefix, sourceUID).Scan(&stillWaiting)
-	if err != nil {
-		return fmt.Errorf("check remaining move-pending siblings: %w", err)
+// ArmFederationImportMappingMoves marks any waiting move handoffs for projectID
+// as armed when a fresh pull starts against the hub. Only an armed handoff may
+// expire when that pull finishes, so an earlier in-flight poll answered before
+// the source reset cannot discard moved mappings prematurely.
+func ArmFederationImportMappingMoves(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	var projectUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, projectID).Scan(&projectUID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
 	}
-	if stillWaiting {
+	hasMovePending, err := metaKeyExists(ctx, tx, federationImportMappingMoveAnyKey(projectUID))
+	if err != nil {
+		return fmt.Errorf("check move-pending federation import mappings: %w", err)
+	}
+	if !hasMovePending {
 		return nil
+	}
+	entries, err := movePendingEntries(ctx, tx, projectUID)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.state == moveHandoffArmed {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE meta SET value=$1 WHERE key=$2`,
+			moveHandoffArmed, federationImportMappingMovePendingKey(projectUID, entry.sourceUID),
+		); err != nil {
+			return fmt.Errorf("arm move-pending import mapping handoff: %w", err)
+		}
+	}
+	return nil
+}
+
+func cleanupMoveHandoffIfUnreferenced(ctx context.Context, tx *sql.Tx, sourceUID string) error {
+	projectUIDs, err := listProjectUIDs(ctx, tx, 0)
+	if err != nil {
+		return fmt.Errorf("list projects for move-pending cleanup: %w", err)
+	}
+	for _, siblingUID := range projectUIDs {
+		ok, err := metaKeyExists(ctx, tx, federationImportMappingMovePendingKey(siblingUID, sourceUID))
+		if err != nil {
+			return fmt.Errorf("check remaining move-pending siblings: %w", err)
+		}
+		if ok {
+			return nil
+		}
 	}
 	if err := deleteHexPrefixedMeta(ctx, tx, db.FederationImportMappingMovePrefix, sourceUID); err != nil {
 		return fmt.Errorf("delete expired move import mappings: %w", err)
@@ -451,6 +560,9 @@ func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID
 	}
 	if pending {
 		if err := restoreProjectFederationImportMappings(ctx, tx, projectID, true); err != nil {
+			return err
+		}
+		if err := pruneOrphanedLabelImportMappings(ctx, tx, projectID); err != nil {
 			return err
 		}
 		if err := clearStalePendingImportMappings(ctx, tx, projectID); err != nil {
@@ -492,7 +604,7 @@ func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID
 				}
 				if handedOff {
 					for _, siblingUID := range siblings {
-						if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES($1, '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, federationImportMappingMovePendingKey(siblingUID, projectUID)); err != nil {
+						if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, federationImportMappingMovePendingKey(siblingUID, projectUID), moveHandoffWaiting); err != nil {
 							return fmt.Errorf("mark sibling move-pending import mappings: %w", err)
 						}
 						if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES($1, '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, federationImportMappingMoveAnyKey(siblingUID)); err != nil {
@@ -515,19 +627,26 @@ func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID
 	if err := restoreMovedFederationImportMappings(ctx, tx, projectID, true); err != nil {
 		return err
 	}
-	sources, err := movePendingSourceUIDs(ctx, tx, projectUID)
+	entries, err := movePendingEntries(ctx, tx, projectUID)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, moveAnyKey); err != nil {
-		return fmt.Errorf("clear move-any federation import mappings marker: %w", err)
-	}
-	for _, sourceUID := range sources {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, federationImportMappingMovePendingKey(projectUID, sourceUID)); err != nil {
+	stillWaiting := false
+	for _, entry := range entries {
+		if entry.state != moveHandoffArmed {
+			stillWaiting = true
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, federationImportMappingMovePendingKey(projectUID, entry.sourceUID)); err != nil {
 			return fmt.Errorf("clear move-pending federation import mappings marker: %w", err)
 		}
-		if err := cleanupMoveHandoffIfUnreferenced(ctx, tx, sourceUID); err != nil {
+		if err := cleanupMoveHandoffIfUnreferenced(ctx, tx, entry.sourceUID); err != nil {
 			return err
+		}
+	}
+	if !stillWaiting {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, moveAnyKey); err != nil {
+			return fmt.Errorf("clear move-any federation import mappings marker: %w", err)
 		}
 	}
 	return nil
@@ -572,18 +691,18 @@ func ClearFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID in
 		return fmt.Errorf("check move-pending federation import mappings: %w", err)
 	}
 	if hasMovePending {
-		sources, err := movePendingSourceUIDs(ctx, tx, projectUID)
+		entries, err := movePendingEntries(ctx, tx, projectUID)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, moveAnyKey); err != nil {
 			return fmt.Errorf("clear move-any federation import mappings marker: %w", err)
 		}
-		for _, sourceUID := range sources {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, federationImportMappingMovePendingKey(projectUID, sourceUID)); err != nil {
+		for _, entry := range entries {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, federationImportMappingMovePendingKey(projectUID, entry.sourceUID)); err != nil {
 				return fmt.Errorf("clear move-pending federation import mappings marker: %w", err)
 			}
-			if err := cleanupMoveHandoffIfUnreferenced(ctx, tx, sourceUID); err != nil {
+			if err := cleanupMoveHandoffIfUnreferenced(ctx, tx, entry.sourceUID); err != nil {
 				return err
 			}
 		}
@@ -871,11 +990,11 @@ func restoreMovedFederationImportMappings(ctx context.Context, tx *sql.Tx, proje
 	if !hasMovePending {
 		return nil
 	}
-	sources, err := movePendingSourceUIDs(ctx, tx, projectUID)
+	entries, err := movePendingEntries(ctx, tx, projectUID)
 	if err != nil {
 		return err
 	}
-	if len(sources) == 0 {
+	if len(entries) == 0 {
 		return nil
 	}
 	localIssues, err := loadProjectIssueIDsByUID(ctx, tx, projectID)
@@ -885,12 +1004,12 @@ func restoreMovedFederationImportMappings(ctx context.Context, tx *sql.Tx, proje
 	if len(localIssues) == 0 {
 		return nil
 	}
-	for _, sourceUID := range sources {
-		entries, err := readHexPrefixedMeta(ctx, tx, db.FederationImportMappingMovePrefix, sourceUID)
+	for _, entry := range entries {
+		savedItems, err := readHexPrefixedMeta(ctx, tx, db.FederationImportMappingMovePrefix, entry.sourceUID)
 		if err != nil {
 			return fmt.Errorf("read moved federation import mappings: %w", err)
 		}
-		for _, item := range entries {
+		for _, item := range savedItems {
 			var m savedFederationImportMapping
 			if err := json.Unmarshal([]byte(item.value), &m); err != nil {
 				return fmt.Errorf("decode moved federation import mapping %s: %w", item.key, err)

@@ -191,5 +191,5 @@ WHERE from_issue_id IN (SELECT id FROM issues WHERE project_id=$1)
 			return mapSQLError(err, nil)
 		}
 	}
-	return nil
+	return mapSQLError(feddb.PruneResetFederationImportMappings(ctx, tx, projectID), nil)
 }

@@ -625,16 +625,31 @@ func (s *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 		federationSyncStatusSelect+` WHERE project_id=$1`, projectID))
 }
 
+// HasPendingFederationImportMappingMove reports whether projectUID has a
+// pending sibling move-mapping handoff sentinel in meta.
+func (s *Store) HasPendingFederationImportMappingMove(ctx context.Context, projectUID string) (bool, error) {
+	var exists bool
+	err := s.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key = $1)`, db.FederationImportMappingMoveAnyPrefix+projectUID).Scan(&exists)
+	return exists, mapSQLError(err, nil)
+}
+
 // RecordFederationSyncPullStarted records the start after any held-poll success.
 func (s *Store) RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error {
-	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
 SELECT $1,$2 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
 ON CONFLICT(project_id) DO UPDATE SET last_pull_started_at=to_char(
 GREATEST(EXCLUDED.last_pull_started_at::timestamptz,
 COALESCE(federation_sync_status.last_pull_started_at::timestamptz + interval '1 millisecond', EXCLUDED.last_pull_started_at::timestamptz),
 COALESCE(federation_sync_status.last_pull_success_at::timestamptz + interval '1 millisecond', EXCLUDED.last_pull_started_at::timestamptz))
-AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`, projectID, storedTime(at))
-	return mapSQLError(err, nil)
+AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`, projectID, storedTime(at)); err != nil {
+			return mapSQLError(err, nil)
+		}
+		if err := feddb.ArmFederationImportMappingMoves(ctx, tx, projectID); err != nil {
+			return mapSQLError(err, nil)
+		}
+		return nil
+	})
 }
 
 // RecordFederationSyncPullSuccess records a successful pull.
