@@ -127,3 +127,29 @@ func TestSearchVectorCutKeepsWholeWords(t *testing.T) {
 		require.Len(t, hits, want, query)
 	}
 }
+
+// A body can fit the limit alone but not together with its title. The stored data
+// then holds separated words where the body's own data holds whole links.
+func TestSearchFindsLinkPartsWhenTitleExceedsLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Investigate broken links", Body: dbtest.LinkList(10_077), Author: "tester"})
+	require.NoError(t, err)
+	var stored, alone bool
+	require.NoError(t, store.QueryRowContext(ctx, `SELECT s.tsv @@ 'reference'::tsquery, kata_search_vector(i.body) @@ 'reference'::tsquery
+ FROM issues i JOIN issues_search s ON s.issue_id = i.id`).Scan(&stored, &alone))
+	require.True(t, stored)
+	require.False(t, alone, "the body alone must be indexed by whole links")
+	for _, query := range []string{"reference", "reference/00001"} {
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1, query)
+		require.Equal(t, []string{"body"}, hits[0].MatchedIn, query)
+	}
+}

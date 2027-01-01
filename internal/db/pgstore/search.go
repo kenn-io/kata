@@ -161,6 +161,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	}
 	// Keep NULL until after sorting: a body match can rank zero past the position limit.
 	// OFFSET 0 builds the vectors of each result once instead of once per term.
+	// kata_search_vector can index a body with its title by the separated words at
+	// the start, but the body alone by its original words, so check the start too.
 	query := fmt.Sprintf(`WITH words AS (
  SELECT %s AS q
  FROM jsonb_array_elements_text($1::jsonb)
@@ -171,6 +173,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
    AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
+        OR (length(i.body) > 100000 AND kata_search_vector(left(i.body, 100000)) @@ terms.q)
         OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_close) AS in_close
@@ -185,11 +188,12 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 SELECT `+issueColumns+`,
        coalesce(candidates.score, 0),
        EXISTS (SELECT 1 FROM terms WHERE vectors.title @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE vectors.body @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       EXISTS (SELECT 1 FROM terms WHERE vectors.body_start @@ terms.q OR vectors.body @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
        coalesce(matched.id,0), coalesce(matched.body,''), candidates.in_close
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
- CROSS JOIN LATERAL (SELECT kata_search_vector(i.title) AS title, kata_search_vector(i.body) AS body OFFSET 0) vectors`+db.SearchCommentJoin+`
+ CROSS JOIN LATERAL (SELECT kata_search_vector(i.title) AS title, kata_search_vector(i.body) AS body,
+       CASE WHEN length(i.body) > 100000 THEN kata_search_vector(left(i.body, 100000)) END AS body_start OFFSET 0) vectors`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
  ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), instantKeySQL("c", "created_at"), order)
 	rows, err := s.QueryContext(ctx, query, predicateArgs...)
