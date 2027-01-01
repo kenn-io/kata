@@ -181,7 +181,7 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 	setFoldAssignmentExpiry(&issue, in.AssignmentExpiresOn)
 	issue.Priority = cloneInt64Ptr(in.Priority)
 	setFoldStatus(&issue, in.Status, e, false)
-	if e.Type == "issue.snapshot" && in.Status == "closed" && in.EffectiveCloseUID != "" {
+	if e.Type == "issue.snapshot" && in.Status == "closed" {
 		issue.baselineCloseUID = in.EffectiveCloseUID
 		issue.baselineCloseSuperseded = false
 	} else if in.Status != "closed" {
@@ -296,6 +296,11 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 	if in.Status != "" {
 		setFoldStatus(&issue, in.Status, e, false)
 	}
+	// A winning adoption restatement replaces the issue from an adoption
+	// snapshot (which carries no effective_close_uid), so drop any earlier
+	// baseline close pin and let restoreImportedCloses match its closed_at.
+	issue.baselineCloseUID = ""
+	issue.baselineCloseSuperseded = false
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
 	clearOpenIssueCloseFields(&issue)
