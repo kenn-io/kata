@@ -648,6 +648,29 @@ test('keyboard resize reports the width the Date column has', async ({ page, kat
   await expect(handle).toHaveAttribute('aria-valuenow', String(width))
   const saved = await page.evaluate(() => localStorage.getItem('kata:column-widths/v1'))
   expect(JSON.parse(saved!)).toMatchObject({ date: width })
+
+  // The whole date stays readable in the narrowest column, also after a reload.
+  const date = page.locator('.cell-date').filter({ hasText: 'Scheduled' })
+  const clipped = () =>
+    date.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const text = range.getBoundingClientRect()
+      const cell = el.getBoundingClientRect()
+      const row = el.closest('.row')!.getBoundingClientRect()
+      return Math.max(
+        text.right - cell.right,
+        cell.top - text.top,
+        text.bottom - cell.bottom,
+        cell.bottom - row.bottom,
+      )
+    })
+  expect(await clipped()).toBeLessThanOrEqual(0.5)
+  await page.reload()
+  await expect(date).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  expect(Math.round((await heading.boundingBox())!.width)).toBe(width)
+  expect(await clipped()).toBeLessThanOrEqual(0.5)
 })
 
 test('task rows stay 36px tall at desktop and mobile widths, including hover', async ({

@@ -2251,6 +2251,8 @@
   /* A long date takes a second line rather than width from the title. */
   .cell-date {
     white-space: normal;
+    /* In a column too narrow for the joined date, break it rather than clip it. */
+    overflow-wrap: anywhere;
     line-height: 1.2;
     /* A two-line date grows its row and stays apart from the next one. */
     padding-block: 4px;
