@@ -20,9 +20,11 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 	other, err := store.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
 	var keys []string
-	// Only the selected project's own marks travel with it. They keep a skipped
-	// or already accepted change from being sent again after a restore.
-	var selectedMark string
+	// Only the selected project's own marks, held cursor, and skipped-comment
+	// guards travel with it. They keep skipped work from resending, keep held
+	// offline tasks across a reset, and keep skipped-comment move guards intact.
+	selectedKeys := map[string]bool{}
+	var selectedIssue db.Issue
 	for _, project := range []db.Project{selected, other} {
 		issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "issue", Author: "worker"})
 		require.NoError(t, err)
@@ -32,8 +34,19 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		_, err = store.ExecContext(ctx, query, key, "1")
 		require.NoError(t, err)
 		keys = append(keys, key)
+		heldCursor := db.FederationHeldCursorPrefix + project.UID
+		_, err = store.ExecContext(ctx, query, heldCursor, "0")
+		require.NoError(t, err)
+		keys = append(keys, heldCursor)
+		skippedComment := db.FederationSkippedCommentPrefix + issue.UID
+		_, err = store.ExecContext(ctx, query, skippedComment, "1")
+		require.NoError(t, err)
+		keys = append(keys, skippedComment)
 		if project.ID == selected.ID {
-			selectedMark = key
+			selectedIssue = issue
+			selectedKeys[key] = true
+			selectedKeys[heldCursor] = true
+			selectedKeys[skippedComment] = true
 		}
 		fence := db.FederationLeaveFencePrefix + project.UID
 		_, err = store.ExecContext(ctx, query, fence, "{}")
@@ -69,7 +82,7 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 			}
 			require.NoError(t, err)
 			for _, key := range keys {
-				if key == selectedMark {
+				if selectedKeys[key] {
 					require.Contains(t, scoped.String(), key)
 				} else {
 					require.NotContains(t, scoped.String(), key)
@@ -85,6 +98,15 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 			pending, err := single.PendingFederationPushEvents(ctx, restoredProject.ID, single.InstanceUID(), 0, 10)
 			require.NoError(t, err)
 			require.Empty(t, pending)
+			dest, err := single.CreateProject(ctx, "destination")
+			require.NoError(t, err)
+			restoredIssue, err := single.IssueByUID(ctx, selectedIssue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = single.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+				IssueID: restoredIssue.ID, FromProjectID: restoredProject.ID, ToProjectID: dest.ID,
+				IfMatchRev: restoredIssue.Revision, Actor: "worker",
+			})
+			require.ErrorIs(t, err, db.ErrFederatedMoveUnsharedHistory)
 			restored, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "restored.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = restored.Close() })
@@ -99,4 +121,43 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSingleProjectExportKeepsHeldOfflineTaskAcrossReset(t *testing.T) {
+	ctx := t.Context()
+	source, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = source.Close() })
+	project, err := source.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	_, err = source.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 1, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	_, sent, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "sent", Author: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, source.AdvanceFederationPushCursor(ctx, project.ID, sent.ID))
+	_, err = source.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	offline, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "offline task", Author: "worker"})
+	require.NoError(t, err)
+	_, err = source.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 1, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: false,
+	})
+	require.NoError(t, err)
+
+	var scoped bytes.Buffer
+	require.NoError(t, Export(ctx, source, &scoped, ExportOptions{ProjectID: project.ID}))
+	restored, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "restored.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = restored.Close() })
+	require.NoError(t, Import(ctx, bytes.NewReader(scoped.Bytes()), restored))
+	restoredProject, err := restored.ProjectByUID(ctx, project.UID)
+	require.NoError(t, err)
+	require.NoError(t, restored.ResetFederatedProject(ctx, restoredProject.ID, 1, 0))
+	got, err := restored.IssueByUID(ctx, offline.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "offline task", got.Title)
 }

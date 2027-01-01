@@ -100,7 +100,7 @@ func (s *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, input db.Mov
 		if input.IfMatchRev != current.Revision {
 			return &db.RevisionConflictError{CurrentRevision: current.Revision}
 		}
-		if err := db.CheckFederationKeptIssueMove(ctx, tx, current.UID, input.FromProjectID, input.ToProjectID); err != nil {
+		if err := db.CheckFederationKeptIssueMove(ctx, tx, current.UID, input.FromProjectID, input.ToProjectID, true); err != nil {
 			return err
 		}
 		if current.RecurrenceID != nil {

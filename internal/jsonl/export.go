@@ -279,6 +279,7 @@ func schemaVersion(ctx context.Context, d exportQuerier) (string, error) {
 
 func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportOptions) error {
 	var selectedProjectUID string
+	var selectedIssues map[string]struct{}
 	if opts.ProjectID != 0 {
 		version, err := schemaVersion(ctx, d)
 		if err != nil {
@@ -299,6 +300,30 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 			}
 			return err
 		}
+		if number >= 33 {
+			issueQuery := `SELECT uid FROM issues WHERE project_id=?`
+			if !opts.IncludeDeleted {
+				issueQuery += ` AND deleted_at IS NULL`
+			}
+			issueRows, err := d.QueryContext(ctx, issueQuery, opts.ProjectID)
+			if err != nil {
+				return fmt.Errorf("export selected issue uids: %w", err)
+			}
+			selectedIssues = map[string]struct{}{}
+			for issueRows.Next() {
+				var uid string
+				if err := issueRows.Scan(&uid); err != nil {
+					_ = issueRows.Close()
+					return fmt.Errorf("scan selected issue uid: %w", err)
+				}
+				if uid != "" {
+					selectedIssues[uid] = struct{}{}
+				}
+			}
+			if err := errors.Join(issueRows.Err(), issueRows.Close()); err != nil {
+				return err
+			}
+		}
 	}
 	rows, err := d.QueryContext(ctx, `SELECT key, value FROM meta ORDER BY key ASC`)
 	if err != nil {
@@ -310,7 +335,7 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		if err := rows.Scan(&rec.Key, &rec.Value); err != nil {
 			return fmt.Errorf("scan meta: %w", err)
 		}
-		if opts.ProjectID != 0 && (omitFederationLocalMeta(rec.Key, selectedProjectUID) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
+		if opts.ProjectID != 0 && (omitFederationLocalMeta(rec.Key, selectedProjectUID, selectedIssues) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
 		if opts.ProjectID != 0 && rec.Key == "project_access_revision" {

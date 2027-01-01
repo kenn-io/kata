@@ -134,10 +134,15 @@ func (e *PrivateIssuesError) Hint() string {
 // Is makes errors.Is(err, ErrPrivateIssues) match.
 func (e *PrivateIssuesError) Is(target error) bool { return target == ErrPrivateIssues }
 
+// federationSkippedMark records an operator-skipped event that is resolved for
+// push without claiming that the hub accepted it. Unlike "local", a reset drops
+// it; until then it still guards local moves from publishing the skipped state.
+const federationSkippedMark = "skipped"
+
 // federationUnacceptedLocalSQL identifies local events the hub does not have:
-// those it refused after a rejoin and those of private issues.
+// those it refused after a rejoin, those skipped, and those of private issues.
 func federationUnacceptedLocalSQL(alias string) string {
-	return federationMarkedEventSQL(alias, `'local','`+federationPrivateMark+`'`)
+	return federationMarkedEventSQL(alias, `'local','`+federationPrivateMark+`','`+federationSkippedMark+`'`)
 }
 
 // FederationPrivateEventSQL identifies local events kept off the hub because
@@ -150,7 +155,7 @@ func FederationPrivateEventSQL(alias string) string {
 // cursor: those the hub accepted out of order, those kept local-only after a
 // rejoin refusal, and those an operator skipped.
 func FederationResolvedEventSQL(alias string) string {
-	return federationMarkedEventSQL(alias, `'1','local'`)
+	return federationMarkedEventSQL(alias, `'1','local','`+federationSkippedMark+`'`)
 }
 
 // privateEventIssueSQL reports whether another, unshared project holds the

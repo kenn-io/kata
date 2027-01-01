@@ -173,11 +173,17 @@ func TestSyncFederationResetKeepsLocalWorkAfterReadOnlyRejoin(t *testing.T) {
 			require.Equal(t, "shared note", sharedComments[0].Body)
 
 			// Enabling push later delivers the held offline task and shared-task
-			// comment to the hub (while the held edit to the purged task quarantines
-			// without blocking them).
+			// comment to the hub while the held comment on the purged task
+			// quarantines cleanly without blocking them.
 			_, err = spoke.store.EnableFederationPush(ctx, spoke.project.ID, 0)
 			require.NoError(t, err)
-			_ = spoke.sync(t)
+			err = spoke.sync(t)
+			require.ErrorContains(t, err, "federation push quarantined")
+			require.ErrorContains(t, err, "references unknown issue")
+			quarantines, err := spoke.store.ActiveFederationQuarantinesByProject(ctx, spoke.project.ID)
+			require.NoError(t, err)
+			require.Len(t, quarantines, 1)
+			require.Contains(t, quarantines[0].Error, "references unknown issue")
 
 			hubOffline, err := hub.DB.IssueByUID(ctx, offline.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)

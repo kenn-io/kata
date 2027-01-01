@@ -398,10 +398,10 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 	}
 	switch q.Direction {
 	case db.FederationQuarantineDirectionPush:
-		if err := db.KeepSkippedFederationEvents(ctx, tx, q.ProjectID, q.EventUIDs, d.instanceUID); err != nil {
+		if err := db.KeepSkippedFederationEvents(ctx, tx, q.ProjectID, q.EventUIDs, d.instanceUID, false); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("keep skipped events local: %w", err)
 		}
-		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
+		if err := db.RecordFederationSkippedEvents(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("resolve skipped quarantine events: %w", err)
 		}
 		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, q.ProjectID, d.InstanceUID()); err != nil {

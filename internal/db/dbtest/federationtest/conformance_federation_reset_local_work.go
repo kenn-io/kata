@@ -178,6 +178,86 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		requireRejoinMove(t, store, reloadedShared, projectA, projectB, nil)
 		requireRejoinMove(t, store, incoming, projectB, projectA, nil)
 	})
+	t.Run("a move cannot send a skipped title before reset", func(t *testing.T) {
+		ctx := t.Context()
+		projects := make([]db.Project, 3)
+		for i, name := range []string{"skipped-title-a", "skipped-title-b", "skipped-title-c"} {
+			var err error
+			projects[i], err = store.CreateProject(ctx, name)
+			require.NoError(t, err)
+		}
+		bindRejoinSpokes(t, store, projects...)
+		shared := createHubIssue(t, store, projects[0])
+		_, edit, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: shared.ID, Title: new("skipped rename"), Actor: "new-actor"})
+		require.NoError(t, err)
+		skipFederationPush(t, store, projects[0], *edit)
+
+		moved := hubMoveIssue(t, store, shared, projects[0], projects[1])
+		requireRejoinMove(t, store, moved, projects[1], projects[2], db.ErrFederatedMoveUnsharedHistory)
+
+		// Once project B (the task's current project) resets and pulls the hub's
+		// baseline, the skipped title edit is gone and moving from B to C succeeds.
+		binding, err := store.FederationBindingByProject(ctx, projects[1].ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projects[1].ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, projects[1], shared)
+		reloaded, err := store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, "shared", reloaded.Title)
+		requireRejoinMove(t, store, reloaded, projects[1], projects[2], nil)
+	})
+	t.Run("removed skipped label does not come back after reset", func(t *testing.T) {
+		ctx := t.Context()
+		project, err := store.CreateProject(ctx, "skipped-label-toggle")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, project)
+		shared := createHubIssue(t, store, project)
+		_, added, err := store.AddLabelAndEvent(ctx, shared.ID, db.LabelEventParams{Label: "temp", EventType: "issue.labeled", Actor: "new-actor"})
+		require.NoError(t, err)
+		removed, err := store.RemoveLabelAndEvent(ctx, shared.ID, db.LabelEventParams{Label: "temp", EventType: "issue.unlabeled", Actor: "new-actor"})
+		require.NoError(t, err)
+		skipFederationPush(t, store, project, added, removed)
+		binding, err := store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, project, shared)
+		reloaded, err := store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		labels, err := store.LabelsByIssue(ctx, reloaded.ID)
+		require.NoError(t, err)
+		require.Empty(t, labels)
+	})
+	t.Run("stale skipped link to purged task does not block moves after reset", func(t *testing.T) {
+		ctx := t.Context()
+		projectA, err := store.CreateProject(ctx, "stale-link-a")
+		require.NoError(t, err)
+		projectB, err := store.CreateProject(ctx, "stale-link-b")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, projectA, projectB)
+		purged := createHubIssue(t, store, projectA)
+		shared := createHubIssue(t, store, projectA)
+		incoming := createHubIssue(t, store, projectB)
+		_, linkEvent, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+			FromIssueID: shared.ID, ToIssueID: purged.ID, Type: "blocks", Author: "new-actor",
+		}, db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: shared.ID,
+			FromShortID: shared.ShortID, FromUID: shared.UID,
+			ToShortID: purged.ShortID, ToUID: purged.UID, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+		skipFederationPush(t, store, projectA, linkEvent)
+		binding, err := store.FederationBindingByProject(ctx, projectA.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projectA.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, projectA, shared)
+		_, err = store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+		require.ErrorIs(t, err, db.ErrNotFound)
+
+		reloadedShared, err := store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		requireRejoinMove(t, store, reloadedShared, projectA, projectB, nil)
+		requireRejoinMove(t, store, incoming, projectB, projectA, nil)
+	})
 	return nil
 }
 
