@@ -39,20 +39,18 @@ func wireRelayBatchSizeForTest(t *testing.T, batch db.RelayBatch) int {
 func testRelayArtifactPair(seq int64, payloadBytes int) (db.RelayEnvelope, embedding.EmbeddingArtifact) {
 	digest := fmt.Sprintf("%064x", seq)
 	artifact := embedding.EmbeddingArtifact{
-		ArtifactIdentity: embedding.ArtifactIdentity{
-			ProjectUID:        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			IssueUID:          "01ARZ3NDEKTSV4RRFFQ69G5FAW",
-			Provider:          "provider<a&b>",
-			Model:             "model<x&y>\u2028\u2029",
-			ModelRevision:     "rev>1&2",
-			Normalization:     "l2",
-			Preprocessing:     "default<>&",
-			RecipeFingerprint: digest,
-			InputType:         "document",
-			InputHash:         digest,
-			Dimensions:        4,
-			Encoding:          "f32le",
-		},
+		ProjectUID:        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		IssueUID:          "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+		Provider:          "provider<a&b>",
+		Model:             "model<x&y>\u2028\u2029",
+		ModelRevision:     "rev>1&2",
+		Normalization:     "l2",
+		Preprocessing:     "default<>&",
+		RecipeFingerprint: digest,
+		InputType:         "document",
+		InputHash:         digest,
+		Dimensions:        4,
+		Encoding:          "f32le",
 		Chunks: []embedding.ChunkArtifact{{
 			Index:        0,
 			InputHash:    digest,
