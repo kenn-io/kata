@@ -607,12 +607,17 @@ function normalizeClosedReason(value: string | undefined): KataTaskSummary['clos
   return undefined
 }
 
-function immutableCopy<T>(value: T): Immutable<T> {
+// Metadata nested deeper than this is left out. Copying it would otherwise
+// run out of stack and keep every task on the page from loading.
+const maxCopyDepth = 200
+
+function immutableCopy<T>(value: T, depth = 0): Immutable<T> {
+  if (depth > maxCopyDepth) return null as Immutable<T>
   if (Array.isArray(value)) {
     const items: readonly unknown[] = value
     const copy = new Array<unknown>(items.length)
     for (let index = 0; index < items.length; index++) {
-      copy[index] = immutableCopy(items[index])
+      copy[index] = immutableCopy(items[index], depth + 1)
     }
     return Object.freeze(copy) as Immutable<T>
   }
@@ -620,7 +625,7 @@ function immutableCopy<T>(value: T): Immutable<T> {
     const record = value as Record<string, unknown>
     const copy: Record<string, unknown> = {}
     for (const key of Object.keys(record)) {
-      const copied = immutableCopy(record[key])
+      const copied = immutableCopy(record[key], depth + 1)
       if (key === '__proto__') {
         Object.defineProperty(copy, key, {
           value: copied,

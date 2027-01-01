@@ -1,3 +1,4 @@
+import { checklistItems } from './checklist.js'
 import type {
   KataAttachment,
   KataCreationAttributionModel,
@@ -120,7 +121,7 @@ export function projectIssueDetail(wire: KataIssueDetailWire): KataIssueDetailMo
       ...(issue.metadata?.deadline_on === undefined
         ? {}
         : { deadlineOn: issue.metadata.deadline_on }),
-      checklist: (issue.metadata?.checklist ?? []).map((item) => ({ ...item })),
+      checklist: checklistItems(issue.metadata?.checklist),
       labels: [...labels],
       ...(issue.updated_at === undefined ? {} : { updatedAt: issue.updated_at }),
     },

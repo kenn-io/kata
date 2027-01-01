@@ -34,8 +34,9 @@ export function httpURL(value: unknown): string | undefined {
   return undefined
 }
 
-function issueDate(value: string | undefined): string | undefined {
-  return value?.slice(0, 10)
+// Another Kata server can store a date that is not text.
+function issueDate(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.slice(0, 10) : undefined
 }
 
 export function agendaDateTitle(date: string, today: string): string {

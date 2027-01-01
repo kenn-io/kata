@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { checklistItems } from '@kenn-io/kata-ui'
   import { Checkbox, Disclosure, InlineRename, isComposingKey, IconButton } from '@kenn-io/kit-ui'
   import DetailSection from './DetailSection.svelte'
   import PlusIcon from '@lucide/svelte/icons/plus'
@@ -35,8 +36,9 @@
   let pendingDraftResetUID = $state<string | null>(null)
   let pendingDraftResetGeneration = $state<number | null>(null)
 
-  const doneItems = $derived(checklistItems().filter((item) => item.done))
-  const openItems = $derived(checklistItems().filter((item) => !item.done))
+  const items = $derived(checklistItems(issue.issue.metadata.checklist))
+  const doneItems = $derived(items.filter((item) => item.done))
+  const openItems = $derived(items.filter((item) => !item.done))
 
   $effect(() => {
     const uid = issue.issue.uid
@@ -80,10 +82,6 @@
     }
   })
 
-  function checklistItems(): KataTaskChecklistItem[] {
-    return issue.issue.metadata.checklist ?? []
-  }
-
   function resetChecklistDraft(): void {
     checklistDraft = ''
     renamingID = null
@@ -106,16 +104,14 @@
     const uid = issue.issue.uid
     await guarded(() =>
       onPatchMetadata(uid, {
-        checklist: checklistItems().map((item) => (item.id === id ? { ...item, done } : item)),
+        checklist: items.map((item) => (item.id === id ? { ...item, done } : item)),
       }),
     )
   }
 
   async function removeChecklistItem(id: string): Promise<void> {
     const uid = issue.issue.uid
-    await guarded(() =>
-      onPatchMetadata(uid, { checklist: checklistItems().filter((item) => item.id !== id) }),
-    )
+    await guarded(() => onPatchMetadata(uid, { checklist: items.filter((item) => item.id !== id) }))
   }
 
   // The issue view reports a failure, so the field gets no message.
@@ -124,7 +120,7 @@
     const uid = issue.issue.uid
     const changed = await guarded(() =>
       onPatchMetadata(uid, {
-        checklist: checklistItems().map((item) => (item.id === id ? { ...item, text } : item)),
+        checklist: items.map((item) => (item.id === id ? { ...item, text } : item)),
       }),
     )
     if (!changed) return false
@@ -141,7 +137,7 @@
     const resetGeneration = draftResetGeneration
     const changed = await guarded(() =>
       onPatchMetadata(mutationUID, {
-        checklist: [...checklistItems(), { id: createULID(), text, done: false }],
+        checklist: [...items, { id: createULID(), text, done: false }],
       }),
     )
     if (!changed || issue.issue.uid !== mutationUID) return
@@ -203,13 +199,11 @@
 {/snippet}
 <DetailSection
   title="Checklist"
-  count={checklistItems().length > 0
-    ? `${doneItems.length} of ${checklistItems().length} done`
-    : undefined}
-  hideBody={checklistItems().length === 0 && !addingItem}
+  count={items.length > 0 ? `${doneItems.length} of ${items.length} done` : undefined}
+  hideBody={items.length === 0 && !addingItem}
 >
   {#snippet actions()}
-    {#if checklistItems().length === 0 && !addingItem}
+    {#if items.length === 0 && !addingItem}
       <button
         type="button"
         class="section-action"

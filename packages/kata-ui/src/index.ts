@@ -1,5 +1,6 @@
 export { supportsKataAPISchema } from './compatibility.js'
 export { authorInitial, authorName } from './authorName.js'
+export { checklistItems } from './checklist.js'
 export { default as CommentRelations } from './components/CommentRelations.svelte'
 export { default as CreationAttribution } from './components/CreationAttribution.svelte'
 export { default as IssueAttachments } from './components/IssueAttachments.svelte'

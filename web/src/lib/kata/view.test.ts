@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest'
 import parity from '../../../../internal/db/dbtest/testdata/ui_view_parity.json'
 
 import type { UISnapshot } from '../state/snapshot'
-import { buildKataTaskView, httpURL, newestTopLevel } from './view'
+import { buildKataTaskView, deadlineDate, httpURL, newestTopLevel, scheduledDate } from './view'
 import type { KataProjectSummary, KataTaskSummary } from './types'
 
 test('waits for the full Inbox when every task on the first page starts later', () => {
@@ -533,4 +533,12 @@ describe('kata task view builder', () => {
     })
     expect(view.groups[0]?.title).toBe('Wed, May 14, 2025')
   })
+})
+
+test('ignores a saved date that is not text', () => {
+  const issue = {
+    metadata: { scheduled_on: 20270101, deadline_on: {} },
+  } as unknown as KataTaskSummary
+  expect(scheduledDate(issue)).toBeUndefined()
+  expect(deadlineDate(issue)).toBeUndefined()
 })

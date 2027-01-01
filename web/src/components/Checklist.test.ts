@@ -45,6 +45,29 @@ describe('Checklist', () => {
     expect(screen.getByRole('textbox', { name: 'New checklist item' })).toBeTruthy()
   })
 
+  it('shows and edits malformed checklists', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const malformed = [
+      { id: 'same', text: 'First', done: false },
+      { id: 'same', text: 'Second', done: false },
+      'junk',
+    ] as unknown as KataTaskDetail['issue']['metadata']['checklist']
+    const { rerender } = render(Checklist, {
+      props: { issue: makeIssue(malformed), onPatchMetadata },
+    })
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Second' }))
+    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', {
+      checklist: [
+        { id: 'same', text: 'First', done: false },
+        { id: 'same-2', text: 'Second', done: true },
+      ],
+    })
+    const notAList = { junk: true } as unknown as typeof malformed
+    await rerender({ issue: makeIssue(notAList), onPatchMetadata })
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add item' })).toBeTruthy()
+  })
+
   it('full-replaces checklist metadata for add, toggle, and remove', async () => {
     const onPatchMetadata = vi.fn(async () => true)
 

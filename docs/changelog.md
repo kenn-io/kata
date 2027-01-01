@@ -36,6 +36,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   sync stops until you retry or skip one. The hub doesn't need an update. On
   PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
   up. See [Quarantine](operations/federation.md#quarantine).
+- Open the task list and task pages when a task has unusual saved data, such as a
+  checklist with repeated item IDs. One such task could keep the page from
+  loading.
 - Restore a backup of a disconnected shared project with `--new-instance` on
   PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
