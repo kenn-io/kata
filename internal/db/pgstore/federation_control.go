@@ -169,6 +169,9 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 				return err
 			}
 		}
+		if err := db.HoldFederationPushOnStop(ctx, tx, previous, input, s.InstanceUID()); err != nil {
+			return mapSQLError(err, nil)
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO federation_bindings(
   project_id, role, hub_url, hub_project_id, hub_project_uid,
   replay_horizon_event_id, pull_cursor_event_id, push_enabled,
@@ -259,6 +262,11 @@ func (s *Store) KeepFederationDependentLocal(ctx context.Context, projectID, eve
 // HasKeptFederationEvents reports whether a project has retained events.
 func (s *Store) HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error) {
 	return db.HasKeptFederationEvents(ctx, s, projectID)
+}
+
+// HeldFederationPushCursor returns the push cursor kept while push is off.
+func (s *Store) HeldFederationPushCursor(ctx context.Context, projectID int64) (int64, bool, error) {
+	return db.HeldFederationPushCursor(ctx, s, projectID)
 }
 
 // KeepFederationCommentDependentLocal retains edits and replies to local comments.

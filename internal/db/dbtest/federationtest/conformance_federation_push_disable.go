@@ -220,3 +220,107 @@ func checkFederationPushDisableRefusesExternalRoot(t *testing.T, store db.Storag
 	assert.True(t, kept.Active, "refusal keeps the external root binding")
 	return nil
 }
+
+// A spoke that stops pushing keeps the changes the hub has not accepted. They
+// wait for the next push enablement, and a hub reset must not delete them.
+func checkFederationPushStopKeepsUnsentWork(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	sent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "already sent", Author: "bound-agent"})
+	require.NoError(t, err)
+	pushing, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke,
+		HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID,
+		ReplayHorizonEventID: 9, PullCursorEventID: 8, PushEnabled: true,
+		Actor: "bound-agent", Enabled: true,
+	})
+	require.NoError(t, err)
+	accepted, err := store.MaxLocalOriginEventID(ctx, project.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, accepted))
+	pushing.PushCursorEventID = accepted
+	_, held, err := store.HeldFederationPushCursor(ctx, project.ID)
+	require.NoError(t, err)
+	assert.False(t, held, "nothing waits while push is on")
+	_, comment, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: sent.ID, Author: "bound-agent", Body: "unsent comment"})
+	require.NoError(t, err)
+
+	stopped := pushing
+	stopped.PushEnabled = false
+	stopped, err = store.UpsertFederationBinding(ctx, stopped)
+	require.NoError(t, err)
+	assert.False(t, stopped.PushEnabled)
+	// Repeating the join while push is off must not forget the unsent work.
+	stopped, err = store.UpsertFederationBinding(ctx, stopped)
+	require.NoError(t, err)
+	cursor, held, err := store.HeldFederationPushCursor(ctx, project.ID)
+	require.NoError(t, err)
+	assert.True(t, held)
+	assert.Equal(t, accepted, cursor)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "while off", Author: "bound-agent"})
+	require.ErrorIs(t, err, db.ErrFederatedReadOnly)
+
+	maxLocal, err := store.MaxLocalOriginEventID(ctx, project.ID)
+	require.NoError(t, err)
+	resumed, err := store.EnableFederationPush(ctx, project.ID, maxLocal)
+	require.NoError(t, err)
+	pending, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), resumed.PushCursorEventID, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, comment.UID, pending[0].UID)
+
+	unsent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unsent task", Author: "bound-agent"})
+	require.NoError(t, err)
+	resumed.PushEnabled = false
+	_, err = store.UpsertFederationBinding(ctx, resumed)
+	require.NoError(t, err)
+	require.ErrorIs(t, store.ResetFederatedProject(ctx, project.ID, 20, 19), db.ErrFederationResetBlockedByPendingPush)
+	kept, err := store.IssueByID(ctx, unsent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "unsent task", kept.Title)
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(8), binding.PullCursorEventID, "a refused reset leaves the pull position alone")
+	return nil
+}
+
+// A destination that still owes a move needs its source project to push. The
+// source keeps pushing, or every later push of the destination would fail.
+func checkFederationPushStopRefusesOwedMove(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	var projects [2]db.Project
+	var bindings [2]db.FederationBinding
+	for i, name := range []string{"source-project", "destination-project"} {
+		project, err := store.CreateProject(ctx, name)
+		require.NoError(t, err)
+		projects[i] = project
+		bindings[i], err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke,
+			HubURL: "https://hub.example", HubProjectID: int64(42 + i), HubProjectUID: project.UID,
+			ReplayHorizonEventID: 1, PushEnabled: true, Actor: "bound-agent", Enabled: true,
+		})
+		require.NoError(t, err)
+	}
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "moved", Author: "bound-agent"})
+	require.NoError(t, err)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[0].ID, ToProjectID: projects[1].ID, IfMatchRev: issue.Revision, Actor: "bound-agent"})
+	require.NoError(t, err)
+
+	bindings[0].PushEnabled = false
+	_, err = store.UpsertFederationBinding(ctx, bindings[0])
+	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
+	source, err := store.FederationBindingByProject(ctx, projects[0].ID)
+	require.NoError(t, err)
+	assert.True(t, source.PushEnabled)
+
+	for _, project := range projects {
+		accepted, err := store.MaxLocalOriginEventID(ctx, project.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, accepted))
+	}
+	source, err = store.UpsertFederationBinding(ctx, bindings[0])
+	require.NoError(t, err)
+	assert.False(t, source.PushEnabled)
+	return nil
+}

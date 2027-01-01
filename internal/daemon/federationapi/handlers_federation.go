@@ -660,7 +660,8 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 					Actor:         strings.TrimSpace(actor),
 					AllowInsecure: in.Body.AllowInsecure,
 				},
-				PushEnabled:   in.Body.PushEnabled,
+				PushEnabled:   in.Body.PushEnabled != nil && *in.Body.PushEnabled,
+				StopPush:      in.Body.PushEnabled != nil && !*in.Body.PushEnabled,
 				AdoptExisting: in.Body.AdoptExisting,
 				ProjectEventSink: func(event db.Event) {
 					httpd.DeliverProjectMutation(cfg, &event)
@@ -678,11 +679,19 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
 		}
+		var unsent int64
+		if !result.Binding.PushEnabled {
+			if unsent, _, err = federationPendingPushStats(ctx, cfg.DB, result.Binding); err != nil {
+				return nil, httpd.InternalAPIError(err)
+			}
+		}
 		return &api.CreateFederationReplicaResponse{Body: api.CreateFederationReplicaResponseBody{
 			Project:               httpd.DbProjectToOut(result.Project),
 			Binding:               federationBindingToOut(result.Binding),
 			Adopted:               result.Adopted,
 			AdoptionSnapshotCount: result.AdoptionSnapshotCount,
+			PushTurnedOff:         result.PushTurnedOff,
+			UnsentChangeCount:     unsent,
 			MovedIssues:           api.FederationMovedIssuesOut(movedIssues),
 		}}, nil
 	})
@@ -1856,10 +1865,18 @@ func federationViolationSummaries(violations []db.ClaimViolationSummary) []api.F
 }
 
 func federationPendingPushStats(ctx context.Context, store db.Storage, binding db.FederationBinding) (int64, int64, error) {
-	if binding.Role != db.FederationRoleSpoke || !binding.PushEnabled {
+	if binding.Role != db.FederationRoleSpoke {
 		return 0, 0, nil
 	}
-	return store.PendingFederationPushStats(ctx, binding.ProjectID, store.InstanceUID(), binding.PushCursorEventID)
+	cursor := binding.PushCursorEventID
+	if !binding.PushEnabled {
+		held, found, err := store.HeldFederationPushCursor(ctx, binding.ProjectID)
+		if err != nil || !found {
+			return 0, 0, err
+		}
+		cursor = held
+	}
+	return store.PendingFederationPushStats(ctx, binding.ProjectID, store.InstanceUID(), cursor)
 }
 
 func federationEnrollmentCount(ctx context.Context, store db.Storage, binding db.FederationBinding) (int64, error) {

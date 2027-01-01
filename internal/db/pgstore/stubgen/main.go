@@ -179,6 +179,7 @@ var alreadyImplemented = map[string]bool{
 	"KeepFederationCommentDependentLocal":  true, // federation_control.go
 	"HasKeptFederationEvents":              true, // federation_control.go
 	"FederationKeptIssue":                  true, // federation_control.go
+	"HeldFederationPushCursor":             true, // federation_control.go
 	"ExportFederationEnrollments":          true, // export.go
 	"ExportFederationQuarantine":           true, // export.go
 	"ExportFederationSyncStatus":           true, // export.go

@@ -40,6 +40,11 @@ func (d *Store) HasKeptFederationEvents(ctx context.Context, projectID int64) (b
 	return db.HasKeptFederationEvents(ctx, d, projectID)
 }
 
+// HeldFederationPushCursor returns the push cursor kept while push is off.
+func (d *Store) HeldFederationPushCursor(ctx context.Context, projectID int64) (int64, bool, error) {
+	return db.HeldFederationPushCursor(ctx, d, projectID)
+}
+
 // KeepFederationCommentDependentLocal retains edits and replies to local comments.
 func (d *Store) KeepFederationCommentDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error) {
 	var kept bool

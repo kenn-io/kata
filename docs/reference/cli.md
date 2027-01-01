@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # CLI reference
@@ -4125,6 +4125,10 @@ kata federation quarantine show <id>
 kata federation quarantine retry <id> --confirm "RETRY FEDERATION BATCH <id>" --reason <text>
 kata federation quarantine skip <id> --confirm "SKIP FEDERATION BATCH <id>" --reason <text>
 ```
+
+Joining again without `--push` turns push off, even when you only want to
+replace a token. See
+[Stop sending edits to the hub](../operations/federation.md#stop-sending-edits-to-the-hub).
 
 `kata federation status --project <project>` shows detailed sync status for one
 project on the selected daemon. Project readers need a CLI with scoped status

@@ -224,15 +224,61 @@ func PreserveFederationLeaveFenceOnStop(previous *FederationBinding, next Federa
 	return previous != nil && previous.IsDirectSpoke() && next.IsDirectSpoke() && !next.Enabled && !next.PushEnabled && previous.HubURL == next.HubURL && previous.HubProjectID == next.HubProjectID && previous.HubProjectUID == next.HubProjectUID && previous.Actor == next.Actor && previous.AllowInsecure == next.AllowInsecure
 }
 
+// HeldFederationPushCursor returns the push cursor retained while push is off.
+func HeldFederationPushCursor(ctx context.Context, q MoveQuery, projectID int64) (int64, bool, error) {
+	var held int64
+	err := q.QueryRowContext(ctx, `SELECT CAST(m.value AS BIGINT) FROM meta m JOIN projects p ON m.key=$1 || p.uid WHERE p.id=$2`, FederationHeldCursorPrefix, projectID).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return held, err == nil, err
+}
+
+// HoldFederationPushOnStop keeps unsent edits for the next push when a joined
+// direct spoke stops pushing. It leaves the project as a leave followed by a
+// rejoin without push does, and refuses for the same owed moves as a leave.
+func HoldFederationPushOnStop(ctx context.Context, tx *sql.Tx, previous *FederationBinding, next FederationBinding, origin string) error {
+	if previous == nil || !previous.IsDirectSpoke() || !previous.Enabled || !previous.PushEnabled ||
+		!next.IsDirectSpoke() || !next.Enabled || next.PushEnabled {
+		return nil
+	}
+	if err := CheckFederationMoveSourceLifecycle(ctx, tx, previous.ProjectID, origin, true); err != nil {
+		return err
+	}
+	var projectUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, previous.ProjectID).Scan(&projectUID); err != nil {
+		return err
+	}
+	return RetainFederationHeldCursor(ctx, tx, previous.ProjectID, projectUID, origin)
+}
+
+// CheckHeldFederationReset refuses a reset that would delete unsent work held
+// while push is off. A reset keeps held edits, but not tasks the hub never got.
+func CheckHeldFederationReset(ctx context.Context, tx *sql.Tx, projectID int64, origin string, postgres bool) error {
+	held, found, err := HeldFederationPushCursor(ctx, tx, projectID)
+	if err != nil || !found {
+		return err
+	}
+	var owed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e
+ WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+FederationResetOwedEventSQL("e", postgres)+`)`,
+		projectID, origin, held).Scan(&owed); err != nil {
+		return err
+	}
+	if owed {
+		return ErrFederationResetBlockedByPendingPush
+	}
+	return nil
+}
+
 // RestoreFederationPushCursor preserves offline edits when push resumes.
 func RestoreFederationPushCursor(ctx context.Context, tx *sql.Tx, projectID, cursor, bindingCursor int64) (int64, error) {
-	var held int64
-	err := tx.QueryRowContext(ctx, `SELECT CAST(m.value AS BIGINT) FROM meta m JOIN projects p ON m.key=$1 || p.uid WHERE p.id=$2`, FederationHeldCursorPrefix, projectID).Scan(&held)
-	if errors.Is(err, sql.ErrNoRows) {
-		return cursor, nil
-	}
+	held, found, err := HeldFederationPushCursor(ctx, tx, projectID)
 	if err != nil {
 		return 0, err
+	}
+	if !found {
+		return cursor, nil
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2)`, FederationHeldCursorPrefix, projectID)
 	return max(held, bindingCursor), err

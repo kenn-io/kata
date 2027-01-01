@@ -24,6 +24,9 @@ func (s *Store) ResetFederatedProject(
 		if err := rejectLegacyFederationResetTx(ctx, tx, projectID); err != nil {
 			return err
 		}
+		if err := db.CheckHeldFederationReset(ctx, tx, projectID, s.InstanceUID(), true); err != nil {
+			return mapSQLError(err, nil)
+		}
 		if err := clearFederatedProjectTx(ctx, tx, projectID, s.InstanceUID()); err != nil {
 			return err
 		}

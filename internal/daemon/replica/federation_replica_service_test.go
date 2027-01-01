@@ -2276,3 +2276,56 @@ func checkPushChangeWaitsForRunningSync(t *testing.T, actor, replaces string) {
 	assert.True(t, got.result.Binding.PushEnabled)
 	assert.Equal(t, actor, got.result.Binding.Actor)
 }
+
+// A sync that is pushing when push turns off finishes first, so nothing is
+// sent after the join reports that push is off.
+func TestEnsureFederationReplicaPushOffWaitsForRunningSync(t *testing.T) {
+	for _, name := range []string{"same project name", "other project name"} {
+		t.Run(name, func(t *testing.T) {
+			store := daemontest.OpenReplicaServiceStore(t)
+			credentials := daemontest.NewReplicaCredentialStore()
+			params := daemontest.ReplicaServiceParams()
+			result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+			require.NoError(t, err)
+			require.True(t, result.Binding.PushEnabled)
+			if name == "other project name" {
+				params.ProjectName = "another-name"
+			}
+			params.PushEnabled, params.StopPush = false, true
+			key := federationcoord.Key(store.InstanceUID(), result.Project.ID)
+			finishSync, err := federationcoord.BeginSync(t.Context(), key, store, result.Project.ID)
+			require.NoError(t, err)
+			finishSync = sync.OnceFunc(finishSync)
+			defer finishSync()
+			type outcome struct {
+				result replica.EnsureFederationReplicaResult
+				err    error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				stopped, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+				done <- outcome{stopped, err}
+			}()
+			// A waiting drain makes new transport admission report busy.
+			for {
+				select {
+				case got := <-done:
+					require.Failf(t, "turning push off did not wait for the running sync", "err %v", got.err)
+				default:
+				}
+				release, err := federationcoord.TryBeginSync(t.Context(), key, store, result.Project.ID)
+				if errors.Is(err, federationcoord.ErrBusy) {
+					break
+				}
+				require.NoError(t, err)
+				release()
+				runtime.Gosched()
+			}
+			finishSync()
+			got := <-done
+			require.NoError(t, got.err)
+			assert.True(t, got.result.PushTurnedOff)
+			assert.False(t, got.result.Binding.PushEnabled)
+		})
+	}
+}

@@ -504,7 +504,7 @@ type CreateFederationReplicaRequest struct {
 		Capabilities           string  `json:"capabilities,omitempty"`
 		Actor                  string  `json:"actor,omitempty"`
 		AllowInsecure          bool    `json:"allow_insecure,omitempty,omitzero"`
-		PushEnabled            bool    `json:"push_enabled,omitempty,omitzero"`
+		PushEnabled            *bool   `json:"push_enabled,omitempty" doc:"true sends local edits to the hub. false only receives, and turns push off on a project that is already joined. Omit it to receive only on a first join and to keep the current setting on a later one."`
 		AdoptExisting          bool    `json:"adopt_existing,omitempty,omitzero"`
 	}
 }
@@ -515,6 +515,8 @@ type CreateFederationReplicaResponseBody struct {
 	Binding               FederationBindingOut      `json:"binding"`
 	Adopted               bool                      `json:"adopted,omitempty,omitzero"`
 	AdoptionSnapshotCount int64                     `json:"adoption_snapshot_count,omitempty,omitzero"`
+	PushTurnedOff         bool                      `json:"push_turned_off,omitempty,omitzero" doc:"This request turned push off. The project was sending local edits before it."`
+	UnsentChangeCount     int64                     `json:"unsent_change_count,omitempty,omitzero" doc:"Local changes the hub has not received, held on this computer while push is off. They are sent once push is on again."`
 	MovedIssues           []FederationMovedIssueOut `json:"moved_issues,omitempty" doc:"Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub."`
 }
 

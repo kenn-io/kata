@@ -481,6 +481,57 @@ func TestFederationReplicaCreatesProjectAndBinding(t *testing.T) {
 	assert.Empty(t, creds.Projects[out.Project.UID].RequestedActor)
 }
 
+// A later join turns push off only when the caller says so. A caller that
+// leaves the field out, for example to replace the token, changes nothing.
+func TestCreateFederationReplicaChangesPushOnlyWhenRequested(t *testing.T) {
+	env := testenv.New(t)
+	body := map[string]any{
+		"hub_url":                 "http://127.0.0.1:7373",
+		"hub_project_id":          42,
+		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
+		"project_name":            "spoke-project",
+		"replay_horizon_event_id": 9,
+		"actor":                   "sync-agent",
+		"token":                   "first-token",
+		"capabilities":            "pull,push",
+		"push_enabled":            true,
+	}
+	join := func() api.CreateFederationReplicaResponseBody {
+		t.Helper()
+		var out api.CreateFederationReplicaResponseBody
+		resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &out)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		return out
+	}
+	first := join()
+	require.True(t, first.Binding.PushEnabled)
+	_, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: first.Project.ID, Title: "unsent", Author: "sync-agent"})
+	require.NoError(t, err)
+
+	delete(body, "push_enabled")
+	body["token"] = "second-token"
+	kept := join()
+	assert.True(t, kept.Binding.PushEnabled)
+	assert.False(t, kept.PushTurnedOff)
+
+	// A token that can only pull is enough once push is off.
+	body["push_enabled"] = false
+	body["capabilities"] = "pull"
+	stopped := join()
+	assert.False(t, stopped.Binding.PushEnabled)
+	assert.True(t, stopped.PushTurnedOff)
+	assert.Equal(t, int64(1), stopped.UnsentChangeCount)
+
+	repeated := join()
+	assert.False(t, repeated.PushTurnedOff)
+	assert.Equal(t, int64(1), repeated.UnsentChangeCount)
+	var status api.FederationStatusBody
+	resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &status)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, status.Statuses, 1)
+	assert.Equal(t, int64(1), status.Statuses[0].PendingPushCount, "status shows the held change")
+}
+
 func TestCreateFederationReplicaRejectsInvalidCertificateBeforeBinding(t *testing.T) {
 	env := testenv.New(t)
 	for _, tc := range []struct{ url, certificate string }{
@@ -1212,7 +1263,7 @@ func TestFederationReplicaSetupRejectsCredentialDowngradeOnPushBinding(t *testin
 
 	body["token"] = "pull-token"
 	body["capabilities"] = "pull"
-	body["push_enabled"] = false
+	delete(body, "push_enabled") // push stays on, so the token must still allow it
 	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
 
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)

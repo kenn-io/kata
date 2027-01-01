@@ -1355,11 +1355,13 @@ type CreateFederationReplicaRequestBody struct {
 	Capabilities           *string `json:"capabilities,omitempty"`
 
 	// Certificate PEM certificates to trust instead of system roots for this HTTPS hub.
-	Certificate          *string `json:"certificate,omitempty"`
-	HubProjectID         int64   `json:"hub_project_id"`
-	HubProjectUID        string  `json:"hub_project_uid" validate:"required"`
-	HubURL               string  `json:"hub_url" validate:"required"`
-	ProjectName          string  `json:"project_name" validate:"required"`
+	Certificate   *string `json:"certificate,omitempty"`
+	HubProjectID  int64   `json:"hub_project_id"`
+	HubProjectUID string  `json:"hub_project_uid" validate:"required"`
+	HubURL        string  `json:"hub_url" validate:"required"`
+	ProjectName   string  `json:"project_name" validate:"required"`
+
+	// PushEnabled true sends local edits to the hub. false only receives, and turns push off on a project that is already joined. Omit it to receive only on a first join and to keep the current setting on a later one.
 	PushEnabled          *bool   `json:"push_enabled,omitempty"`
 	ReplayHorizonEventID int64   `json:"replay_horizon_event_id"`
 	SigningKeyEnv        *string `json:"signing_key_env,omitempty"`
@@ -1380,6 +1382,12 @@ type CreateFederationReplicaResponseBody struct {
 	// MovedIssues Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
 	MovedIssues []FederationMovedIssueOut `json:"moved_issues,omitempty"`
 	Project     ProjectOut                `json:"project"`
+
+	// PushTurnedOff This request turned push off. The project was sending local edits before it.
+	PushTurnedOff *bool `json:"push_turned_off,omitempty"`
+
+	// UnsentChangeCount Local changes the hub has not received, held on this computer while push is off. They are sent once push is on again.
+	UnsentChangeCount *int64 `json:"unsent_change_count,omitempty"`
 }
 
 func (c CreateFederationReplicaResponseBody) Validate() error {

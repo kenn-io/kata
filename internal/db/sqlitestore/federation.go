@@ -569,6 +569,9 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 			return db.FederationBinding{}, err
 		}
 	}
+	if err := db.HoldFederationPushOnStop(ctx, tx, previous, b, d.InstanceUID()); err != nil {
+		return db.FederationBinding{}, err
+	}
 	allowInsecure := 0
 	if b.AllowInsecure {
 		allowInsecure = 1
@@ -1758,6 +1761,9 @@ func (d *Store) resetFederatedProject(ctx context.Context, projectID, replayHori
 		return err
 	}
 	if err := reserveFederationResetTx(ctx, tx, projectID); err != nil {
+		return err
+	}
+	if err := db.CheckHeldFederationReset(ctx, tx, projectID, d.InstanceUID(), false); err != nil {
 		return err
 	}
 	if err := db.ClearFederatedMovedIssueHistory(ctx, tx, projectID, d.instanceUID, false); err != nil {

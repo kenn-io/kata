@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # Federation
@@ -2163,8 +2163,9 @@ By default, `join` uses the enrollment token to fetch hub project metadata, so
 the hub must be reachable and the token must include `pull`. The command
 creates a spoke replica bound to the hub project's UID and replay horizon,
 saves the hub URL, project ID, and token locally, and turns on push only when
-you pass `--push`. `--actor` is required; copy it from the printed join
-command.
+you pass `--push`. Joining again without `--push`
+[turns push off](#stop-sending-edits-to-the-hub). `--actor` is required; copy it
+from the printed join command.
 
 If you automate setup in a script, you can pass metadata explicitly:
 
@@ -2205,8 +2206,47 @@ Enrollment capabilities and local spoke behavior are independent:
 - `--push` on the spoke tells this replica to push local-origin events back to
   the hub.
 
-If a token includes `push` and you join without `--push`, the spoke stays
-pull-only and the CLI prints a warning.
+If you join without `--push`, the project only receives and refuses local edits.
+The CLI prints a warning if the token includes `push`.
+
+### Stop sending edits to the hub
+
+To stop sending, run the same join command again without `--push`. This
+turns push off whatever your reason for joining again. When you only want to
+replace a token, for example, **keep `--push` in the command**, or the
+project stops sending.
+
+After the command reports that push is off, Kata sends no more edits from this
+project:
+
+- If a sync is running, the command waits for it to finish. That sync can still
+  send edits you made before you ran the command.
+- The project becomes read-only on this computer. Creating or changing an issue
+  returns `federated_read_only`. To keep private issues, use a project that is
+  not shared.
+- Edits the hub has not received stay on this computer. The command and
+  `kata federation status` show how many wait. They go to the hub when you join
+  again with `--push`. To keep them off the hub, don't turn push on again.
+- If the hub purges an issue while a new issue or an issue moved into this
+  project waits, receiving stops with `federation reset blocked by pending push`
+  instead of deleting the waiting work. Join with `--push` and sync to continue.
+
+The output always says what is in effect. The human output warns
+`push was on for <project> and is now OFF`. With `--agent`, read `push_enabled`,
+`push_turned_off`, and `unsent_changes`. With `--json`, read
+`binding.push_enabled`, `push_turned_off`, and `unsent_change_count`; the last two
+are left out when they are false or zero.
+
+Kata refuses to turn push off, and says that push is still on, when:
+
+- An issue you moved out of the project has not reached the hub yet. Let both
+  projects sync, then run the command again.
+- The project is connected with `kata federation bridge connect`. A bridge always
+  sends. Use `kata federation bridge disconnect` instead.
+
+A project with an active external root binding also keeps pushing; unbind the
+root first. For a project that gets its access from a credential provider,
+[change its intent](#change-replica-intent) in `config.toml` instead.
 
 ### Adopting an existing project
 
@@ -2569,7 +2609,8 @@ acknowledged the comment when it pushes. While a project has retained local
 events, tasks cannot move into or out of it, though moves received from the hub
 still apply.
 
-A read-only rejoin keeps held offline edits local until push is enabled.
+A rejoin without `--push` keeps held offline edits local until push is enabled.
+Its output and `kata federation status` show how many wait.
 
 If you run `join` naming a *different* project while a local project still
 holds the hub project's UID, Kata refuses the join with
@@ -3244,7 +3285,8 @@ checkpoint, which is how a root hub brings a project back under the
 receipts remain in the checkpoint.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
-events or an active quarantine. Negotiated relays use the full
+events or an active quarantine. A spoke with push off refuses it while an issue
+that was created here or moved into the project waits to be sent. Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
 
 ## Consistency limitations
