@@ -912,3 +912,98 @@ func TestDirectSpokeTitleOnlyRejoinPreservesShiftedBaselineClose(t *testing.T) {
 		})
 	}
 }
+
+// An adopted closed issue moved to another project keeps its effective close
+// evidence on the hub even after an unrelated purge writes a new baseline in
+// the destination project: omitting the cross-project close from the
+// destination baseline must not stamp effective_close_uid="none".
+func TestAdoptedClosedIssueMovedThenDestinationPurgedKeepsHubCloseEvidence(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			hub, spoke := nativeStore(t, backend), nativeStore(t, backend)
+			httpHub := nativeHTTP(t, hub)
+
+			srcHub, err := hub.CreateProject(ctx, "adopted-src")
+			require.NoError(t, err)
+			_, err = hub.EnableProjectFederation(ctx, srcHub.ID, "admin")
+			require.NoError(t, err)
+			dstHub, err := hub.CreateProject(ctx, "adopted-dst")
+			require.NoError(t, err)
+			_, err = hub.EnableProjectFederation(ctx, dstHub.ID, "admin")
+			require.NoError(t, err)
+
+			// Create and close a task locally on spoke, then adopt into srcHub.
+			localSrc, err := spoke.CreateProject(ctx, "adopted-src-local")
+			require.NoError(t, err)
+			localTask, _, err := spoke.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: localSrc.ID,
+				Title:     "Adopted closed task",
+				Author:    "alice",
+			})
+			require.NoError(t, err)
+			_, closeEv, _, err := spoke.CloseIssue(ctx, localTask.ID, "done", "alice", "Adopted evidence", []db.Evidence{
+				{Type: "commit", SHA: "abcdef123456"},
+			})
+			require.NoError(t, err)
+
+			grant, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+				ProjectID:                    &srcHub.ID,
+				SpokeInstanceUID:             spoke.InstanceUID(),
+				Actor:                        "member",
+				Capabilities:                 "pull,push",
+				AllowAdoptionSnapshotAuthors: true,
+			})
+			require.NoError(t, err)
+			cred := config.FederationCredential{HubURL: httpHub.URL, HubProjectID: srcHub.ID, Token: grant.Token}
+			fedClient, err := federation.NewClient(ctx, httpHub.URL, grant.Token, client.Opts{})
+			require.NoError(t, err)
+			hubMeta, err := fedClient.ProjectFederation(ctx, srcHub.ID)
+			require.NoError(t, err)
+			adopted, err := spoke.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+				ProjectID:            localSrc.ID,
+				HubURL:               httpHub.URL,
+				HubProjectID:         srcHub.ID,
+				HubProjectUID:        srcHub.UID,
+				HubEventFeatures:     db.SupportedEventFeatures,
+				ReplayHorizonEventID: hubMeta.ReplayHorizonEventID,
+				Actor:                "member",
+			})
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, adopted.Binding, cred))
+
+			// Move the adopted closed issue on the hub into dstHub, then purge an
+			// unrelated issue in dstHub to trigger a destination baseline write.
+			hubTask, err := hub.IssueByUID(ctx, localTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+				IssueID:       hubTask.ID,
+				FromProjectID: srcHub.ID,
+				ToProjectID:   dstHub.ID,
+				IfMatchRev:    hubTask.Revision,
+				Actor:         "admin",
+			})
+			require.NoError(t, err)
+
+			purgeTrigger, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: dstHub.ID,
+				Title:     "Destination purge trigger",
+				Author:    "admin",
+			})
+			require.NoError(t, err)
+			_, err = hub.PurgeIssue(ctx, purgeTrigger.ID, "admin", new("cleanup"))
+			require.NoError(t, err)
+
+			got, err := hub.IssueByUID(ctx, localTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, dstHub.ID, got.ProjectID)
+			require.Equal(t, "closed", got.Status)
+			effective, err := httpd.EffectiveIssueCloseEvent(ctx, hub, got)
+			require.NoError(t, err)
+			require.NotNil(t, effective, "hub must retain effective close evidence after moving adopted closed issue and purging in destination")
+			require.Equal(t, closeEv.UID, effective.UID)
+			require.Contains(t, effective.Payload, "Adopted evidence")
+			require.Contains(t, effective.Payload, "abcdef123456")
+		})
+	}
+}

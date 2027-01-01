@@ -122,11 +122,14 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 }
 
 // BaselineEffectiveCloses returns the current effective close event (recorded
-// in projectID) for each currently-closed issue in issues, preserving issues
-// order so hub baselines carry close messages, evidence, author, time, and
-// successors across resets and late joins without leaking closes recorded in
-// other projects before a move.
-func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, issues []Issue, postgres bool) ([]AdoptionClose, error) {
+// in projectID) for each currently-closed issue in issues, plus the
+// effective_close_uid value to write into each closed issue's baseline
+// snapshot: the close UID when recorded in projectID, BaselineNoEffectiveClose
+// when the issue has no effective close, or omitted ("") when the effective
+// close lives in another project before a move so instances holding that
+// former project's retained close can still resolve it without leaking cross-
+// project close bodies into projectID's baseline.
+func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, issues []Issue, postgres bool) ([]AdoptionClose, map[string]string, error) {
 	closedUIDs := make([]string, 0, len(issues))
 	for _, issue := range issues {
 		if issue.Status == "closed" {
@@ -134,7 +137,7 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 		}
 	}
 	if len(closedUIDs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	eventTypes := FoldStatusEventTypes()
 	var (
@@ -152,7 +155,7 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 	} else {
 		encoded, err := json.Marshal(closedUIDs)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		placeholders := make([]string, len(eventTypes))
 		args = make([]any, 0, 1+len(eventTypes))
@@ -171,7 +174,7 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 	}
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read baseline effective closes: %w", err)
+		return nil, nil, fmt.Errorf("read baseline effective closes: %w", err)
 	}
 	type storedClose struct {
 		uid               string
@@ -184,6 +187,7 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 	}
 	var foldEvents []FoldEvent
 	closesByUID := make(map[string]storedClose)
+	otherProjectCloses := make(map[string]bool)
 	for rows.Next() {
 		var (
 			evUID, originUID, projUID, issueUID, relatedUID, kind, actor, payload, createdAt string
@@ -192,7 +196,7 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 		)
 		if err := rows.Scan(&evUID, &originUID, &evProjectID, &projUID, &issueUIDNull, &relatedUID, &kind, &actor, &payload, &physicalMS, &counter, &createdAt); err != nil {
 			_ = rows.Close()
-			return nil, fmt.Errorf("scan baseline effective close: %w", err)
+			return nil, nil, fmt.Errorf("scan baseline effective close: %w", err)
 		}
 		if issueUIDNull.Valid {
 			issueUID = issueUIDNull.String
@@ -210,48 +214,62 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 			HLCCounter:        counter,
 			CreatedAt:         createdAt,
 		})
-		if kind == "issue.closed" && evProjectID == projectID {
-			closesByUID[evUID] = storedClose{
-				uid:               evUID,
-				originInstanceUID: originUID,
-				actor:             actor,
-				createdAt:         createdAt,
-				physicalMS:        physicalMS,
-				counter:           counter,
-				payload:           payload,
+		if kind == "issue.closed" {
+			if evProjectID == projectID {
+				closesByUID[evUID] = storedClose{
+					uid:               evUID,
+					originInstanceUID: originUID,
+					actor:             actor,
+					createdAt:         createdAt,
+					physicalMS:        physicalMS,
+					counter:           counter,
+					payload:           payload,
+				}
+			} else {
+				otherProjectCloses[evUID] = true
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, fmt.Errorf("iterate baseline effective closes: %w", err)
+		return nil, nil, fmt.Errorf("iterate baseline effective closes: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("close baseline effective closes: %w", err)
+		return nil, nil, fmt.Errorf("close baseline effective closes: %w", err)
 	}
 	folded := FoldEvents(foldEvents).Issues
 	out := make([]AdoptionClose, 0, len(closedUIDs))
+	effectiveCloseByIssue := make(map[string]string, len(closedUIDs))
 	for _, issue := range issues {
 		if issue.Status != "closed" {
 			continue
 		}
 		state := folded[issue.UID]
 		if state.Status != "closed" || state.StatusIntentUID == "" {
+			effectiveCloseByIssue[issue.UID] = BaselineNoEffectiveClose
+			continue
+		}
+		if otherProjectCloses[state.StatusIntentUID] {
+			// Effective close lives in another project before a move; leave
+			// effective_close_uid omitted so instances retaining that close
+			// still resolve it while projectID's baseline emits no cross-project close.
 			continue
 		}
 		raw, ok := closesByUID[state.StatusIntentUID]
 		if !ok || !uid.Valid(raw.uid) || strings.TrimSpace(raw.actor) == "" || raw.physicalMS <= 0 || raw.counter < 0 {
+			effectiveCloseByIssue[issue.UID] = BaselineNoEffectiveClose
 			continue
 		}
 		createdAt, err := ParseFederatedTimestamp(raw.createdAt)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var payloadMap map[string]jsontext.Value
 		if err := json.Unmarshal([]byte(raw.payload), &payloadMap); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		delete(payloadMap, "origin_instance_uid")
+		effectiveCloseByIssue[issue.UID] = raw.uid
 		out = append(out, AdoptionClose{
 			IssueID:           issue.ID,
 			IssueUID:          issue.UID,
@@ -264,7 +282,7 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 			Payload:           payloadMap,
 		})
 	}
-	return out, nil
+	return out, effectiveCloseByIssue, nil
 }
 
 // ImportedCloseClockLimit separates imported clocks in seconds from local clocks in milliseconds.

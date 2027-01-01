@@ -283,13 +283,9 @@ func (s *Store) insertFederationBaselineEventsTx(
 		effectiveCloseByIssue map[string]string
 	)
 	if !feddb.RelayStateCapture(ctx) {
-		baselineCloses, err = db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, true)
+		baselineCloses, effectiveCloseByIssue, err = db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, true)
 		if err != nil {
 			return db.Event{}, err
-		}
-		effectiveCloseByIssue = make(map[string]string, len(baselineCloses))
-		for _, closeEvent := range baselineCloses {
-			effectiveCloseByIssue[closeEvent.IssueUID] = closeEvent.UID
 		}
 	}
 	for _, issue := range issues {
@@ -304,12 +300,10 @@ func (s *Store) insertFederationBaselineEventsTx(
 			return db.Event{}, err
 		}
 		if !feddb.RelayStateCapture(ctx) && issue.Status == "closed" {
-			closeUID := effectiveCloseByIssue[issue.UID]
-			if closeUID == "" {
-				closeUID = db.BaselineNoEffectiveClose
-			}
-			if snapshot, err = db.WithBaselineEffectiveClose(snapshot, closeUID); err != nil {
-				return db.Event{}, err
+			if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+				if snapshot, err = db.WithBaselineEffectiveClose(snapshot, closeUID); err != nil {
+					return db.Event{}, err
+				}
 			}
 		}
 		issueUID := issue.UID
