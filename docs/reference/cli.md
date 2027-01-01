@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-25
+last_edited: 2026-12-30
 ---
 
 # CLI reference
@@ -58,13 +58,20 @@ flag names compactly, and `kata --help` has their full descriptions.
 | --- | --- |
 | `--workspace <path>` | Resolve project context from a specific workspace. |
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
-| `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
+| `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. Every command refuses an empty value, as from an unset shell variable. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
 | `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. Overrides `KATA_TEAMMATE`. An empty value also disables [automatic session attribution](#session-attribution). |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
 | `--quiet` | Suppress non-essential output. |
+
+Commands that Kata suggests, such as the `kata restore` that undoes a delete,
+name the daemon you were using when a config file selected it. You can then run
+them from another folder. They pass `--daemon <name>`, or `--workspace <folder>`
+when that folder's `.kata.local.toml` gives only a URL. `--all` does not accept
+`--workspace`, so in that case run a suggested `--all` command from the same
+folder. Suggested commands do not repeat `KATA_SERVER`, so keep it set.
 
 When `kata create` refuses a look-alike issue in human mode, it includes the
 matching issues' qualified refs and status, as agent mode does.
@@ -82,35 +89,37 @@ still use `--all-projects` to `--all`; Kata no longer accepts the old spelling.
 ### Session attribution
 
 When you write to an issue with the CLI from Claude Code or Codex, history can
-show `alice / claude` or `alice / codex` in the CLI, TUI, and web app. Writes
-through MCP or the TUI don't get an inferred name. The inferred name
-is for display only. It leaves the actor, comment teammate, issue metadata,
-notification sender and reply address unchanged.
-That name is not an inbox: send requests to `alice`, not `alice/codex`.
+show `alice / claude` or `alice / codex` in the CLI, TUI, and web app. An
+inferred name is for display only: it leaves the actor, comment teammate, issue
+metadata, notification sender, and reply address unchanged, and it is not an
+inbox (send requests to `alice`, not `alice/codex`). Writes through MCP or the
+TUI don't get an inferred name.
 
 Cron run observations use only an explicitly supplied teammate; session
 attribution does not fill their teammate field.
 
-`--teammate` takes precedence over `KATA_TEAMMATE`. Use `export KATA_TEAMMATE=`
-to opt out for a shell or pass `--teammate=''` for one command. Only when both
-are absent does the CLI check `CLAUDE_CODE_SESSION_ID` for Claude Code or
-`CODEX_THREAD_ID` and `CODEX_SESSION_ID` for Codex. All nonempty values must
-be UUIDs from one harness. Two different Codex IDs still identify Codex.
-With no markers, mixed harnesses or an invalid ID, the actor appears alone.
+`--teammate` takes precedence over `KATA_TEAMMATE`. To opt out for a shell, run
+`export KATA_TEAMMATE=`; to opt out for one command, pass `--teammate=''`. The
+CLI infers a session name only when `--teammate` is omitted and `KATA_TEAMMATE`
+is unset (an empty value counts as set). In that case, it checks
+`CLAUDE_CODE_SESSION_ID` for Claude Code, or `CODEX_THREAD_ID` and
+`CODEX_SESSION_ID` for Codex. Every nonempty value must be a UUID from one
+harness, though two different Codex IDs still identify Codex. If no markers are
+present, if markers come from mixed harnesses, or if an ID is invalid, the actor
+appears alone.
 
 When Codex runs from inside Claude Code, or the reverse, the inner agent
 usually inherits the outer one's ID, so history shows `alice` alone. To name the
 inner agent, set `KATA_TEAMMATE`, for example `KATA_TEAMMATE=codex`. Unlike an
 inferred name, this also sets the teammate on comments and new issues.
 
-When `PI_SESSION_ID` is nonempty, including in pi or oh-my-pi sessions that
-inherit Claude Code or Codex markers, Kata also skips inference. Explicit
-teammate selection still applies.
-The CLI never reads session files for attribution. Daemon commands,
-`agent-hook`, `agent-contract-hook`, `attention-hook`, MCP and the TUI skip
-inference. Kata strips inherited session IDs from hook processes, so a hook
-shows the actor alone unless its configuration, or an agent it launches, sets
-one.
+Kata also skips inference when `PI_SESSION_ID` is nonempty, including in pi or
+oh-my-pi sessions that inherit Claude Code or Codex markers, though explicit
+teammate selection still applies. Daemon commands, `agent-hook`,
+`agent-contract-hook`, `attention-hook`, MCP, and the TUI skip inference as
+well, and the CLI never reads session files for attribution. Kata strips
+inherited session IDs from hook processes, so a hook shows the actor alone
+unless its configuration, or an agent it launches, sets one.
 
 ## Exit codes
 
@@ -315,8 +324,9 @@ you later remove the user contract hook, rerun `kata init --with-codex-hooks` to
 restore the workspace contract hook.
 
 Removing the contract after the attention hook in the usual init order preserves
-attention's trust key. If removal shifts a remaining group or handler, init
-warns that Codex asks you to re-trust those hooks through `/hooks`.
+attention's trust key. A removed group leaves an empty one, so other groups keep
+theirs too. If removal shifts a handler in a shared group, init warns that Codex
+asks you to re-trust those hooks through `/hooks`.
 
 ## Agent contract output
 
@@ -340,10 +350,12 @@ this text in a harness-native response. To load it in every session, see
 ## Agent setup
 
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
-for Claude Code and Codex and checks readiness for any agents you name. If you
-pass no names, it selects installed Claude Code, Codex, and Antigravity CLI
-(`agy`). To check readiness without installing anything, add `--check`. For
-other Kata hook harnesses such as Pi and OpenCode, `kata agent setup --check <harness>`
+for Claude Code and Codex and checks readiness for any agents you name. In
+releases after 0.28.0 it also installs user extensions for oh-my-pi (`omp`) and
+OpenCode. If you pass no names, it selects installed Claude Code, Codex,
+Antigravity CLI (`agy`) and, in those later releases, oh-my-pi and OpenCode
+from PATH. To check readiness without installing anything, add `--check`. For
+other Kata hook harnesses such as Pi, `kata agent setup --check <harness>`
 inspects the owned user-scope artifacts offline using the same status check as
 `kata agent-hook status`, reporting `ok` with an offline caveat when configured
 and `kata agent-hook install <harness>` when hooks are missing (offline checks
@@ -362,12 +374,46 @@ readiness report. If another manager owns a conflicting `kata` entry, setup
 reports `foreign` and leaves the entry in place. Explicitly naming another
 agent with `--mcp` is an error. Automatic selection still checks other hook
 agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
-available. The user-level server uses the session's Kata workspace and fails to
-start outside a workspace. For another scope, configure a separate custom MCP
+available.
+
+If you set `KATA_HOME`, setup saves it as an absolute path, only in Codex's MCP entry.
+If the path is a symlink, setup saves the link itself, so you can point it at another folder without rerunning setup.
+If you move the folder, rerun `kata agent setup codex --mcp` with `KATA_HOME` set to the new location.
+Rerunning setup with `KATA_HOME` unset keeps the saved path.
+To return to the default folder, run `KATA_HOME="$HOME/.kata" kata agent setup codex --mcp`.
+
+Codex also passes these variables from its own environment to Kata: `KATA_DSN`, `KATA_DB`, `KATA_SERVER`, `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE`, `KATA_ALLOW_INSECURE`, `KATA_TRUST_PRIVATE_NETWORK`, `KATA_POSTGRES_SCHEMA`, `KATA_POSTGRES_SCHEMA_MODE`, `KATA_POSTGRES_SCHEMA_OWNER`, and `KATA_POSTGRES_ALLOW_INSECURE`.
+Setup saves only their names, never their values.
+If you set up Codex with an earlier version, run `kata agent setup codex --mcp` again to add them.
+
+Codex opened from a desktop icon doesn't see variables set in your shell. Put the settings in `<KATA_HOME>/config.toml` instead:
+
+| Variable | Config file setting |
+| --- | --- |
+| `KATA_DSN`, `KATA_DB` | `[storage].dsn` |
+| `KATA_SERVER` | `url` in a `[[daemon]]` entry, with `active_daemon` set to its `name` |
+| `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE` | `token` or `token_file` in that `[[daemon]]` entry, or in `[auth]` for a local daemon |
+| `KATA_ALLOW_INSECURE` | `allow_insecure` in that `[[daemon]]` entry |
+| `KATA_TRUST_PRIVATE_NETWORK` | `[auth].trust_private_network` |
+| `KATA_POSTGRES_SCHEMA` | `[storage.postgres].schema` |
+| `KATA_POSTGRES_SCHEMA_MODE` | `[storage.postgres].mode` |
+| `KATA_POSTGRES_SCHEMA_OWNER` | `[storage.postgres].schema_owner` |
+| `KATA_POSTGRES_ALLOW_INSECURE` | `[storage.postgres].allow_insecure` |
+
+See [Daemon config](configuration.md#daemon-config) for an example.
+
+Codex doesn't pass Kata any other variables you set, including `PGPASSWORD`, `PGPASSFILE`, and those named by `token_env` or `api_key_env` in Kata's config file.
+To pass one, add its name to the `env_vars` list under `[mcp_servers.kata]` in `~/.codex/config.toml`, then restart Codex.
+For example, if Kata's config file has `token_env = "KATA_SHARED_TOKEN"`, add `"KATA_SHARED_TOKEN"` to the list.
+Rerunning setup keeps the names you add.
+If you open Codex from a desktop icon, use `token_file` or `api_key_file` where the section supports it, or put the PostgreSQL password in PostgreSQL's password file: `~/.pgpass`, or `%APPDATA%\postgresql\pgpass.conf` on Windows.
+
+The user-level server uses the session's Kata workspace and fails to start
+outside a workspace. To use another scope, configure a separate custom MCP
 client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
-the current directory. When using `--mcp` with `--workspace`, run setup from
-the same discovered workspace. Avoid editing the same configuration with other managers while
-setup is writing it.
+the current directory; if you combine `--mcp` with `--workspace`, run setup from
+the same discovered workspace. While setup is writing, avoid editing the same
+configuration with other managers.
 
 ## Agent hook
 
@@ -503,21 +549,32 @@ kata agent-hook uninstall codex
 kata agent-hook uninstall --all
 ```
 
-For Claude, Codex, Gemini, Copilot, Cursor, Qwen, and Hermes, hooks tagged by another manager are preserved. If any selected hook is foreign, install leaves the entire requested bundle unchanged and names its manager. Uninstall removes Kata's own hooks and leaves foreign hooks in place. Pass `--replace` to install or uninstall to take over foreign hooks in the selected components. `--contract=false` leaves foreign contract hooks in place, including with `--replace`. `agent-hook status` lists them with `managed_by` and does not count them as configured. Untagged copies of Kata commands remain Kata-owned. A recognized trailing manager comment also identifies a foreign hook.
+For Claude, Codex, Gemini, Copilot, Cursor, Qwen, and Hermes, Kata preserves
+hooks tagged by another manager, including hooks identified by a recognized
+trailing manager comment, while untagged copies of Kata commands remain
+Kata-owned. If any selected hook is foreign, `install` leaves the entire
+requested bundle unchanged and names its manager; `uninstall` removes Kata's own
+hooks and leaves foreign hooks in place.
 
-Pass `--dry-run` to preview install or uninstall without
-writing files or prompting. JSON reports each planned path and action without
-printing config contents. Install previews still run the bounded `opencode
---version` probe when OpenCode is selected. A preview cannot guarantee later
-writability or protect against subsequent edits. JSON output has an `action`, a
-`dry_run` boolean, and `results`. Each preview result has `changes`, an array
-of `{path, action}` objects whose action is `create`, `update`, `remove`, or
-`unchanged`. Paths may include existing files; config contents are never shown.
-Preview results also report `scope`, the `selected` contract and attention
-components, and `before` and `after` configured coverage when inspected.
-OpenCode previews include the detected `api` when available. Human and agent
-output show the same profile. Non-preview results omit `changes`. Muse attention previews require
+To take over foreign hooks in the selected components, pass `--replace` to
+`install` or `uninstall`. `--contract=false` leaves foreign contract hooks in
+place, including when you pass `--replace`. `agent-hook status` lists foreign
+hooks with `managed_by` and does not count them as configured.
+
+To preview `install` or `uninstall` without writing files or prompting, pass
+`--dry-run`. A preview cannot guarantee later writability or protect against
+subsequent edits. When OpenCode is selected, install previews still run the
+bounded `opencode --version` probe; Muse attention previews require
 `--managed-attention` to include its user-wide forwarding policy change.
+
+JSON output includes `action`, a `dry_run` boolean, and `results`. Each preview
+result includes `changes`, an array of `{path, action}` objects whose action is
+`create`, `update`, `remove`, or `unchanged`, while non-preview results omit
+`changes`. Paths may include existing files, and output never shows config
+contents. Preview results also report `scope`, the `selected` contract and
+attention components, `before` and `after` configured coverage when inspected,
+and the detected `api` for OpenCode when available. Human and agent output show
+the same profile.
 
 User scope is the default; pass `--local` or `--scope project` to target the
 workspace instead. A bare `install` discovers configured native agents, and
@@ -543,20 +600,23 @@ kata agent-hook uninstall pi --contract-only
 kata agent-hook uninstall claude --contract=false
 ```
 
-By default, installation requests contracts plus every available native
-attention direction. For contract-only setup, pass `--contract-only` or
-`--attention=false`; `--attention` remains accepted. A contract-only reinstall
-preserves existing attention. For attention-only setup (when another plugin or
-tool supplies the contract), pass `--contract=false`: on install it writes or
-updates attention hooks, removes an owned contract hook, and in default user
-scope records `[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml`
-so `kata agent setup --check` and `kata doctor` accept attention-only hooks
-without re-adding the contract hook. Reinstalling in default user scope with
-contracts enabled clears that preference. Default uninstall removes the full
-owned bundle, a contract-only uninstall (`--contract-only` or `--attention=false`)
-preserves independent attention, and `--contract=false` on uninstall removes
-only attention hooks while preserving the contract hook. Contradictory explicit
-component flags fail before writing anything.
+By default, `install` requests contracts plus every available native attention
+direction, and `uninstall` removes the full owned bundle. You can narrow which
+components change:
+
+- **Contract only.** Pass `--contract-only` or `--attention=false` (`--attention`
+  remains accepted). A contract-only reinstall preserves existing attention, and
+  a contract-only uninstall preserves independent attention.
+- **Attention only.** Pass `--contract=false` when another plugin or tool
+  supplies the contract. On install, Kata writes or updates attention hooks,
+  removes an owned contract hook, and, in default user scope, records
+  `[agent_hooks.<agent>].contract = false` in `<KATA_HOME>/config.toml` so
+  `kata agent setup --check` and `kata doctor` accept attention-only hooks
+  without re-adding the contract hook. Reinstalling in default user scope with
+  contracts enabled clears that preference. On uninstall, `--contract=false`
+  removes only attention hooks and preserves the contract hook.
+
+Contradictory explicit component flags fail before Kata writes anything.
 
 On a fresh install, OpenClaw does not add an inbox to prompts. To share the
 inbox from `KATA_INBOX_USER` in the Gateway environment with every prompt the
@@ -992,7 +1052,7 @@ kata show <issue-ref> --comment COMMENT|last
 kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
-kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
+kata search <query> [--lexical [--all] [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
 
@@ -1009,16 +1069,15 @@ isn't an array of strings, the brief leaves that list out and prints a
 `warning=` row naming the key; with `--json`, the message is in
 `context.warnings`. It never changes the issue.
 
-With `--json`, the usual `show` fields stay at the top level. The extra
-`context` object identifies open findings by comment UID. These are root
-comments in the result without a visible confirm, refute, or supersede reply.
-A plain reply leaves a finding open. These are reading hints, distinct from
-the verification verdict. They cover only the comments returned by `show`;
-check `comments_truncated` for an incomplete window.
-The daemon redacts the reply link when its target is invisible to the caller,
-so the visible reply can appear as an open finding. `kata brief` requires
-daemon API 0.28.0 or newer for comment-link annotations; ordinary `show`
-does not have this requirement.
+With `--json`, the usual `show` fields stay at the top level, and an extra
+`context` object identifies open findings by comment UID. Open findings are root
+comments in the result without a visible confirm, refute, or supersede reply; a
+plain reply leaves a finding open. They are reading hints, distinct from the
+verification verdict, and cover only the comments returned by `show`; check
+`comments_truncated` for an incomplete window. When a reply's target is
+invisible to the caller, the daemon redacts the reply link, so the visible reply
+can appear as an open finding. `kata brief` requires daemon API 0.28.0 or newer
+for comment-link annotations, while ordinary `show` does not.
 
 `kata show --render` renders Markdown only in issue descriptions and comment
 bodies. Headers, status, claims, labels, links, and metadata stay literal so the
@@ -1060,27 +1119,33 @@ than API `0.36.0` omit these fields. The web UI snapshot uses the same field
 names, but it reads RFC 3339 instants in the viewer's zone. See
 [Calendar dates on issue rows](metadata.md#calendar-dates-on-issue-rows).
 
-Closed issues show why they closed in `kata show`, `kata search` and `kata
-list`. `kata show` prints `[closed · done]` after the title, or `[closed ·
-superseded by example-project#abcd]` or `[closed · duplicate of
-example-project#abcd]` when the close named a successor. `kata show`, `kata brief`, and
-`kata next --full` always include the successor's project, with or without `--agent`.
-`kata search` puts the close reason and successor in its status column. `kata
-list` appends `· superseded by abcd` after a closed row's owner. In `search` and
-`list`, a successor in the same project prints bare and one in another project
-is qualified; `kata list --all` always qualifies it. With
-`--agent`, `show` adds `Reason` and `Successor` fields, and `search` and `list`
-rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
-issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
-entry beside `issue` in `search` (see [Closed issue
-successor](http-api.md#closed-issue-successor), API `0.121.0`). The daemon shows
-the successor when the close is visible in the caller's history of the issue and
-the caller can read the successor; closes recorded before successors were stored
-as UIDs show the reason alone. Embedded hosts are the exception and get a
-successor only when it is in the closed issue's own project and the issue is in
-the project it was closed in; issue-scoped tokens get none, and neither does a
-successor in an archived project or on a search hit whose row comes from a
-shared server. Older daemons and those callers show the reason alone.
+Closed issues show why they closed in `kata show`, `kata search`, and
+`kata list`:
+
+- **Human output.** `kata show` prints `[closed · done]` after the title, or
+  `[closed · superseded by example-project#abcd]` or
+  `[closed · duplicate of example-project#abcd]` when the close named a
+  successor. `kata search` puts the close reason and successor in its status
+  column, and `kata list` appends `· superseded by abcd` after a closed row's
+  owner.
+- **Project qualification.** `kata show`, `kata brief`, and `kata next --full`
+  always include the successor's project, with or without `--agent`. In
+  `search` and `list`, a successor in the same project prints bare and one in
+  another project is qualified, while `kata list --all` always qualifies it.
+- **Agent and JSON output.** With `--agent`, `show` adds `Reason` and
+  `Successor` fields, and `search` and `list` rows add `reason` and `successor`
+  keys. JSON carries `closed_reason` on each issue, and `successor` on the issue
+  in `show` and `list` or on each `results[]` entry beside `issue` in `search`
+  (see [Closed issue successor](http-api.md#closed-issue-successor), API
+  `0.121.0`).
+
+The daemon includes the successor when the close is visible in the caller's
+history of the issue and the caller can read the successor. Closes recorded
+before successors were stored as UIDs show the reason alone. Embedded hosts are
+the exception and get a successor only when it is in the closed issue's own
+project and the issue is in the project it was closed in. Older daemons and
+issue-scoped tokens show the reason alone, as do cases where the successor is in
+an archived project or a search hit's row comes from a shared server.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next date. The next task appears only
@@ -1263,7 +1328,7 @@ such hint. `--quiet` suppresses it on stderr. JSON output, with or without
 scope, output, mode, limit, `--include-deleted` and label flags.
 
 When a local daemon has search by meaning turned off, the first page of
-`kata search` prints a setup hint to stderr, including with `--lexical`, naming
+a per-project search prints a setup hint to stderr, including with `--lexical`, naming
 **Settings** and `kata daemon local-embeddings`. `--quiet` and `--agent`
 suppress the hint, while JSON results keep it on stderr.
 
@@ -1276,14 +1341,21 @@ mutually exclusive mode flags:
 - `--hybrid`: fuse the lexical and vector legs (reciprocal rank fusion).
 - `--semantic`: vector (embedding) results only.
 
+Use `kata search "Retry-After" --lexical --all --agent` to search across
+visible active projects on the selected daemon. You
+cannot combine `--all` with `--project` or `--workspace`. Results use
+`project#ref` and share one oldest-first cursor across projects.
+
 For an exhaustive lexical scan, run `kata search` with `--lexical --json` and
 pass each `next_cursor` back with `--cursor` and the same query and filters
 until `complete` is true. Agent output also includes completeness and
 continuation, while human output prints a continuation command to stderr that
 keeps your query and filters and uses POSIX syntax on Unix or PowerShell syntax
 on Windows. Other modes return ranked, bounded results without continuation, and
-their `complete` field is false when retrieval is truncated, degraded, or cannot
-establish exhaustion.
+their `complete` field is false when retrieval is truncated, degraded, or reaches
+its candidate limit. A true value doesn't cover issues or comments still missing
+from the meaning index; see [Agent output](agent-output.md#reads) for the
+exact conditions.
 
 Search includes both open and closed issues by default, unless
 `[search].default_status` sets another default. To restrict results before the
@@ -1306,10 +1378,10 @@ named label. These filters apply before the lexical limit, and hybrid and
 semantic searches apply the same rules while hydrating vector hits.
 
 When the model isn't ready or the index is rebuilding, default and `--hybrid`
-searches return keyword matches with a reason. For shared projects, this
+searches return keyword matches with a reason; for shared projects, this
 includes a hub with no model or a rejected provider key. `--json` and `--agent`
-report the effective `mode` and the reason. `--semantic` fails whenever search
-by meaning can't run.
+report the effective `mode` and the reason, while `--semantic` fails whenever
+search by meaning can't run.
 
 Both explicit modes fail when search by meaning is off, local provider
 credentials fail, the hub is busy, the index can't open, or credentials restrict
@@ -1543,18 +1615,20 @@ identical requests return the original result, while changing the body,
 participant, target, or kind with that key returns a conflict. Equivalent target
 spellings share a receipt.
 
-`KATA_TEAMMATE` sets an optional default for request attribution and comment creation.
-An invalid nonempty default causes CLI issue mutations to fail validation. Reads remain available. `--teammate`
-overrides it, and `--teammate=''` suppresses it for one command. A nonempty
-comment teammate requires daemon API 0.18.0 or newer and is stored separately
-from the accountable author. On `kata create`, the same default writes the string
-to the new issue's initial `metadata.teammate`. Commenting on an existing issue
-never changes that issue metadata.
+`KATA_TEAMMATE` sets an optional default for request attribution and comment
+creation. If `KATA_TEAMMATE` is nonempty and invalid, CLI issue mutations fail
+validation, while reads still work. To override the default, pass `--teammate`;
+to suppress it for one command, pass `--teammate=''`. A nonempty comment
+teammate requires daemon API 0.18.0 or newer, and Kata stores it separately from
+the accountable author. On `kata create`, the same default writes the string to
+the new issue's initial `metadata.teammate`, while commenting on an existing
+issue never changes that issue metadata.
 
-Native issue actions also carry this selection, or the [inferred session name](#session-attribution), as optional request
-contribution in raw event history. It does not change the accountable actor
-or comment addressing. Older daemons may ignore this header without refusing
-the write. See [Request contribution](http-api.md#request-contribution).
+Native issue actions also carry this selection, or the
+[inferred session name](#session-attribution), as optional request contribution
+in raw event history without changing the accountable actor or comment
+addressing. Older daemons may ignore this header without refusing the write. See
+[Request contribution](http-api.md#request-contribution).
 
 `kata comment edit` replaces the current comment body while keeping the comment
 UID, author, teammate, creation time, reply edge, and thread position. Read
@@ -1726,11 +1800,11 @@ kata close abc4 --done --file docs:runbooks/restore.md \
 kata evidence abc4
 ```
 
-Kata records the path, origin, size and optional digest at close. Later,
-`kata evidence` compares the current file with that digest. Without a digest,
-a readable file reports `unverified`. Even with `--event`, `--content` returns
-current bytes. To preserve the original bytes, keep a version in a system
-such as Docbank and cite it with `--docbank`.
+At close, Kata records the path, origin, size, and optional digest. Later,
+`kata evidence` compares the current file with that digest, and reports
+`unverified` for a readable file without one. Even with `--event`, `--content`
+returns current bytes; to preserve the original bytes, keep a version in a
+system such as Docbank and cite it with `--docbank`.
 
 Use `--event` to select a close event and `--index` to select a file (starting at zero).
 
@@ -1875,6 +1949,7 @@ kata schedule <ref> <date> --repeat '<rrule>' [--timezone <iana-zone>] [--if-mat
 kata schedule <ref> --repeat - [--if-match <rev>]
 kata deadline <ref> <date-or-time|-> [--if-match <rev>]
 kata meta set <ref> <key> <value> [--json-value] [--if-match <rev>]
+kata meta set <ref> [--meta <key>=<value>]... [--unset <key>]... [--json-value] [--if-match <rev>]
 kata meta unset <ref> <key> [--if-match <rev>]
 kata meta get <ref> [key]
 ```
@@ -1883,6 +1958,9 @@ By default, `kata meta set` stores the value as a JSON string; pass
 `--json-value` to treat the value as raw JSON. For optimistic concurrency, pass
 `--if-match <rev>` (accepting `7` or `rev-7`) to fail with HTTP 412 on conflict;
 `kata meta unset` takes the same guard and clears a key with a null merge-patch.
+To change several keys in one write, pass at least one `--meta` or `--unset`
+to [`kata meta set`](metadata.md#kata-meta-set). The revision applies to the whole patch.
+
 `kata meta get` prints the whole metadata object or one key and honors the
 global `--json` and `--agent` flags. Asking for a key the issue does not have
 succeeds with exit 0: the human form prints nothing, `--agent` prints
@@ -1975,7 +2053,13 @@ the job. Put the repeating work under the issue with
 
 #### Resume a stopped series
 
-Only closing the latest task as done creates the next one. If you close it with
+Only closing the latest task as done creates the next one. A synced issue counts
+too: when its provider closes it as done, the next sync creates the next task in
+Kata. That task stays only in Kata unless you publish it. A provider close for
+any other reason, such as GitHub's "not planned" or "duplicate", stops the
+series.
+
+If you close the latest task in Kata with
 `--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
 series stops, and the CLI prints a hint on stderr with the missing date and the
 reopen command. JSON output includes the hint in `hints` with code
@@ -2037,12 +2121,12 @@ Relative words and numeric UTC offsets are rejected. `--follow-up` cannot be
 empty, `-`, or combined with `--clear` or `--broadcast`; these are usage errors
 (exit 2). Clear the date with `kata schedule <ref> -`.
 
-The date is shared by every request on the issue. Each follow-up replaces it;
+Every request on the issue shares this date: each follow-up replaces it, while
 clearing or answering a request leaves it intact. Future dates hide the issue
-from `ready` and `next` until the gate opens. Due reminders go to the current
-owner, or author when unowned, using the existing occupied-slot and deduplication
-rules below. Changing a recurring occurrence's date leaves its recurrence rule
-and future occurrences unchanged.
+from `ready` and `next` until the gate opens, and due reminders go to the
+current owner (or the author when unowned) using the existing occupied-slot and
+deduplication rules below. Changing a recurring occurrence's date leaves its
+recurrence rule and future occurrences unchanged.
 
 `--follow-up` also works with `--re` and `--no-replace`. An identical targeted
 request and date returns `changed: false`. JSON output is the daemon response
@@ -2145,27 +2229,28 @@ The watcher keeps the daemon and credentials selected at startup; restart it
 after changing target configuration.
 
 Each batch contains only newly observed requests or changed notification
-values. An unchanged request, unrelated comment or title edit produces no
-output. Duplicate identities within a scan use their final usable observation.
-JSON output is one compact inbox object per line (NDJSON), with
-`issue_uid` and `project_uid` on each request. Agent and human output identify
-the same requests. Empty inboxes and removals emit nothing.
+values. Unchanged requests, unrelated comments, title edits, empty inboxes, and
+removals produce no output. If the same identity appears more than once in a
+scan, the watcher keeps its final usable observation. JSON output writes one
+compact inbox object per line (NDJSON) with `issue_uid` and `project_uid` on
+each request, while agent and human output identify the same requests.
 
-The watcher requires daemon API 0.43.0 or newer. It follows every compact list
+The watcher requires daemon API 0.43.0 or newer and reads every compact list
 page before emitting a batch, including empty pages with a continuation cursor.
 An imported row too large to read appears as an identity-only hint with
 `oversized: true` in JSON or `oversized=true` (omitting `from` and
-`from_address`) in `--agent` output; surface it for manual inspection. Replacements while that row stays oversized cannot be
-distinguished. Changing between an oversized and readable row emits a new
-hint. A malformed notification is skipped with a warning. Warnings coalesce
-until the malformed value changes, becomes usable, or disappears.
+`from_address`) in `--agent` output; surface it for manual inspection. The
+watcher cannot distinguish replacements while that row stays oversized, though a
+change between an oversized row and a readable row emits a new hint. It skips a
+malformed notification with a warning, suppressing repeated warnings until the
+malformed value changes, becomes usable, or disappears.
 
-This transport is outbound polling of the selected daemon, separate from
-[MCP Events webhooks](../operations/mcp-events.md). It needs no public callback
-or subscription configuration. It sees federated changes after they are
-applied to that daemon. It does not sync projects or add remote browsing to a
-daemon that cannot serve the requested data. Existing credential, project and
-issue scope checks apply, including parent-broadcast visibility.
+This transport polls the selected daemon outbound, separate from
+[MCP Events webhooks](../operations/mcp-events.md), and needs no public callback
+or subscription configuration. It sees federated changes after that daemon
+applies them, and it does not sync projects or add remote browsing to a daemon
+that cannot serve the requested data. Existing credential, project, and issue
+scope checks apply, including parent-broadcast visibility.
 
 A batch is a wakeup hint, not the current pending set or an acknowledgement.
 Before acting on a queued hint, re-read authorized attention for the same
@@ -2417,17 +2502,26 @@ checks cover all seven providers. Correct the reported setting or content and
 publish again. Provider response diagnostics remain private; an unclassified
 setup or preflight failure reports a generic binding/access hint.
 
+A provider can also refuse the create itself, for example because the body is
+over its limit. When the answer proves that nothing was created, Kata clears the
+attempt and names the reason: `publication_rejected`,
+`publication_write_permission_required`, or
+`publication_destination_unavailable`. Correct the cause and publish again; no
+recovery is needed. The proof is HTTP 400, 401, 403, 404, 410, 413, or 422, with
+two exceptions. Twenty can answer most of these after it has created the task,
+so only 401 and 413 count there. Linear must also report that it never ran the
+request. Every other failure is an uncertain result.
+
 #### Recover an uncertain result
 
-Kata records an attempt before sending a create. Once dispatch begins, it never
-automatically repeats the create, even after a timeout, restart, malformed
+Before sending a create, Kata records an attempt, and once dispatch begins it
+never automatically repeats the create, even after a timeout, restart, malformed
 response, or server error. A project can have one unresolved publication at a
-time across all providers. An unresolved publication blocks ordinary import
+time across all providers, and an unresolved publication blocks ordinary import
 from its source and identity-changing operations until recovery. `status`
-exposes only the attempt
-UID, issue UID, provider, and phase. `dispatching` means the create may or may
-not have reached the provider; `created` means Kata holds a confirmed remote
-identity. Neither exposes issue content.
+exposes only the attempt UID, issue UID, provider, and phase: `dispatching`
+means the create may or may not have reached the provider, while `created` means
+Kata holds a confirmed remote identity. Neither phase exposes issue content.
 
 1. Inspect the provider for the object. Allow an in-flight request to finish;
    a retained claim can require waiting up to 30 minutes before recovery.
@@ -2760,7 +2854,7 @@ keeping the binding's history.
 
 ```sh
 kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
-kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
+kata events --tail [--exit-on-stdin-close] [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--issue REF] [--session SESSION_ID] [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
@@ -2790,6 +2884,15 @@ scope, type filters, output, and `--limit` flags and omits `--as`.
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
+
+If your program starts `kata events --tail --exit-on-stdin-close`, give Kata
+a pipe for stdin and keep the write end open. When the last writer closes
+the pipe, even if your program crashes, Kata exits with status 0 without
+waiting for another event. If Kata detects the closure during startup, it
+exits with status 0 even if startup also fails. Kata discards any bytes
+sent through the pipe.
+Keep reading stdout until Kata exits. A write to a full pipe can block shutdown.
+Without the flag, closing stdin has no effect.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
 close discipline and find lazy or duplicate closes. Each close has its own
@@ -2893,7 +2996,10 @@ values, the target keeps its own value and the command prints the source's
 value. With `--json`, compare `source.metadata`, which holds the source's old
 values, with `target.metadata`. A project-wide cron pause, pending cron run
 requests, and the `federation_embedding` setting are never copied; the command
-prints them too.
+prints them too. If the source's cron is paused, the target's is not, and the
+source has an enabled cron job, the merge fails with `project_merge_cron_paused`
+and changes nothing. Pause the target with `kata cron pause`, or resume the
+source with `kata cron resume`, then merge again.
 
 `--rename-target` and `projects rename` fail with `project_name_exists` if
 another project, active or archived, already has the name. A merge can give the
@@ -2975,11 +3081,11 @@ to UIDs when you select another issue, close it, or change scope. Full UIDs
 survive renames, moves, and status changes.
 
 By default, local Unix-socket daemons bind an available loopback browser port.
-An explicit `[web].listen` setting takes precedence; port `0` also asks the
-operating system to assign an available port, while a nonzero port keeps the
-browser origin fixed. `kata daemon status` reports the resolved web UI URL. With
-an assigned port, bookmarks and origin-local preferences belong to that origin
-for the current daemon run.
+Kata saves that port and uses it again each time it starts, so bookmarks and
+browser preferences keep working. If another program has taken the port, Kata
+picks a free one and saves that instead. An explicit `[web].listen` setting takes
+precedence; port `0` also lets Kata pick the port, while a nonzero port keeps the
+browser origin fixed. `kata daemon status` reports the web UI URL.
 
 Without `--daemon`, `kata ui` opens the local browser gateway. The daemon
 selector lists the named targets from `<KATA_HOME>/config.toml`, initially
@@ -3013,6 +3119,10 @@ skipped record on stderr with its PID and reason, for example
 kata daemon start [--foreground] [--listen <host:port>] [--insecure-readonly] [--allow-dev-migration]
 kata daemon status
 kata daemon locate [--json | --agent]
+kata daemon remote configure [--json | --agent]
+kata daemon remote list [--json | --agent]
+kata daemon remote select <name> [--json | --agent]
+kata daemon remote remove <name> [--json | --agent]
 kata daemon diagnose [--expect-project-uid <uid>] [--json | --agent]
 kata daemon recover [--expect-project-uid <uid>] [--json | --agent]
 kata daemon stop
@@ -3045,6 +3155,55 @@ change the cap (`0` disables the limit). When the cap leaves issues out, the
 header labels the counts as **loaded**, not project totals. `kata tui` asks for
 confirmation when you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
+
+### Manage named remotes
+
+`kata daemon remote` edits the current home's `config.toml` without contacting
+a daemon, leaving local profiles untouched. Omit the global `--daemon` flag when
+running these commands.
+
+```sh
+kata daemon remote configure --json <<'EOF'
+{"version":1,"name":"team","url":"https://kata.example.test","token_env":"EXAMPLE_TOKEN","activate":true}
+EOF
+kata daemon remote list --json
+kata daemon remote select team
+kata --daemon team health
+kata daemon remote remove team
+```
+
+`configure` reads one JSON object of at most 16 KiB from stdin. Supply
+`version` (`1`), `name`, and `url`, where `url` is an HTTP(S) origin without
+user info, path, query, or fragment, or an absolute `unix://` socket URL.
+Optional fields are `token`, `token_file`, `token_env`, `credential_provider`,
+`certificate`, and the booleans `activate` and `allow_insecure`. Invalid input
+exits with code 2 and leaves the file unchanged.
+
+A hostname over plain HTTP requires `allow_insecure: true`, which sends
+credentials without TLS encryption; use HTTPS whenever possible. Saving an
+inline `token` makes `config.toml` private to your account (mode `0600` on
+Unix), even when you resubmit the same settings. To keep secrets out of this
+file, prefer `token_file`, `token_env`, or a helper. See
+[named remote daemons](configuration.md#named-remote-daemons) for certificate
+and credential rules.
+
+`configure` adds the entry or replaces the whole entry in place, so include
+every setting you want to keep on that entry; other entries and unrelated
+settings stay intact. Setting `activate: true` updates `active_daemon`; omitting
+`activate` or setting it to `false` leaves the selection unchanged. To change
+the default without resubmitting credentials, use `select`. Removing the active
+entry clears `active_daemon`, while removing another entry leaves the default
+alone.
+
+If a `[[federation.project]]` mapping uses the remote as its hub, Kata rejects
+removal and any change that would invalidate the mapping; update the mapping
+first. A rejected edit leaves the file and selection unchanged.
+
+`list --json` returns `active_daemon` and a `daemons` array in file order, with
+`name`, `url`, `token_source`, and `pinned` on each remote, without running
+helpers or reading credential files or variables. In JSON mode, changes return
+`action`, `name`, and `active_daemon`. Output omits tokens, helper arguments,
+and PEM contents.
 
 ### Diagnosing setup
 
@@ -3110,8 +3269,9 @@ installed binary. The daemon re-executes with its own arguments and environment,
 so its listener, read-only mode, credentials, and effective auto-start idle
 timeout carry over, and the updater needs no daemon token. On Unix, the daemon
 keeps its PID, so service managers see the same process; on Windows, it starts a
-detached replacement and exits. A daemon started with an ephemeral `--listen`
-port binds a new port.
+detached replacement and exits. A daemon started with `--listen` and port `0`
+keeps its port unless another program has taken it. With `[web].public_origin`
+set, Kata doesn't save that port, so it can change.
 
 A stopped daemon stays stopped, and update checks and failed installs do not
 restart it. Restart output, including the new web UI address, goes to stderr so
@@ -3685,8 +3845,8 @@ kata import --source-format beads
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
 `--daemon`, workspace profile selections, and remote daemon targets. To export
-every project, omit `--project`; an empty value, as from an unset shell
-variable, is refused.
+every project, omit `--project`; to use a default file name, omit `--output`.
+Kata refuses an empty value for either, as from an unset shell variable.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
@@ -3890,26 +4050,28 @@ workflows](cron.md#copy-jobs-and-workflows) for portable bundles.
 
 Job list and show include [delivery status](cron.md#delivery-status) for native
 recurring jobs on daemon API `0.119.0` or newer, and fall back to a plain job
-read against older daemons.
-Recurring job create and update commands also accept `--parent <issue-ref>`.
-See [recurring child issues](cron.md#recurring-child-issues) for the request
-format. Workflow commands use the same definition actions and revision flags.
-If a create response is lost, keep the generated or explicit definition UID and
-inspect it rather than assuming a create conflict is successful. Mutable
-definitions require the current expected event UID from `--expected-event-uid`
-or the request body. Independent runs use a retained run UID, exact same-write
-retry idempotency, and ordinary revision CAS for changed evidence.
-Use `run list --reason <code>` to filter by a structured reason or an exact
-legacy `reason: <code>` first line before pagination. Structured reasons take
-precedence. Reason filtering requires daemon API `0.102.0` or newer; the CLI
-refuses older daemons with an upgrade message. See
-[run summaries](cron.md#structured-run-summaries) for the reason grammar.
-See [Run statistics](cron.md#run-statistics) for window and truncation rules.
-The planning-date read returns native resolved dates without changing readiness.
+read against older daemons. Recurring job create and update commands also accept
+`--parent <issue-ref>`; see
+[recurring child issues](cron.md#recurring-child-issues) for the request format.
+Workflow commands use the same definition actions and revision flags. If a
+create response is lost, keep the generated or explicit definition UID and
+inspect it rather than assuming a create conflict succeeded. Mutable definitions
+require the current expected event UID from `--expected-event-uid` or the
+request body.
 
-`run reap` acts on one stale running run. By default it previews the decision
-and writes nothing. `--apply` records an `unknown` outcome, and `--force`
-permits a run before its stale deadline. See
+Independent runs use a retained run UID, exact same-write retry idempotency, and
+ordinary revision CAS for changed evidence. To filter runs before pagination by
+a structured reason or an exact legacy `reason: <code>` first line, use
+`run list --reason <code>`; structured reasons take precedence. Reason filtering
+requires daemon API `0.102.0` or newer, and the CLI refuses older daemons with
+an upgrade message. For the reason grammar, see
+[run summaries](cron.md#structured-run-summaries), and for window and truncation
+rules, see [Run statistics](cron.md#run-statistics). The planning-date read
+returns native resolved dates without changing readiness.
+
+`run reap` acts on one stale running run, previewing the decision by default
+without writing anything. To record an `unknown` outcome, pass `--apply`; to
+permit a run before its stale deadline, pass `--force`. See
 [Reap abandoned evidence](cron.md#reap-abandoned-evidence).
 
 `--all` lists jobs or runs across every non-archived project you can read and
@@ -3988,6 +4150,9 @@ that daemon's catalog.
 sends the catalog name, project names, and local actor, while the hub credential
 stays in the daemon. Pass `--preflight` to preview the accounts, identity, and
 project and check cross-project issue links without issuing a grant. Preflight
+and connect also list issues that
+[moved to another local project](../operations/federation.md#issues-moved-while-disconnected)
+while the project was disconnected; those stay there and don't sync. Preflight
 warns you when a hub older than API `0.31.0` cannot run that check. Add
 `--serve-downstream` only when this daemon also relays the project to its own
 spokes; without `--serve-downstream`, the bridge is a leaf. If the hub requires
@@ -4071,8 +4236,16 @@ Outside identity mode, enrollment can create a missing project selected with
 daemon so the printed join command can include `--adopt-existing` when the
 spoke project already exists.
 
+For a hub with a pinned [certificate bundle](configuration.md#named-remote-daemons),
+`enroll --json` includes the PEM text in `join.certificate`. The printed join
+command and TUI recovery command carry it on one line as
+`--hub-certificate-base64`. The spoke uses those certificates to verify the
+hub when fetching metadata and saves them with the project token for sync.
+The command contains the project token. Share it only with the intended spoke.
+
 If a hub requires request signing, it prints its configured `external_url` in
-the join command with signing key placeholders. See
+the join command with signing key placeholders. The certificate bundle only
+carries over if that URL has the same origin as the enrollment URL. See
 [federation signing](../operations/federation-signing.md#prepare-the-hub-and-spoke)
 for replacing them and re-running enrollment. Each `enroll` call with a new
 token creates another grant and leaves earlier tokens valid. To replace a

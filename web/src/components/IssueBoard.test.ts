@@ -6,6 +6,7 @@ import { dismissFlash } from '@kenn-io/kit-ui'
 
 import type { KataTaskSummary } from '../lib/kata/types'
 import { maxDoneLimit } from '../lib/kata/board'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import IssueBoard from './IssueBoard.svelte'
 
 function task(overrides: Partial<KataTaskSummary>): KataTaskSummary {
@@ -1079,6 +1080,94 @@ describe('IssueBoard epics and subtasks', () => {
     expect(card.getAttribute('data-depth')).toBe('0')
     expect(within(card).getByText('epc1').closest('.card-parent')).toBeTruthy()
   })
+
+  const grandchild = task({
+    id: 24,
+    uid: 'u-grandchild',
+    title: 'Pick the colors',
+    parent: { uid: 'u-child-a', short_id: 'abc1' },
+  })
+
+  it.each([false, true])('folds and unfolds from the arrow (compact: %s)', async (compact) => {
+    const onToggleParent = vi.fn()
+    const onOpenIssue = vi.fn()
+    const issues = [epic, firstChild, grandchild]
+    const view = render(IssueBoard, {
+      props: baseProps({ issues, compact, onToggleParent, onOpenIssue }),
+    })
+
+    const hide = screen.getByRole('button', { name: 'Hide subtasks of Launch the board' })
+    expect(hide.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByText(/hidden$/)).toBeNull()
+    await fireEvent.click(hide)
+    expect(onToggleParent).toHaveBeenCalledExactlyOnceWith('u-epic')
+    expect(onOpenIssue).not.toHaveBeenCalled()
+
+    await view.rerender({ foldedParents: ['u-epic'] })
+    const show = screen.getByRole('button', { name: 'Show 2 subtasks of Launch the board' })
+    expect(show.getAttribute('aria-expanded')).toBe('false')
+    // Folding keeps the Epic badge, and the count sits last, next to the arrow.
+    const badges = [...show.closest('li')!.querySelector('.card-top')!.children]
+    expect(badges.slice(-2).map((badge) => badge.textContent)).toEqual(['Epic', '2 hidden'])
+    expect(screen.queryByText('Draw the columns')).toBeNull()
+
+    await view.rerender({ issues: [epic, firstChild] })
+    expect(screen.getByRole('button', { name: 'Show 1 subtask of Launch the board' })).toBeTruthy()
+
+    await view.rerender({ filtered: true })
+    expect(screen.getByText('Draw the columns')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
+  })
+
+  it('offers no arrow in Closed', () => {
+    const closed = { status: 'closed', closed_at: '2026-05-03T00:00:00Z' } as const
+    renderBoard({
+      issues: [
+        { ...epic, ...closed },
+        { ...firstChild, ...closed },
+      ],
+      foldedParents: ['u-epic'],
+      onToggleParent: vi.fn(),
+    })
+
+    expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
+    expect(screen.queryByText(/hidden$/)).toBeNull()
+  })
+
+  const inProgress = { ...epic, owner: 'user-b' }
+  const attention = { ...epic, metadata: waiting.metadata }
+
+  it.each([
+    {
+      scenario: 'two folded ancestors under a filter',
+      parents: [inProgress, { ...firstChild, owner: 'user-b' }],
+      child: grandchild,
+      filtered: true,
+      unfolded: [[firstChild.uid], [epic.uid]],
+    },
+    { scenario: 'parent in Needs attention', parents: [attention], unfolded: [] },
+    { scenario: 'move refused', parents: [inProgress], refused: true, unfolded: [] },
+  ])(
+    'unfolds only parents in the destination column: $scenario',
+    async ({ parents, child = firstChild, filtered = false, refused = false, unfolded }) => {
+      const onToggleParent = vi.fn()
+      renderBoard({
+        issues: [...parents, child],
+        foldedParents: parents.map((parent) => parent.uid),
+        filtered,
+        onToggleParent,
+        onMoveIssue: vi.fn(async () => !refused),
+      })
+
+      await fireEvent.keyDown(cardButton(child.title), { key: 'ArrowRight', altKey: true })
+      if (refused) {
+        await screen.findByText(`Could not finish moving ${child.title}.`)
+      } else {
+        await screen.findByText(`Moved ${child.title} to In progress.`)
+      }
+      expect(onToggleParent.mock.calls).toEqual(unfolded)
+    },
+  )
 })
 
 describe('IssueBoard Closed paging', () => {
@@ -1137,9 +1226,13 @@ describe('IssueBoard open column paging', () => {
   )
 
   it('renders a page of cards per column and shows more on request', async () => {
-    renderBoard({ issues: open })
+    const parent = { uid: triage.uid, short_id: triage.short_id }
+    renderBoard({
+      issues: [triage, { ...open[0]!, parent }, ...open.slice(1)],
+      foldedParents: [triage.uid],
+      onToggleParent: vi.fn(),
+    })
 
-    expect(column('Open').getAttribute('aria-label')).toBe('Open, 120 cards')
     expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(50)
     await fireEvent.click(within(column('Open')).getByRole('button', { name: 'Show 50 more' }))
     expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(100)
@@ -1342,6 +1435,8 @@ describe('IssueBoard add card', () => {
     const input = within(column('Open')).getByRole('textbox', { name: 'New card in Open' })
     expect(document.activeElement).toBe(input)
     await fireEvent.input(input, { target: { value: '  Write release notes  ' } })
+    await fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(input.isConnected).toBe(true)
     await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
     expect(onAddCard).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
@@ -1363,5 +1458,123 @@ describe('IssueBoard add card', () => {
 
     await fireEvent.keyDown(input, { key: 'Escape' })
     expect(within(column('Open')).queryByRole('textbox')).toBeNull()
+  })
+})
+
+describe('IssueBoard drafts', () => {
+  const forms = {
+    'Add card': {
+      field: 'New card in Open',
+      open: () => fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' })),
+      submit: 'Add',
+    },
+    Ask: {
+      field: 'Message',
+      open: async () => {
+        await fireEvent.click(screen.getByRole('button', { name: 'Actions for Write the parser' }))
+        await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask user-b…' }))
+      },
+      submit: 'Send request',
+    },
+  }
+
+  describe.each(Object.entries(forms))('%s', (_name, { field, open, submit }) => {
+    const input = () => screen.queryByRole<HTMLTextAreaElement>('textbox', { name: field })
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    function board(overrides: Partial<Props> = {}) {
+      return render(IssueBoard, {
+        props: baseProps({
+          drafts: new TaskDrafts(),
+          cardDraftUID: 'project-1',
+          onAddCard: vi.fn(async () => true),
+          onAskIssue: vi.fn(async () => true),
+          ...overrides,
+        }),
+      })
+    }
+
+    it.each(['Escape', 'Cancel'])('keeps its text after %s and a reload', async (how) => {
+      const close = () =>
+        how === 'Cancel' ? press('Cancel') : fireEvent.keyDown(input()!, { key: 'Escape' })
+      const first = board()
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await close()
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+      await close()
+      first.unmount()
+      board()
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+    })
+
+    it('closes when the app fences drafts, and sends nothing until reopened', async () => {
+      const onAddCard = vi.fn(async () => true)
+      const onAskIssue = vi.fn(async () => true)
+      const view = board({ onAddCard, onAskIssue })
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await view.rerender({ draftFenceGeneration: 1 })
+      expect(input()).toBeNull()
+      expect(onAddCard).not.toHaveBeenCalled()
+      expect(onAskIssue).not.toHaveBeenCalled()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+    })
+
+    it('forgets its text on Discard', async () => {
+      board()
+      await open()
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await press('Discard')
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('')
+    })
+
+    it('stays open on Escape while saving, then forgets the saved text', async () => {
+      const save = Promise.withResolvers<boolean>()
+      const first = board({ onAddCard: () => save.promise, onAskIssue: () => save.promise })
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await press(submit)
+      expect(screen.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', true)
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      expect(input()?.value).toBe('Typed text')
+      save.resolve(true)
+      await waitFor(() => expect(input()?.value ?? '').toBe(''))
+      first.unmount()
+      board()
+      await open()
+      expect(input()?.value).toBe('')
+    })
+  })
+
+  it('keeps a card title with the project it was typed for', async () => {
+    const save = Promise.withResolvers<boolean>()
+    const props = baseProps({
+      drafts: new TaskDrafts(),
+      cardDraftUID: 'project-1',
+      onAddCard: () => save.promise,
+    })
+    const view = render(IssueBoard, { props })
+    const input = () =>
+      screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'New card in Open' })
+    await forms['Add card'].open()
+    await fireEvent.input(input()!, { target: { value: 'For project one' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await view.rerender({ cardDraftUID: 'project-2' })
+    expect(input()).toBeNull()
+    save.resolve(false)
+    await waitFor(() => expect(screen.getByText('Could not add For project one.')).toBeTruthy())
+    await forms['Add card'].open()
+    expect(input()?.value).toBe('')
+    await view.rerender({ cardDraftUID: 'project-1' })
+    await forms['Add card'].open()
+    expect(input()?.value).toBe('For project one')
   })
 })

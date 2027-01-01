@@ -250,14 +250,6 @@ func (s *Store) pgReplayClearTarget(
 		`TRUNCATE TABLE `+strings.Join(quotedAll, ", ")+` RESTART IDENTITY`); err != nil {
 		return "", "", fmt.Errorf("clear import target: %w", mapSQLError(err, nil))
 	}
-	// Keep meta.instance_uid available during replay (matching sqlitestore) so
-	// --new-instance restores of provenance receipts and relay links see the
-	// preserved target identity before the post-loop finalize step runs.
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO meta(key,value) VALUES('instance_uid',$1)`,
-		preservedInstanceUID); err != nil {
-		return "", "", fmt.Errorf("restore target instance_uid: %w", mapSQLError(err, nil))
-	}
 	return preservedInstanceUID, preservedCreatedAt, nil
 }
 

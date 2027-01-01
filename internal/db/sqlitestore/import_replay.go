@@ -62,6 +62,11 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 	if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys=ON`); err != nil {
 		return fmt.Errorf("defer foreign keys: %w", err)
 	}
+	// With the default cache, large restores spill the same pages to the WAL
+	// repeatedly. Allow 64 MiB on this connection until the caller closes the store.
+	if _, err := tx.ExecContext(ctx, `PRAGMA cache_size=-65536`); err != nil {
+		return fmt.Errorf("set import cache size: %w", err)
+	}
 	if opts.MergeProject {
 		offsets, err := projectMergeOffsets(ctx, tx)
 		if err != nil {

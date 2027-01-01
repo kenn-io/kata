@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -667,11 +668,19 @@ func TestInit_HumanOutputKeepsProjectCreatedSemanticsForFreshWorkspace(t *testin
 	dir := t.TempDir()
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
+	// The setup hint names the agents on PATH that kata agent setup connects.
+	git, err := exec.LookPath("git")
+	require.NoError(t, err)
+	agents := t.TempDir()
+	for _, name := range []string{"omp", "opencode"} {
+		require.NoError(t, os.WriteFile(filepath.Join(agents, executableName(name)), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.
+	}
+	t.Setenv("PATH", agents+string(os.PathListSeparator)+filepath.Dir(git))
 
 	out, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 
 	require.NoError(t, err)
-	assert.Equal(t, "bound project kata\nRun kata agent setup to connect Claude Code or Codex.\n", out)
+	assert.Equal(t, "bound project kata\nRun kata agent setup to connect oh-my-pi or OpenCode.\n", out)
 }
 
 func TestInit_AgentOutputChangedWhenOnlyGitignoreUpdated(t *testing.T) {

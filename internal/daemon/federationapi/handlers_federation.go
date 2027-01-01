@@ -611,6 +611,13 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method:      "POST",
 		Path:        "/api/v1/federation/replicas",
 	}, func(ctx context.Context, in *api.CreateFederationReplicaRequest) (*api.CreateFederationReplicaResponse, error) {
+		var certificate string
+		if in.Body.Certificate != nil {
+			certificate = *in.Body.Certificate
+			if _, err := config.CertificateTransport(in.Body.HubURL, certificate); err != nil {
+				return nil, api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+			}
+		}
 		var signing *signingpolicy.Source
 		if in.Body.SigningKeyID != "" || in.Body.SigningKeyFile != "" || in.Body.SigningKeyEnv != "" {
 			if err := requireSigningSourceAuthority(ctx); err != nil {
@@ -645,6 +652,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				ReplayHorizonEventID: in.Body.ReplayHorizonEventID,
 				Credential: config.FederationCredential{
 					Signing:       signing,
+					Certificate:   certificate,
 					HubURL:        in.Body.HubURL,
 					HubProjectID:  in.Body.HubProjectID,
 					Token:         in.Body.Token,
@@ -666,11 +674,16 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, replica.FederationReplicaAPIError(err)
 		}
+		movedIssues, err := cfg.DB.LocallyMovedIssues(ctx, result.Project.ID)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
 		return &api.CreateFederationReplicaResponse{Body: api.CreateFederationReplicaResponseBody{
 			Project:               httpd.DbProjectToOut(result.Project),
 			Binding:               federationBindingToOut(result.Binding),
 			Adopted:               result.Adopted,
 			AdoptionSnapshotCount: result.AdoptionSnapshotCount,
+			MovedIssues:           api.FederationMovedIssuesOut(movedIssues),
 		}}, nil
 	})
 

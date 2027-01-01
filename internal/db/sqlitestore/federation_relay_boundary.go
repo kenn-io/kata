@@ -3,6 +3,8 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 
@@ -338,19 +340,13 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 }
 
 func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, ownIssues map[string]bool) (bool, error) {
-	return relayEventCrossesProjectOptionsTx(ctx, tx, projectID, event, ownIssues, false)
-}
-
-func relayEventCrossesProjectOptionsTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, ownIssues map[string]bool, allowHeldLocal bool) (bool, error) {
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
-		crossing, err := feddb.RelayCloseParentCrossesProject(ctx, tx, projectID, event.ProjectUID, payload, allowHeldLocal, false)
+		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload, ownIssues)
 		if err != nil || crossing {
 			return crossing, err
 		}
-		crossing, err = feddb.RelayCloseEvidenceCrossesProject(ctx, tx, projectID, payload, allowHeldLocal, false, func(ctx context.Context, projectUID, ref string) (db.Issue, error) {
-			return eventIssueByRef(ctx, tx, projectUID, ref)
-		})
+		crossing, err = relayCloseEvidenceCrossesProjectTx(ctx, tx, projectID, payload, ownIssues)
 		if err != nil || crossing {
 			return crossing, err
 		}
@@ -410,12 +406,6 @@ func relayEventCrossesProjectOptionsTx(ctx context.Context, tx *sql.Tx, projectI
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=? AND project_id=?)`, ref, projectID).Scan(&own); err != nil {
 				return false, err
 			}
-			if !own && allowHeldLocal {
-				own, err = db.RelayIssueHeldLocally(ctx, tx, ref, event.ProjectUID)
-				if err != nil {
-					return false, err
-				}
-			}
 			if ownIssues != nil {
 				ownIssues[ref] = own
 			}
@@ -443,19 +433,112 @@ func relayLinkEndpointProjectTx(ctx context.Context, tx *sql.Tx, issueUID string
 	return projectID, true, false, nil
 }
 
-func (d *Store) relayHistoryHasBoundaryTx(ctx context.Context, tx *sql.Tx, projectID int64) (bool, error) {
-	return d.relayHistoryHasBoundaryAfterTx(ctx, tx, projectID, 0)
+func relayCloseEvidenceCrossesProjectTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	payload map[string]jsontext.Value,
+	ownIssues map[string]bool,
+) (bool, error) {
+	raw, ok := payload["evidence"]
+	if !ok {
+		return false, nil
+	}
+	var evidence []db.Evidence
+	if err := json.Unmarshal(raw, &evidence); err != nil {
+		return true, nil
+	}
+	if evidence == nil {
+		return true, nil
+	}
+	var projectUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=?`, projectID).Scan(&projectUID); err != nil {
+		return false, err
+	}
+	for _, item := range evidence {
+		if item.Type != "duplicate-of" && item.Type != "superseded-by" {
+			continue
+		}
+		if item.IssueRef == "" {
+			return true, nil
+		}
+		target, err := eventIssueByRef(ctx, tx, projectUID, item.IssueRef)
+		if errors.Is(err, db.ErrNotFound) {
+			known, err := db.PrivateIssueHadRef(ctx, tx, ownIssues, projectUID, item.IssueRef)
+			if err != nil || !known {
+				return true, err
+			}
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if target.ProjectID != projectID && !ownIssues[target.UID] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func relayCloseParentCrossesProjectTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	payload map[string]jsontext.Value,
+	ownIssues map[string]bool,
+) (bool, error) {
+	parentUID, uidPresent := db.StringValue(payload["parent_uid"])
+	parentShortID, shortIDPresent := db.StringValue(payload["parent_short_id"])
+	if _, exists := payload["parent_uid"]; exists && !uidPresent {
+		return true, nil
+	}
+	if _, exists := payload["parent_short_id"]; exists && !shortIDPresent {
+		return true, nil
+	}
+	if parentUID == "" && parentShortID == "" {
+		return false, nil
+	}
+	if ownIssues[parentUID] {
+		return false, nil
+	}
+	var own bool
+	if parentUID != "" {
+		query := `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=? AND project_id=?`
+		args := []any{parentUID, projectID}
+		if parentShortID != "" {
+			query += ` AND short_id=?`
+			args = append(args, parentShortID)
+		}
+		query += `)`
+		if err := tx.QueryRowContext(ctx, query, args...).Scan(&own); err != nil {
+			return false, err
+		}
+		return !own, nil
+	}
+	var matches int
+	var resolvedProjectID int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(MIN(project_id),0) FROM issues WHERE short_id=?`, parentShortID,
+	).Scan(&matches, &resolvedProjectID); err != nil {
+		return false, err
+	}
+	return matches != 1 || resolvedProjectID != projectID, nil
+}
+
+func relayHistoryHasBoundaryTx(ctx context.Context, tx *sql.Tx, projectID int64) (bool, error) {
+	return relayHistoryHasBoundaryAfterTx(ctx, tx, projectID, 0)
 }
 
 // relayHistoryHasBoundaryAfterTx detects cross-project references or a mutation
 // retained before its issue's introduction.
-func (d *Store) relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, after int64) (bool, error) {
+func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, after int64) (bool, error) {
 	var outOfOrder bool
 	//nolint:gosec // Only fixed event-type SQL is concatenated; values use placeholders.
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events m
 		WHERE m.project_id=? AND m.id>? AND m.issue_uid IS NOT NULL
 		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot')
 		AND `+federationPushEventTypeCondition("m.type")+`
+		AND NOT `+db.FederationPrivateEventSQL("m")+`
 		AND NOT EXISTS(SELECT 1 FROM events i WHERE i.project_id=m.project_id
 		AND i.issue_uid=m.issue_uid AND i.type IN ('issue.created','issue.snapshot') AND i.id<m.id))`, projectID, after).Scan(&outOfOrder); err != nil {
 		return false, err
@@ -463,20 +546,14 @@ func (d *Store) relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, 
 	if outOfOrder {
 		return true, nil
 	}
-	return d.relayHistoryCrossesProjectAfterTx(ctx, tx, projectID, after)
+	return relayHistoryCrossesProjectAfterTx(ctx, tx, projectID, after)
 }
 
-func (d *Store) relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.Tx, projectID, after int64) (bool, error) {
-	var projectUID string
-	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=?`, projectID).Scan(&projectUID); err != nil {
+func relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.Tx, projectID, after int64) (bool, error) {
+	private, err := db.LoadRelayPrivateHistory(ctx, tx, projectID)
+	if err != nil {
 		return false, err
 	}
-	pin, pinErr := rootPinTx(ctx, tx, projectUID, "")
-	if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
-		return false, pinErr
-	}
-	nonRootRelay := pinErr == nil && pin.AuthorityUID != d.instanceUID
-	ownIssues := make(map[string]bool)
 	for {
 		events, err := relayCheckpointEventPageTx(ctx, tx, projectID, after)
 		if err != nil {
@@ -486,21 +563,13 @@ func (d *Store) relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.T
 			return false, nil
 		}
 		for _, event := range events {
-			remote := db.RemoteEventFromStored(event)
-			if nonRootRelay {
-				inHubStream, err := db.RelayEventInHubStream(ctx, tx, d.instanceUID, projectUID, remote)
-				if err != nil {
-					return false, err
-				}
-				if !inHubStream {
-					// Unaccepted local events that cross projects are withheld
-					// by seedRelayEnrollmentTx and seedRelayLocalEventsTx
-					// instead of demanding a root reset checkpoint this relay
-					// cannot sign.
-					continue
+			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, db.RemoteEventFromStored(event))
+			if err == nil && crossing {
+				var shared map[string]bool
+				if shared, err = private.SharedIssues(ctx, tx, event.UID); err == nil && shared != nil {
+					crossing, err = relayEventCrossesProjectCachedTx(ctx, tx, projectID, db.RemoteEventFromStored(event), shared)
 				}
 			}
-			crossing, err := relayEventCrossesProjectOptionsTx(ctx, tx, projectID, remote, ownIssues, nonRootRelay)
 			if err != nil || crossing {
 				return crossing, err
 			}

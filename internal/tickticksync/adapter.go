@@ -136,7 +136,7 @@ func (a *Adapter) Prepare(ctx context.Context, b db.IssueSyncBinding, started ti
 	p.Batch = batch
 	if len(recovered) > 0 || len(published) > 0 {
 		finalizeBinding := b
-		p.Finalize = func(finalizeCtx context.Context) (db.IssueSyncBinding, error) {
+		p.Finalize = func(finalizeCtx context.Context, _ db.ImportBatchResult) (db.IssueSyncBinding, error) {
 			return a.store.RefreshIssueSyncBinding(finalizeCtx, db.IssueSyncBindingUpdateParams{
 				BindingID: finalizeBinding.ID, DisplayName: name, Config: finalRaw, StartedAt: &started,
 				BindingUpdatedAt: new(finalizeBinding.UpdatedAt), ReplaceProviderCheckpoint: true,

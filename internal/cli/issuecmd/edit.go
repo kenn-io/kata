@@ -258,17 +258,12 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 	return cmd
 }
 
-// A full issue UID still needs a project and the original daemon. Prefer a
-// catalog name to exposing the caller's directory for a workspace-selected daemon.
-func blockingCycleScope(cmd *cobra.Command, project *cli.ProjectMutation) map[string]string {
+// A full issue UID still needs a project and the original daemon.
+// RetryCommandWithScope pins a configured daemon; the default local one has no
+// name, so the caller's directory pins it.
+func blockingCycleScope(project *cli.ProjectMutation) map[string]string {
 	scope := map[string]string{"project": project.Name}
-	target := project.API.Resolved
-	switch {
-	case cmd.Flags().Changed("workspace"):
-		scope["workspace"] = project.Start
-	case target.Name != "":
-		scope["daemon"] = target.Name
-	case target.Source == client.DaemonSourceLocalConfig || target.Source == client.DaemonSourceLocalRuntime:
+	if target := project.API.Resolved; target.Name == "" && target.Source == client.DaemonSourceLocalRuntime {
 		scope["workspace"] = project.Start
 	}
 	return scope
@@ -279,7 +274,7 @@ func blockingCycleHints(cmd *cobra.Command, project *cli.ProjectMutation, edited
 		return nil
 	}
 	var hints []cli.Hint
-	scope := blockingCycleScope(cmd, project)
+	scope := blockingCycleScope(project)
 	for _, cycle := range edited.BlockingCycles {
 		path := cycle.Path
 		flag, peer := "--remove-blocks", path[1].UID

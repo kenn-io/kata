@@ -143,7 +143,7 @@ func labelRmCmd() *cobra.Command {
 				return err
 			}
 			bs := response.Body
-			if err := cli.PostFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
+			if err := cli.PostFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle, bs); err != nil {
 				return err
 			}
 			return printLabelRemoved(cmd, bs, issue.ProjectName, label)
@@ -228,7 +228,7 @@ func NewLabelsCmd() *cobra.Command {
 				return nil
 			}
 			for _, c := range b.Labels {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-32s  %d\n", c.Label, c.Count); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-32s  %d\n", textsafe.Line(c.Label), c.Count); err != nil {
 					return err
 				}
 			}

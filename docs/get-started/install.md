@@ -121,8 +121,10 @@ replacing the installed binary. After the install succeeds, it asks a running
 local daemon to restart itself with the new binary. The daemon restarts with
 its own startup options and environment, so `--listen`, `--insecure-readonly`,
 authentication tokens, and the auto-start idle timeout carry over without the
-updater knowing them. A stopped daemon stays stopped. If the daemon used an
-ephemeral port, reopen `kata ui`, because the replacement binds a new one.
+updater knowing them. A stopped daemon stays stopped. The web page keeps its
+address unless another program takes the port during the restart. The address can
+also change once when you update from a version that didn't save the port. If the
+page doesn't reconnect, run `kata ui` to open the current address.
 
 If the daemon does not come back, or does not support automatic restart,
 `kata update` reports that the binary was installed and returns an error. Fix

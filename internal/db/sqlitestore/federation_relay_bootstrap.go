@@ -19,7 +19,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 		return db.ErrNotFound
 	}
 	projectID := *grant.ProjectID
-	compacted, err := d.relayHistoryNeedsResetTx(ctx, tx, projectID, projectUID)
+	compacted, err := relayHistoryNeedsResetTx(ctx, tx, projectID, projectUID)
 	if err != nil {
 		return err
 	}
@@ -30,8 +30,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 	if err != nil {
 		return err
 	}
-	nonRootRelay := pin.AuthorityUID != d.instanceUID
-	if !nonRootRelay {
+	if pin.AuthorityUID == d.instanceUID {
 		hasSpokeOrigin, err := relayHistoryHasSpokeOriginTx(ctx, tx, projectID, grant.SpokeInstanceUID)
 		if err != nil {
 			return err
@@ -46,10 +45,9 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 		}
 	}
 	var after int64
-	var seedFilter feddb.RelaySeedFilter
 	for {
 		//nolint:gosec // Only fixed event-type SQL is concatenated; values use placeholders.
-		rows, err := tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=? AND e.id>? AND `+federationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT 100`, projectID, after)
+		rows, err := tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=? AND e.id>? AND `+federationPushEventTypeCondition("e.type")+` AND NOT `+db.FederationPrivateEventSQL("e")+` ORDER BY e.id LIMIT 100`, projectID, after)
 		if err != nil {
 			return err
 		}
@@ -76,19 +74,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 			if err != nil {
 				return err
 			}
-			source := db.RemoteEventFromStored(event)
-			if nonRootRelay {
-				skip, err := seedFilter.ShouldSkipSeededEvent(ctx, tx, d.instanceUID, projectUID, source, func(e db.RemoteEvent) (bool, error) {
-					return relayEventCrossesProjectTx(ctx, tx, projectID, e)
-				})
-				if err != nil {
-					return err
-				}
-				if skip {
-					continue
-				}
-			}
-			body, err := db.EncodeRelaySourceEvent(source)
+			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -137,7 +123,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 	}
 	// Artifact offers follow the content events they belong to, so a later
 	// retention tells a re-seeded manifest apart from content that returned.
-	return d.seedRelayArtifactManifestsTx(ctx, tx, grant, projectUID, &seedFilter)
+	return d.seedRelayArtifactManifestsTx(ctx, tx, grant, projectUID)
 }
 
 // seedRelayLocalEventsTx restores retained source-event delivery when an
@@ -150,10 +136,9 @@ func (d *Store) seedRelayLocalEventsTx(ctx context.Context, tx *sql.Tx, grant db
 	}
 	projectID := *grant.ProjectID
 	after := afterID
-	var seedFilter feddb.RelaySeedFilter
 	for {
 		//nolint:gosec // Only the fixed event-type predicate is concatenated; values use placeholders.
-		rows, err := tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=? AND e.origin_instance_uid=? AND e.id>? AND `+federationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT 100`, projectID, d.instanceUID, after)
+		rows, err := tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=? AND e.origin_instance_uid=? AND e.id>? AND `+federationPushEventTypeCondition("e.type")+` AND NOT `+db.FederationPrivateEventSQL("e")+` ORDER BY e.id LIMIT 100`, projectID, d.instanceUID, after)
 		if err != nil {
 			return err
 		}
@@ -180,18 +165,15 @@ func (d *Store) seedRelayLocalEventsTx(ctx context.Context, tx *sql.Tx, grant db
 			if err != nil {
 				return err
 			}
-			source := db.RemoteEventFromStored(event)
-			skip, err := seedFilter.ShouldSkipLocalEvent(source, func(e db.RemoteEvent) (bool, error) {
-				return relayEventCrossesProjectTx(ctx, tx, projectID, e)
-			})
+			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, db.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
-			if skip {
+			if crossing {
 				// Retain the original hashed event locally without replaying private issue data.
 				continue
 			}
-			body, err := db.EncodeRelaySourceEvent(source)
+			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -267,7 +249,7 @@ func relayHistoryHasSpokeOriginTx(ctx context.Context, tx *sql.Tx, projectID int
 	return found, err
 }
 
-func (d *Store) relayHistoryNeedsResetTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string) (bool, error) {
+func relayHistoryNeedsResetTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string) (bool, error) {
 	var required bool
 	err := tx.QueryRowContext(ctx, `SELECT
  EXISTS(SELECT 1 FROM purge_log WHERE project_id=? AND purge_reset_after_event_id IS NOT NULL)
@@ -277,7 +259,7 @@ func (d *Store) relayHistoryNeedsResetTx(ctx context.Context, tx *sql.Tx, projec
 	if err != nil || required {
 		return required, err
 	}
-	return d.relayHistoryHasBoundaryTx(ctx, tx, projectID)
+	return relayHistoryHasBoundaryTx(ctx, tx, projectID)
 }
 
 // Retained checkpoints are exact retry identities until a later root purge,
@@ -319,13 +301,9 @@ func (d *Store) relayCheckpointNeedsRefreshTx(ctx context.Context, tx *sql.Tx, p
 }
 
 // Seed complete durable manifests in bounded pages inside enrollment's transaction.
-func (d *Store) seedRelayArtifactManifestsTx(ctx context.Context, tx *sql.Tx, grant db.FederationEnrollment, projectUID string, filter ...*feddb.RelaySeedFilter) error {
+func (d *Store) seedRelayArtifactManifestsTx(ctx context.Context, tx *sql.Tx, grant db.FederationEnrollment, projectUID string) error {
 	if grant.ProjectID == nil {
 		return db.ErrNotFound
-	}
-	var seedFilter *feddb.RelaySeedFilter
-	if len(filter) > 0 {
-		seedFilter = filter[0]
 	}
 	after := ""
 	for {
@@ -356,9 +334,6 @@ func (d *Store) seedRelayArtifactManifestsTx(ctx context.Context, tx *sql.Tx, gr
 			var manifest embedding.ArtifactManifest
 			if json.Unmarshal([]byte(item.raw), &manifest, json.RejectUnknownMembers(true)) != nil || embedding.ValidateArtifactManifest(manifest) != nil || manifest.ProjectUID != projectUID || manifest.Digest != item.digest {
 				return db.ErrFederationIngestValidation
-			}
-			if seedFilter.IsWithheld(manifest.IssueUID) {
-				continue
 			}
 			// A new peer needs only vectors it can index for current content.
 			if manifest.InputHash != embedding.ArtifactInputHash(embedding.EmbedText(item.title, item.body)) {

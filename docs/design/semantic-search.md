@@ -210,7 +210,7 @@ One goroutine, started only when embeddings are configured. Each cycle does
 two things: refresh the sidecar mirror from the canonical store (upsert rows
 whose `content_revision` or `project_uid` differs from the mirror's; remove
 rows, and their vectors in every generation, for issues that left the
-feed because they were purged or their project was deleted), then run kit's
+feed because they were soft-deleted, purged, or their project was deleted), then run kit's
 `Fill` for the
 desired generation, which embeds
 any mirror row that generation doesn't yet cover. There is no separate
@@ -486,8 +486,12 @@ batches, skipping hits below the similarity floor. A full comment window
 with no extra chunk to probe needs no deeper search on its own.
 Kata retries at 1,000 chunks per source if the next chunk in either window
 meets the similarity floor and either the result is short or the chunk outranks
-the last retained issue. Only status or
-label filters can trigger the candidate ceiling warning.
+the last retained issue. The candidate ceiling warning appears when that
+retry still leaves relevant chunks unread and too few issues to fill the page.
+Status or label filters can cause this, as can issues with many matching
+chunks. The ceiling makes an explicit mode return 503 only when the page is
+short because of filters or, on a direct spoke, because the hub's hits include
+issues deleted locally.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg
@@ -549,7 +553,7 @@ The CLI has three output surfaces, each handled to a precise shape:
 - `--json`: the response envelope is passed through unchanged
   (`printSearchResults` JSON branch, `internal/cli/issuecmd/search.go`), so `mode`,
   `degraded`, and `degraded_reason` appear automatically.
-- Agent mode (`internal/cli/issuecmd/search.go:116`) is a machine surface governed by
+- Agent mode (`printSearchResults` agent branch, `internal/cli/issuecmd/search.go`) is a machine surface governed by
   `docs/reference/agent-output.md`, where field order is part of the
   contract and new fields may be *appended* without an `agent_format`
   version bump. So `mode` is appended after the existing header fields, in
@@ -562,7 +566,7 @@ The CLI has three output surfaces, each handled to a precise shape:
   takes the `api_schema_version` bump, since its JSON envelope always carries
   `mode`. The compatibility test pins the appended field order, `mode=lexical`
   on an unconfigured daemon, and unchanged lexical score semantics.
-- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `internal/cli/issuecmd/search.go:142`)
+- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `printSearchResults` human branch, `internal/cli/issuecmd/search.go`)
   is an ergonomic surface. The header rule is keyed on whether the output is
   the plain baseline, not on the effective mode alone: a leading
   `# mode=<mode>` line (carrying a `degraded: <reason>` note when present)
@@ -585,7 +589,8 @@ The CLI has three output surfaces, each handled to a precise shape:
 | Embeddings unconfigured | `auto` → lexical, `mode:"lexical"`, not degraded (it is the baseline); explicit `hybrid`/`semantic` → 400 |
 | Embedder unreachable at query | `auto` → lexical + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
 | Query embed dims ≠ configured dims | Treated as embed failure (degraded / 503) + health error |
-| Label-filtered candidate ceiling exhausted before filling the requested limit | `auto` → reachable hybrid results + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
+| Status or label filters exhaust the candidate ceiling before filling the requested limit | `auto` → reachable hybrid results + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
+| Multiple passages from the same issue exhaust the candidate ceiling without filters | `auto`, `hybrid`, and `semantic` return available results with `degraded:true` and a reason |
 | Embedder unreachable in reconciler | Backoff per failure class; backlog grows; search unaffected (FTS carries) |
 | Definitive 4xx in reconciler | Max backoff immediately + health error; no hot loop |
 | Rows not yet embedded (reconciler backlog) | Invisible to vector leg (not yet stamped in the active generation), carried by FTS leg; not degradation |
@@ -601,7 +606,7 @@ the storage-conformance bullet below describes the original v1 test plan
 against the single-table design; `internal/vector`'s actual suite covers
 the backend-native equivalents instead: mirror refresh and staleness, fill and
 backfill, generation cutover with reclaim, project filtering, soft-delete
-retention (removal only on purge or project deletion), and mirror
+removal on the next mirror refresh (re-indexed on restore), and mirror
 version-mismatch handling.
 
 - `internal/embedding` against an `httptest` fake: wire shape, key attached

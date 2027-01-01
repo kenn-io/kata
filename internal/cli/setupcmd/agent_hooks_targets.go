@@ -32,6 +32,7 @@ func agentHookCapabilities() []agentHookCapability {
 		{Name: "amp", Contract: true, AttentionStart: true, Project: true, Note: "Use user scope or project scopes; simultaneous owned user/project installs are rejected because Amp plugins run in separate processes. No native session-end event; use launcher attention end. Hidden context requires the May 26 2026 plugin SDK or later."},
 		{Name: "opencode", Contract: true, AttentionStart: true, Project: true, Note: "Setup detects stable OpenCode v1 (>=1.0.154) or v2 (>=2.0.0); no native session-close event, so use launcher attention end."},
 		{Name: "pi", Contract: true, AttentionStart: true, AttentionEnd: true, Project: true, Note: "Pi >=0.99.1; reload and complete native project trust. Offline status cannot confirm runtime loading."},
+		{Name: "omp", Contract: true, AttentionStart: true, AttentionEnd: true, Project: true, Note: "Contract and inbox reach the main session's system prompt; subagents get neither."},
 		{Name: "openclaw", Contract: true, AttentionStart: true, AttentionEnd: true, Project: true, Note: "OpenClaw >=2026.9.7; prompt and attention need authorized workspace capture. Inspect/reload the native plugin before use."},
 		{Name: "kimi-code", Contract: true, AttentionStart: true, AttentionEnd: true, Note: "Contract uses UserPromptSubmit plain output; SessionStart does not consume context. Project discovery is unverified."},
 		{Name: "kimi", AttentionStart: true, AttentionEnd: true, Note: "Archived Kimi CLI supports attention only; its runtime discards allowing hook context. Use committed AGENTS.md for the contract."},
@@ -79,7 +80,7 @@ func agentHookScopePath(target, scope, dir string) (string, error) {
 			return "", agentHookUsage(target + " has no verified project hook discovery; use --scope user")
 		}
 		paths := map[string]string{
-			"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "gemini": ".gemini/settings.json", "copilot": ".github/hooks/kata.json", "cursor": ".cursor/hooks.json", "qwen": ".qwen/settings.json", "droid": ".factory/hooks.json", "antigravity": ".agents/hooks.json", "pi": ".pi/extensions/kata.js", "amp": ".amp/plugins/kata-project.js", "openclaw": ".openclaw/extensions/kata", "muse": ".muse/hooks.json", "grok": ".grok/hooks/kata.json",
+			"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "gemini": ".gemini/settings.json", "copilot": ".github/hooks/kata.json", "cursor": ".cursor/hooks.json", "qwen": ".qwen/settings.json", "droid": ".factory/hooks.json", "antigravity": ".agents/hooks.json", "pi": ".pi/extensions/kata.js", "omp": ".omp/extensions/kata-omp.js", "amp": ".amp/plugins/kata-project.js", "openclaw": ".openclaw/extensions/kata", "muse": ".muse/hooks.json", "grok": ".grok/hooks/kata.json",
 		}
 		if target == "opencode" {
 			return filepath.Abs(openCodeAgentHookFallbackPath(filepath.Join(dir, ".opencode"), scope))
@@ -122,6 +123,12 @@ func agentHookScopePath(target, scope, dir string) (string, error) {
 			return "", agentHookUsage("PI_CODING_AGENT_DIR must resolve to an absolute path")
 		}
 		return filepath.Join(root, "extensions", "kata.js"), nil
+	case "omp":
+		root, err := ompAgentHookUserRoot(home)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(root, "extensions", "kata-omp.js"), nil
 	case "amp":
 		return filepath.Join(configHome, "amp", "plugins", "kata-user.js"), nil
 	case "opencode":

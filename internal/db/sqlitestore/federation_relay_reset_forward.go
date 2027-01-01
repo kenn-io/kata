@@ -15,7 +15,6 @@ func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db
 	}
 	projectID := *grant.ProjectID
 	var after int64
-	var seedFilter feddb.RelaySeedFilter
 	for {
 		//nolint:gosec // The event-type predicate is fixed; values use placeholders.
 		rows, err := b.tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=? AND e.id>? AND `+federationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT 100`, projectID, after)
@@ -45,18 +44,15 @@ func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db
 			if err != nil {
 				return err
 			}
-			source := db.RemoteEventFromStored(event)
 			if _, ok := covered[event.UID]; ok {
-				seedFilter.ObserveIntroduced(source)
 				continue
 			}
-			skip, err := seedFilter.ShouldSkipLocalEvent(source, func(e db.RemoteEvent) (bool, error) {
-				return relayEventCrossesProjectTx(ctx, b.tx, projectID, e)
-			})
+			source := db.RemoteEventFromStored(event)
+			crossing, err := relayEventCrossesProjectTx(ctx, b.tx, projectID, source)
 			if err != nil {
 				return err
 			}
-			if skip {
+			if crossing {
 				continue
 			}
 			if stream == db.RelayStreamEvent {

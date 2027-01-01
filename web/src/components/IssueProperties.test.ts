@@ -85,6 +85,7 @@ function renderProperties(
 describe('IssueProperties', () => {
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
   })
 
   it('links the PR on a closed issue even when actions are disabled', () => {
@@ -257,6 +258,8 @@ describe('IssueProperties', () => {
     await fireEvent.input(label, {
       target: { value: 'blocked' },
     })
+    await fireEvent.keyDown(label, { key: 'Escape', isComposing: true })
+    expect(label.isConnected).toBe(true)
     await fireEvent.keyDown(label, { key: 'Enter', keyCode: 229 })
     expect(onAddLabel).not.toHaveBeenCalled()
     await fireEvent.keyDown(label, { key: 'Enter' })
@@ -267,6 +270,22 @@ describe('IssueProperties', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Remove label review' }))
 
     expect(onRemoveLabel).toHaveBeenCalledWith('issue-1', 'review')
+  })
+
+  it('keeps a typed label after Escape without adding it', async () => {
+    const onAddLabel = vi.fn(async () => true)
+    renderProperties({ onAddLabel })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    const label = screen.getByLabelText('New label')
+    await fireEvent.input(label, { target: { value: 'blocked' } })
+    await fireEvent.keyDown(label, { key: 'Escape' })
+    // Browsers can blur a focused field as it leaves the page.
+    await fireEvent.blur(label)
+    expect(screen.queryByLabelText('New label')).toBeNull()
+    expect(onAddLabel).not.toHaveBeenCalled()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
+    expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe('blocked')
   })
 
   it('adds a natural label as a lowercase hyphenated label', async () => {
@@ -445,6 +464,7 @@ describe('IssueProperties', () => {
   })
 
   it('clears date properties and closes date editors on Escape', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 4, 31, 12) })
     const onPatchMetadata = vi.fn(async () => true)
     renderProperties({ onPatchMetadata })
 

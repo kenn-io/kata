@@ -600,7 +600,7 @@ func (rt *recordingRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 }
 
 func TestGraphQLIncrementalParentQueryGuardAcceptsOnlyGeneratedShape(t *testing.T) {
-	query := `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { i0: issue(number: 3) { number fullDatabaseId parent { number fullDatabaseId } } } }`
+	query := `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { databaseId i0: issue(number: 3) { number fullDatabaseId repository { databaseId } parent { number fullDatabaseId } } } }`
 	assert.True(t, graphQLQueryMatchesParentQuery(query))
 	statusQuery := `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { i0: issue(number: 3) { fullDatabaseId number state stateReason closedAt updatedAt repository { databaseId } } } }`
 	assert.True(t, graphQLQueryMatchesParentQuery(statusQuery))
@@ -608,7 +608,7 @@ func TestGraphQLIncrementalParentQueryGuardAcceptsOnlyGeneratedShape(t *testing.
 	for _, bad := range []string{
 		strings.Replace(query, "number: 3", "number: -3", 1),
 		strings.Replace(query, "i0:", "i1:", 1),
-		strings.Replace(query, "fullDatabaseId parent", "title fullDatabaseId parent", 1),
+		strings.Replace(query, "fullDatabaseId repository", "title fullDatabaseId repository", 1),
 		strings.Replace(query, "query(", "mutation(", 1),
 		strings.Replace(query, "name: $repo", "name: \"foreign-repo\"", 1),
 	} {

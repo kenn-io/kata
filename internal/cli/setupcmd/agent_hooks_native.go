@@ -2,6 +2,7 @@ package setupcmd
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 type nativeAgentHookOptions struct {
 	Agent, Scope, Home, Dir, ConfigPath, Executable, Source string
 	API                                                     string
+	KeepPortableExecutable                                  bool
 	ManagedAttention                                        bool
 	SourceSet, Contract, Attention, RemoveContract          bool
 	OwnershipMarkers                                        map[agentHookKind]agentHookOwnership
@@ -28,6 +30,14 @@ type nativeAgentHookOptions struct {
 	ShareInbox, ShareInboxSet                               bool
 	Replace                                                 bool
 }
+
+func (opts nativeAgentHookOptions) adapterExecutable(installed string) string {
+	if opts.KeepPortableExecutable && matchesPortableAgentExecutable(installed, opts.Executable) {
+		return installed
+	}
+	return cmp.Or(opts.Executable, installed, "kata")
+}
+
 type nativeAgentHookChange struct {
 	Path                   string
 	Original, Content      []byte

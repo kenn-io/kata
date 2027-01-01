@@ -1,6 +1,7 @@
 package fedcmd
 
 import (
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -370,4 +371,28 @@ func TestResolveHubAdminAuthExplicitTokenWithSharedOrigin(t *testing.T) {
 			assert.Equal(t, name == "a", out.allowInsecure)
 		})
 	}
+}
+
+func TestHubAdminCatalogCertificateSurvivesExplicitToken(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer example-override", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	data := fmt.Sprintf("[[daemon]]\nname='team'\nurl=%q\ncertificate=%q\ncredential_provider=['unused-helper']\n", server.URL, cert)
+	cfg, err := config.ParseDaemonCatalog("config.toml", []byte(data))
+	require.NoError(t, err)
+	const env = "EXAMPLE_HUB_AUTH"
+	t.Setenv(env, "example-override")
+	auth, err := resolveHubAdminAuth(cfg, hubAuthInputs{hubName: "team", hubURL: server.URL, hubTokenEnv: env})
+	require.NoError(t, err)
+	hc, err := hubAdminClient(t.Context(), auth)
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	resp, err := hc.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 }

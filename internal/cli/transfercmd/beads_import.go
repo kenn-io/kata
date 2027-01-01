@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,9 +29,17 @@ const (
 )
 
 type beadsIssue struct {
-	ID           string            `json:"id"`
-	Title        string            `json:"title"`
-	Description  string            `json:"description"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+
+	Design             string     `json:"design"`
+	AcceptanceCriteria string     `json:"acceptance_criteria"`
+	Notes              string     `json:"notes"`
+	ExternalRef        string     `json:"external_ref"`
+	DueAt              *time.Time `json:"due_at"`
+	DeferUntil         *time.Time `json:"defer_until"`
+
 	Status       string            `json:"status"`
 	Priority     int               `json:"priority"`
 	IssueType    string            `json:"issue_type"`
@@ -94,6 +103,9 @@ type beadsImportRequest struct {
 }
 
 type beadsImportIssueInput struct {
+	// Send empty dates explicitly so a reimport can clear them.
+	ScheduledOn  string                    `json:"scheduled_on"`
+	DeadlineOn   string                    `json:"deadline_on"`
 	ExternalID   string                    `json:"external_id"`
 	Title        string                    `json:"title"`
 	Body         string                    `json:"body"`
@@ -129,6 +141,8 @@ type beadsImportSummary struct {
 	Unchanged int    `json:"unchanged"`
 	Comments  int    `json:"comments"`
 	Links     int    `json:"links"`
+
+	Items []generated.ImportItemResult `json:"items"`
 }
 
 func runBeadsImport(cmd *cobra.Command) error {
@@ -190,7 +204,7 @@ func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (be
 			ExitCode: cli.ExitValidation,
 		}
 	}
-	exportData, err := runBeadsExport(ctx, workspace, bdPath)
+	exportData, readonly, err := runBeadsExport(ctx, workspace, bdPath)
 	if err != nil {
 		return beadsImportRequest{}, err
 	}
@@ -200,7 +214,11 @@ func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (be
 	}
 	comments := make(map[string][]beadsComment, len(issues))
 	for _, issue := range issues {
-		data, err := runBD(ctx, workspace, bdPath, "comments", issue.ID, "--json")
+		args := []string{"comments", issue.ID, "--json"}
+		if readonly {
+			args = append(args, "--readonly")
+		}
+		data, err := runBD(ctx, workspace, bdPath, args...)
 		if err != nil {
 			return beadsImportRequest{}, err
 		}
@@ -213,16 +231,25 @@ func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (be
 	return buildBeadsImportRequest(bytes.NewReader(exportData), comments, actor)
 }
 
-func runBeadsExport(ctx context.Context, workspace, bdPath string) ([]byte, error) {
-	out, err := runBD(ctx, workspace, bdPath, "export", "--no-memories")
-	if err == nil {
-		return out, nil
+// runBeadsExport exports the workspace without letting bd change it, dropping
+// only the flags an older bd does not recognize. It reports whether bd accepted
+// --readonly. Flags follow the subcommand because an older bd given an unknown
+// flag first can report an unknown command instead.
+func runBeadsExport(ctx context.Context, workspace, bdPath string) (data []byte, readonly bool, err error) {
+	flags := []string{"--readonly", "--no-memories"}
+	for {
+		data, err = runBD(ctx, workspace, bdPath, append([]string{"export"}, flags...)...)
+		rejected := slices.IndexFunc(flags, func(flag string) bool { return isUnknownBDFlag(err, flag) })
+		if rejected < 0 {
+			return data, slices.Contains(flags, "--readonly"), err
+		}
+		flags = slices.Delete(flags, rejected, rejected+1)
 	}
+}
+
+func isUnknownBDFlag(err error, flag string) bool {
 	var commandErr *bdCommandError
-	if !errors.As(err, &commandErr) || !strings.Contains(commandErr.stderr, "unknown flag: --no-memories") {
-		return nil, err
-	}
-	return runBD(ctx, workspace, bdPath, "export")
+	return errors.As(err, &commandErr) && strings.Contains(commandErr.stderr, "unknown flag: "+flag)
 }
 
 type bdCommandError struct {
@@ -306,8 +333,10 @@ func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64, skip
 	if skipped > 0 {
 		format += label + strconv.Itoa(skipped)
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...)
-	return err
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...); err != nil {
+		return err
+	}
+	return cli.PrintSkippedImportParents(cmd.OutOrStdout(), summary.Items)
 }
 
 // withSkippedExternalDependencies adds a non-zero skip count to the import response.
@@ -364,20 +393,30 @@ func parseBeadsCommentsJSON(r io.Reader) ([]beadsComment, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	if data[0] == '[' {
-		var comments []beadsComment
-		if err := json.Unmarshal(data, &comments); err != nil {
+	list := jsontext.Value(data)
+	if list.Kind() == '{' {
+		// bd wraps the list in "data" when BD_JSON_ENVELOPE=1.
+		var wrapped struct {
+			Data     jsontext.Value `json:"data"`
+			Comments jsontext.Value `json:"comments"`
+		}
+		if err := json.Unmarshal(data, &wrapped); err != nil {
 			return nil, fmt.Errorf("decode beads comments: %w", err)
 		}
-		return comments, nil
+		list = wrapped.Data
+		if list == nil {
+			list = wrapped.Comments
+		}
+		if list == nil {
+			return nil, errors.New(`decode beads comments: response has no "data" or "comments" list`)
+		}
 	}
-	var wrapped struct {
-		Comments []beadsComment `json:"comments"`
-	}
-	if err := json.Unmarshal(data, &wrapped); err != nil {
+	// Older bd versions print null for an issue without comments.
+	var comments []beadsComment
+	if err := json.Unmarshal(list, &comments); err != nil {
 		return nil, fmt.Errorf("decode beads comments: %w", err)
 	}
-	return wrapped.Comments, nil
+	return comments, nil
 }
 
 func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, actor string) (beadsImportRequest, error) {
@@ -432,8 +471,10 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		}
 		item := beadsImportIssueInput{
 			ExternalID:   b.ID,
+			ScheduledOn:  beadsDate(b.DeferUntil),
+			DeadlineOn:   beadsDate(b.DueAt),
 			Title:        b.Title,
-			Body:         strings.TrimRight(b.Description, "\n") + beadsFooter(b, commentCount),
+			Body:         beadsBody(b, commentCount),
 			Author:       author,
 			Owner:        cli.OptionalString(strings.TrimSpace(b.Assignee)),
 			Priority:     mapBeadsPriority(b.Priority),
@@ -531,6 +572,30 @@ func mapBeadsStatus(raw string) string {
 	}
 }
 
+func beadsBody(b beadsIssue, commentCount int) string {
+	var body strings.Builder
+	description := strings.TrimRight(b.Description, "\n")
+	body.WriteString(description)
+	for _, section := range []struct{ heading, text string }{
+		{"Design", b.Design},
+		{"Acceptance criteria", b.AcceptanceCriteria},
+		{"Notes", b.Notes},
+	} {
+		if strings.TrimSpace(section.text) == "" {
+			continue
+		}
+		if body.Len() > 0 {
+			body.WriteString("\n\n")
+		}
+		fmt.Fprintf(&body, "## %s\n\n%s", section.heading, strings.TrimRight(section.text, "\r\n"))
+	}
+	if body.Len() > len(description) {
+		body.WriteString("\n")
+	}
+	body.WriteString(beadsFooter(b, commentCount))
+	return body.String()
+}
+
 func beadsFooter(b beadsIssue, commentCount int) string {
 	labels, err := json.Marshal(b.Labels)
 	if err != nil {
@@ -540,7 +605,7 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 	if b.ClosedAt != nil {
 		closedAt = b.ClosedAt.Format(time.RFC3339Nano)
 	}
-	return fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
+	footer := fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
 		b.ID,
 		b.IssueType,
 		string(labels),
@@ -550,6 +615,17 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 		b.CloseReason,
 		commentCount,
 	)
+	if ref := strings.TrimSpace(b.ExternalRef); ref != "" {
+		footer += "beads_external_ref: " + ref + "\n"
+	}
+	return footer
+}
+
+func beadsDate(date *time.Time) string {
+	if date == nil {
+		return ""
+	}
+	return date.UTC().Format(time.RFC3339Nano)
 }
 
 // mapBeadsPriority maps the beads priority integer (0-N) to a kata

@@ -1,7 +1,7 @@
 ---
 title: Remote daemon
 description: Serve Kata to trusted private-network clients with explicit authentication and transport settings.
-last_edited: 2026-12-24
+last_edited: 2026-12-29
 ---
 
 # Remote daemon
@@ -67,6 +67,29 @@ an execution trace, capture `/debug/pprof/trace?seconds=5` and open it with
 `go tool trace`.
 
 ## Client setup
+
+### Named HTTPS remote
+
+For a named HTTPS daemon, save the server certificate or private CA bundle
+from your administrator as `daemon.pem`. With `jq`, you can load the PEM
+and configure the entry without putting a token in shell history.
+
+```sh
+jq -n --rawfile certificate daemon.pem \
+  '{version: 1, name: "team", url: "https://kata.example.test",
+    certificate: $certificate, token_env: "EXAMPLE_TOKEN"}' |
+  kata daemon remote configure
+kata daemon remote list
+kata --daemon team health
+```
+
+Set `EXAMPLE_TOKEN` in the client's environment before connecting. For
+short-lived tokens, replace `token_env` with a
+[`credential_provider` argument array](../reference/configuration.md#renewable-daemon-tokens).
+Use [`kata daemon remote select team`](../reference/cli.md#manage-named-remotes)
+to make this entry the default for the CLI, TUI and `kata mcp serve`.
+
+### Temporary URL override
 
 Point your CLI clients at the remote daemon:
 
@@ -156,6 +179,10 @@ never automatically converted or removed.
 
 ## Browser access
 
+By default, even with a shared token, anyone logged in to the daemon host can
+open Kata at its [loopback address](../guide/web-ui.md#browser-authority-and-deployment)
+without the token.
+
 Running `kata ui` with no arguments opens a selected local profile directly;
 otherwise, it starts or discovers the local browser gateway and does not use
 `KATA_SERVER`. When `active_daemon` is configured, the gateway selects it
@@ -178,6 +205,9 @@ different API origin, and do not infer the public origin from forwarded headers.
 When that browser listener is also a configured trusted-proxy listener, Kata
 exchanges the proxy-asserted actor for a browser session automatically instead
 of asking for a daemon token.
+
+If the proxy serves only your own computer, see
+[Use a local hostname](../guide/web-ui.md#use-a-local-hostname) to skip the token.
 
 If the shared TCP listener binds a wildcard address while clients use an
 intentional backend hostname (for example, a container-network alias), add that

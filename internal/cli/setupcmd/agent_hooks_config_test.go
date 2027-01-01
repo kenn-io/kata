@@ -434,6 +434,33 @@ func TestAgentHooksClassifyKitCodexPowerShellRegistrationOnWindows(t *testing.T)
 	require.Equal(t, contractHook, classifyAgentHookHandlerForGOOS(agenthook.AgentCodex, handler, "windows"))
 }
 
+func TestAgentHooksClassifyKitSingleCommandRegistrationsOnWindows(t *testing.T) {
+	const executable = `C:\Users\Ann O'Brien\kata.exe`
+	arguments := func(agent agenthook.Agent) []any {
+		return []any{"agent-hook", "contract", string(agent), "--source", legacyAgentContractHookSource}
+	}
+	for _, agent := range []agenthook.Agent{agenthook.AgentGemini, agenthook.AgentCursor} {
+		command := `& 'C:\Users\Ann O''Brien\kata.exe'`
+		for _, argument := range arguments(agent) {
+			command += " " + argument.(string)
+		}
+		handler := map[string]any{"type": "command", "command": command}
+		require.Equal(t, contractHook, classifyAgentHookHandlerForGOOS(agent, handler, "windows"), agent)
+		name, err := agentHookCommandExecutable(command, "windows", true)
+		require.NoError(t, err)
+		require.Equal(t, executable, name)
+		entry := agentHookEntry{Kind: contractHook, Fields: handler, Command: command}
+		platform, powershell := agentHookCommandForPlatform(agent, entry, "windows")
+		require.Equal(t, command, platform)
+		require.True(t, powershell, agent)
+		// Another program after the call operator is not Kata's.
+		handler["command"] = command + "; notify"
+		require.Empty(t, classifyAgentHookHandlerForGOOS(agent, handler, "windows"), agent)
+	}
+	handler := map[string]any{"type": "command", "command": executable, "args": arguments(agenthook.AgentQwen)}
+	require.Equal(t, contractHook, classifyAgentHookHandlerForGOOS(agenthook.AgentQwen, handler, "windows"))
+}
+
 func TestAgentHookEntryRecognizesPairedPowerShellOwnershipOnWindows(t *testing.T) {
 	commands, err := agenthook.BuildCommand(`C:\Program Files\O'Brien\kata.exe`, "agent-hook", "contract", "claude", "--source", legacyAgentContractHookSource)
 	require.NoError(t, err)

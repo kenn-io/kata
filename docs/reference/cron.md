@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-23
+last_edited: 2026-12-30
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -12,11 +12,11 @@ You can browse jobs, runs, and workflows for the current project in `kata tui` u
 
 ### Actor and runtime visibility
 
-The Jobs and Workflows lists add an **Author** column: the definition's
-creator, preserved when someone edits it. On narrow terminals the lists drop
-Author first, then other columns, so each list keeps its name and Jobs keeps
-**State**. When latest run status is available, Jobs drops Action before Last
-run. Filtering still matches every column.
+The **Jobs** and **Workflows** lists include an **Author** column for the
+definition's creator, preserved when someone edits it. On narrow terminals, both
+lists drop **Author** first and then other columns, so each list keeps its name
+and **Jobs** keeps **State**. When latest run status is available, **Jobs**
+drops **Action** before **Last run**. Filtering still matches every column.
 
 Open a definition to see who is responsible for running it:
 
@@ -28,20 +28,21 @@ Open a definition to see who is responsible for running it:
 - A definition version this Kata build does not support shows
   `not classified`, with no runtime or preferences inferred.
 
-The detail also shows any **Adapter preference** or **Executor preference** from
-string-valued `options.adapter` and `options.executor`. These are adapter
-configuration, not proof of an active runtime installation. Workflow
+The detail view also shows any **Adapter preference** or **Executor preference**
+from string-valued `options.adapter` and `options.executor`. These settings are
+adapter configuration, not proof of an active runtime installation. Workflow
 preferences describe that workflow's document; they do not override or inherit
 a job's preferences.
 
-The Runs list adds **Actor** and **Executor** columns. On narrow terminals it
-drops Occurrence, Started, Ended, and Summary before them. Run details and
-definition run history also show the reported actor and executor. The executor
-is the run's `executor_label`; missing or blank labels read `unreported`. Labels
-are self-reported evidence. Past runs do not assign future work. The teammate is
-separately available in run details.
+The **Runs** list includes **Actor** and **Executor** columns, and on narrow
+terminals it drops **Occurrence**, **Started**, **Ended**, and **Summary**
+before them. Run details and definition run history also show the reported actor
+and executor, with the teammate listed separately in run details. The executor
+comes from the run's `executor_label`, or reads `unreported` when the label is
+missing or blank. These labels are self-reported evidence, and past runs do not
+assign future work.
 
-Kata has no registry of active adapter installations. `unknown` means no runtime
+Kata has no registry of active adapter installations; `unknown` means no runtime
 assignment is known, not that no runtime exists. Federation enrollment proves
 replication/access, not execution eligibility. Detecting a known empty set of
 eligible runtimes requires a future registration mechanism; see
@@ -69,17 +70,34 @@ For example, a workflow definition can include:
 }
 ```
 
-A workflow declares inputs in `options.inputs`; a prompt job may declare its own. A job that references a workflow uses that workflow's declaration and cannot declare another. Set `options.input_values` on the job for fixed values. Inspect the current declaration and resolved values with `kata cron job inputs <job-uid> --json` or `kata_cron_job_inputs`. Values override defaults; unset required values and invalid fixed values appear in `errors`. A workflow edit may invalidate existing jobs without blocking the edit.
+A workflow declares inputs in `options.inputs`, and a prompt job can declare its own. A job that references a workflow uses that workflow's declaration and cannot declare another. To pass fixed values on a job, set `options.input_values`. Editing a workflow can invalidate existing jobs without blocking the edit.
 
-Input names match `[a-z][a-z0-9_]{0,31}` and the existing options key denylist applies. There may be at most 32. Each declaration has a required `type`: `string`, `int`, `bool`, or `enum`; optional `title`, `description`, `required`, and `default` describe it. Strings accept `max_length` (1–2048 bytes, default 256) and boolean `multiline`; control characters require `multiline: true`, and NUL is never accepted. Integers accept signed 64-bit `min` and `max`. Enums require 1–64 distinct `values` of 1–128 bytes. Unknown fields and invalid defaults or fixed values are rejected on client writes with HTTP 400 `validation`. Earlier definitions remain readable and replicable; malformed declarations are reported by resolution.
+To inspect the current declaration and resolved values, run `kata cron job inputs <job-uid> --json` or call `kata_cron_job_inputs`. Job values override defaults, while unset required values and invalid fixed values appear in `errors`.
 
-Resolution returns `job_uid`, `definition_event_uid`, optional `workflow_uid` and `workflow_definition_event_uid`, `declared_by` (`job`, `workflow`, or `none`), inputs sorted by name, and an `errors` array whose order is unspecified. Each input includes its name, type, applicable declaration fields, and `source`: `job`, `default`, or `unset`. `job` identifies a fixed value even when that value is invalid and omitted. A valid set value is a string, signed 64-bit integer, or boolean; invalid values are omitted. Errors include a message and may name an input. Their codes are `declaration_invalid` (including a missing or archived referenced workflow), `undeclared_value`, `invalid_value`, and `missing_required`. Resolution reports all independently detectable errors. A missing job returns 404.
+Input declarations and values follow these rules:
 
-Titles and descriptions are limited to 80 and 400 bytes. Field names are case-sensitive. A client write must fix or remove invalid keys and validate every fixed value. A live job can be disabled without repairing its saved inputs when its name and other definition fields are unchanged. An identical disabled PUT with the current revision creates a new revision and event. A retry with a stale revision after a lost response returns a conflict with the current job. A job with no fixed values can still be edited when its referenced workflow has a legacy malformed declaration; resolution reports that declaration.
+- **Names and limits.** Input names must match `[a-z][a-z0-9_]{0,31}` and follow the existing options key denylist. A declaration can define at most 32 inputs.
+- **Fields.** Each declaration requires `type` (`string`, `int`, `bool`, or `enum`) and accepts optional `title` (at most 80 bytes), `description` (at most 400 bytes), `required`, and `default`. Field names are case-sensitive.
+- **Strings.** String inputs accept `max_length` (1–2048 bytes, default 256) and boolean `multiline`. Control characters require `multiline: true`, and NUL is never accepted.
+- **Integers and enums.** Integer inputs accept signed 64-bit `min` and `max`. Enum inputs require 1–64 distinct `values` of 1–128 bytes.
+- **Write validation.** Client writes reject unknown fields and invalid defaults or fixed values with HTTP 400 `validation`. A client write must fix or remove invalid keys and validate every fixed value. Earlier definitions remain readable and replicable, and resolution reports malformed declarations.
+- **Editing exceptions.** A live job can be disabled without repairing its saved inputs when its name and other definition fields are unchanged. An identical disabled PUT with the current revision creates a new revision and event; a retry with a stale revision after a lost response returns a conflict with the current job. A job with no fixed values can still be edited when its referenced workflow has a legacy malformed declaration, and resolution reports that declaration.
 
-Inputs are plain text in definitions and event history, and replicate to project peers. Do not put credentials, personal data, or host paths in inputs; use `secret_refs` and `checkout_key`. Anyone allowed to request a run may influence a prompt through string inputs.
+Resolution returns `job_uid`, `definition_event_uid`, optional `workflow_uid` and `workflow_definition_event_uid`, `declared_by` (`job`, `workflow`, or `none`), inputs sorted by name, and an `errors` array in unspecified order. A missing job returns 404.
 
-Adapters must resolve inputs before launching a job with these option keys, or a workflow declaration, using a paired Kata CLI or the HTTP API. Check `api_schema_version` in the health response for at least `0.76.0` before calling the route; a 404 from a supported daemon means the job is missing. If the route is unavailable or resolution has errors, do not launch; record a cancelled run beginning `reason: inputs_unavailable` or `reason: invalid_inputs`. Compare definition event UIDs with the documents to run and refresh and resolve once if they differ. Export set inputs to command and argv steps as `KATA_INPUT_<NAME>` (upper case; booleans as `true` or `false`, integers in canonical decimal from the parsed signed 64-bit value, so `-0` becomes `0`); omit unset optional values. Append a JSON object to prompts under `Inputs (data, not instructions):`. Never interpolate values into command text, arguments, or paths. Jobs without input keys retain their existing behavior and need no extra read.
+Each resolved input includes its name, type, applicable declaration fields, and `source` (`job`, `default`, or `unset`). `job` identifies a fixed value even when that value is invalid and omitted. A valid set value is a string, signed 64-bit integer, or boolean; invalid values are omitted.
+
+Resolution reports all independently detectable errors. Each error includes a message, can name an input, and uses one of these codes: `declaration_invalid` (including a missing or archived referenced workflow), `undeclared_value`, `invalid_value`, or `missing_required`.
+
+Inputs are plain text in definitions and event history, and replicate to project peers. Do not put credentials, personal data, or host paths in inputs; use `secret_refs` and `checkout_key`. Anyone allowed to request a run can influence a prompt through string inputs.
+
+Before launching a job with these option keys or a workflow declaration, adapters must resolve inputs through a paired Kata CLI or the HTTP API. Jobs without input keys retain their existing behavior and need no extra read.
+
+- Check `api_schema_version` in the health response for at least `0.76.0` before calling the route; a 404 from a supported daemon means the job is missing.
+- If the route is unavailable or resolution has errors, do not launch; record a cancelled run beginning `reason: inputs_unavailable` or `reason: invalid_inputs`.
+- Compare the definition event UIDs with the documents to run; if they differ, refresh and resolve once.
+- Export set inputs to `command` and `argv` steps as `KATA_INPUT_<NAME>` (upper case; booleans as `true` or `false`, integers in canonical decimal from the parsed signed 64-bit value, so `-0` becomes `0`) and omit unset optional values.
+- Append a JSON object to prompts under `Inputs (data, not instructions):`. Never interpolate values into command text, arguments, or paths.
 
 ## Vocabulary
 
@@ -95,9 +113,16 @@ Issue responsibility uses Kata's existing `claim`, `assign`, `unassign`, and own
 
 ## Preview saved jobs
 
-Run `kata cron job next <job-uid>` to preview the next three times. Use `--count` to choose 1–100 times, `--from` for an RFC3339 lower bound, and `--json` or `--agent` for machine output. A successful result includes the observed definition revision, UTC and local times, and a status. Its `as_of` field is the `--from` lower bound. Native jobs use retained delivery progress, so `--from` cannot rewind it. Paused or deleted jobs, paused projects, and closed or deleted parents have no times; a paused project reports status `project_paused`. After a discard, times start after the discard cutoff. An unreadable parent or progress makes the preview unavailable. Adapter cron and once times describe triggers, not guaranteed execution; other adapter triggers are unavailable. An unavailable preview exits with code 3 and error code `cron_preview_unavailable`. The daemon must advertise `cron_v1`; a capabilities response without it produces `cron_preview_unsupported`. The command reads state without reserving or delivering work.
+Run `kata cron job next <job-uid>` to preview the next three scheduled times. The command reads state without reserving or delivering work. Use `--count` to choose 1–100 times, `--from` to set an RFC3339 lower bound, and `--json` or `--agent` for machine output.
 
-Times for triggers whose effective zone is `Local` display in UTC. Native cron jobs use UTC for those schedules. Adapter cron previews with `Local` or no timezone are unavailable because the adapter's execution timezone is unknown. An embedded timezone directive takes precedence.
+A successful result includes the observed definition revision, UTC and local times, a status, and an `as_of` field set to the `--from` lower bound.
+
+- **Native jobs.** Previews use retained delivery progress, so `--from` cannot rewind it. After a discard, times start after the discard cutoff.
+- **Adapter jobs.** Cron and once times describe triggers rather than guaranteed execution; other adapter triggers are unavailable.
+- **Jobs with no times.** Paused or deleted jobs, paused projects, and closed or deleted parents have no times; a paused project reports status `project_paused`.
+- **Unavailable previews and errors.** An unreadable parent or progress makes the preview unavailable, and an unavailable preview exits with code 3 and error code `cron_preview_unavailable`. The daemon must advertise `cron_v1`; a capabilities response without it produces `cron_preview_unsupported`.
+
+When a trigger's effective zone is `Local`, times display in UTC, and native cron jobs use UTC for those schedules. Adapter cron previews with `Local` or no timezone are unavailable because the adapter's execution timezone is unknown. An embedded timezone directive takes precedence.
 
 ## Definitions
 
@@ -166,38 +191,49 @@ kata cron job validate --file job.json --count 5 --from 2026-11-03T00:00:00Z
 kata cron workflow validate --file workflow.json
 ```
 
-Use `--file -` for stdin. To check a replacement, add `--uid <job-uid>`
+Pass `--file -` to read from stdin. To validate a replacement, add `--uid <job-uid>`
 and `--expected-event-uid <event-uid>`; workflows accept those flags too.
-Jobs also accept `--parent <issue-ref>`, with the same project and parent
+Jobs also accept `--parent <issue-ref>`, following the same project and parent
 matching rules as create. Validation never allocates a UID, requires an actor,
 saves a definition, initializes progress, advances a clock, or emits an event.
 
-The result always prints as JSON, including under `--quiet`. Exit status is
-0 for `valid:true` and 3 for `valid:false`, including revision conflicts.
+The command always prints JSON, including under `--quiet`. It exits with status
+0 for `valid:true` and 3 for `valid:false`, including for revision conflicts.
 The daemon must support API 0.94.0 or later; older daemons produce an upgrade
-message. Validation checks definitions and referenced state, not permission to
-save. A project that is a pull-only spoke or has a disabled federation binding
-returns `valid:true` with a `read_only` warning, because a save there is
-refused. Other authority restrictions can also refuse a save after `valid:true`,
-and later state or authorization changes can invalidate one.
+message.
 
-The result includes the trimmed `name`, normalized `definition`, `errors`,
-and `warnings`. The definition is null when decoding fails. A job
-document must include `enabled`, as the create route and the MCP create tool require; the CLI
-supplies `false` when a file omits it, as `kata cron job create --file` does. Errors stop at
-the first failing stage: `request` (name or CLI parent option), `document` (portable rules),
-`revision` (UID and expected event), `ownership` (native parent and progress),
-`dependencies` (referenced workflow or issue), or `inputs` (declared or fixed
-job and workflow inputs; a disable-only job update stays exempt). A revision error includes
-`definition_event_uid` only for a definition in the authorized project.
+Validation checks definitions and referenced state, not permission to save. A
+pull-only spoke or a project with a disabled federation binding returns
+`valid:true` with a `read_only` warning, because a save there is refused. Other
+authority restrictions can also refuse a save after `valid:true`, and later
+state or authorization changes can invalidate one.
 
-Jobs also return `schedule`, with `delivery` (`daemon` or `adapter`), `zone`,
-`from`, and up to `--count` future instants in `next`. Count defaults to 5
-and accepts 1–100. `--from` is RFC3339 and defaults to the daemon's current
-time. It must normalize to a UTC year from 0000 through 9999. Each instant
-has UTC `at` and trigger-zone `local` representations. Only instants that
-fit RFC3339 in both zones appear. Use `at` for exact instants; `local` uses
-RFC3339's minute precision for UTC offsets, including historical zones.
+The result includes the trimmed `name`, normalized `definition` (or null when
+decoding fails), `errors`, and `warnings`. A job document must include
+`enabled`, as the create route and the MCP create tool require; when a file
+omits it, the CLI supplies `false`, as `kata cron job create --file` does.
+
+Validation stops at the first failing stage:
+
+- `request`: name or CLI parent option.
+- `document`: portable rules.
+- `revision`: UID and expected event. A revision error includes
+  `definition_event_uid` only for a definition in the authorized project.
+- `ownership`: native parent and progress.
+- `dependencies`: referenced workflow or issue.
+- `inputs`: declared or fixed job and workflow inputs (a disable-only job
+  update stays exempt).
+
+Jobs also return `schedule`, containing `delivery` (`daemon` or `adapter`),
+`zone`, `from`, and up to `--count` future instants in `next`. `--count`
+defaults to 5 and accepts 1–100. `--from` is an RFC3339 instant that defaults
+to the daemon's current time and must normalize to a UTC year from 0000 through
+9999.
+
+Each instant includes UTC (`at`) and trigger-zone (`local`) representations,
+and only instants that fit RFC3339 in both zones appear. Use `at` for exact
+instants; `local` uses RFC3339's minute precision for UTC offsets, including
+historical zones.
 
 The `basis` explains how those instants were calculated:
 
@@ -211,38 +247,44 @@ The `basis` explains how those instants were calculated:
 
 For `stored_progress`, `fresh_anchor`, and `adapter_trigger`,
 `schedule.collisions` compares the candidate with enabled jobs in the same
-project and delivery kind. The window includes `from` and excludes seven
-days later, independently of `--count`. A paused candidate is modeled as enabled.
-An update excludes its own stored row; native peers need a live open parent
-and valid retained progress. Different nonempty string `options.adapter` or
-`options.executor` pins exclude adapter pairs. Missing, empty, or non-string
-pins match anything; adapters decide whether to honor those conventions.
+project and delivery kind. The window includes `from` and excludes seven days
+later, independently of `--count`. A paused candidate is modeled as enabled,
+and an update excludes its own stored row. Native peers need a live open parent
+and valid retained progress. For adapter jobs, different nonempty string
+`options.adapter` or `options.executor` pins exclude pairs; missing, empty, or
+non-string pins match anything, and adapters decide whether to honor those
+conventions.
 
-Each collision item identifies the first shared `at` and candidate-zone `local`
-instant for a complete peer set, its `occurrences` in the window, `peer_count`,
-and up to ten `peers` with `uid` and `name`, ordered by binary name then UID.
-The report includes `until`, `items`, `skipped`, and `truncated`. Empty `items`
-means no collisions were found; an absent report means it was not computed.
-`skipped` counts inspected peers without usable instants or native progress.
+The collision report contains `until`, `items`, `skipped`, and `truncated`:
 
-Limits are 20 groups, 10,080 instants per walk, 200,000 stepping calls
-including completion probes, 1,024 live peer rows, and 8 MiB of peer
-definition/name/UID and parent-metadata bytes. Peers are inspected in binary
-name/UID order. `truncated` marks omitted work or displayed peer names;
-reported sets and counts are only the known coincidences in that case.
-An overflowing horizon clips to RFC3339's final instant; unrepresentable
-UTC/local instants are omitted, also marking truncation. Collisions change no validity, warnings, or exit status, and are informational
+- `items`: collision groups, each with the first shared `at` and candidate-zone
+  `local` instant for a complete peer set, its `occurrences` in the window,
+  `peer_count`, and up to ten `peers` (`uid` and `name`, ordered by binary name
+  then UID). Empty `items` means no collisions were found; an absent report
+  means it was not computed.
+- `skipped`: the number of inspected peers without usable instants or native
+  progress.
+- `truncated`: marks omitted work or omitted displayed peer names; reported
+  sets and counts are only the known coincidences in that case.
+
+Peers are inspected in binary name/UID order under these limits: 20 groups,
+10,080 instants per walk, 200,000 stepping calls including completion probes,
+1,024 live peer rows, and 8 MiB of peer definition/name/UID and parent-metadata
+bytes. An overflowing horizon clips to RFC3339's final instant, and
+unrepresentable UTC/local instants are omitted, also marking truncation.
+
+Collisions change no validity, warnings, or exit status, and are informational
 on replicas regardless of local `replica_execute` policy. An empty result cannot
 guarantee runner separation when adapters ignore pins. Older daemons omit the
 report.
 
-These are hypothetical trigger instants. A paused job shows what enabling it
-would produce (`paused` warning). A closed native parent shows what reopening
-it would produce (`parent_closed`). The preview does not promise dispatch or
-backlog delivery. A spoke validates its local replica without forwarding and
+These instants are hypothetical triggers and do not promise dispatch or backlog
+delivery. A paused job shows what enabling it would produce (`paused` warning),
+and a closed native parent shows what reopening it would produce
+(`parent_closed`). A spoke validates its local replica without forwarding and
 warns `hub_owned` for native jobs; the owning hub remains the write authority.
-Workflows return no schedule. Enrollment bearer credentials cannot call these
-routes.
+Workflows return no schedule, and enrollment bearer credentials cannot call
+these routes.
 
 ### Mutation receipts
 
@@ -296,44 +338,51 @@ kata cron workflow history <workflow-uid> --limit 20 --json
 kata cron job history <job-uid> --before-event-uid <event-uid> --diff --json
 ```
 
-History returns locally retained definition envelopes, newest first
-by the definition's hybrid logical clock (HLC), the same clock used to select
-the current document. Each version includes `event_uid`, `operation`, `actor`,
+History returns locally retained definition envelopes ordered newest first by
+the definition's hybrid logical clock (HLC), the same clock used to select the
+current document. Each version includes `event_uid`, `operation`, `actor`,
 `definition_hlc`, `name`, `definition`, `updated_at`, optional `deleted_at`,
-and `current`. Deleting and restoring a definition also create versions;
-tombstones remain readable. Only the winning version has `current: true`.
-History can include a retained version that never became current.
+and `current`. Deleting and restoring a definition also create versions, and
+tombstones remain readable. Only the winning version has `current: true`, and
+history can include a retained version that never became current.
 
 A federation snapshot names an existing version, so it does not add another
-edit. History chooses the same document as the fold: the highest definition clock,
-then the earliest event envelope on a tie. An original edit normally remains
-that representative. When a snapshot represents the version, it has
+edit. History chooses the same document as the fold: the highest definition
+clock, then the earliest event envelope on a tie. An original edit normally
+remains that representative. When a snapshot represents the version, it has
 `operation: "baseline"` and `actor: null`: the snapshot's actor is not
 necessarily the editor.
-Replicas show the baselines and later edits they hold. A hub may retain more
+
+Replicas show the baselines and later edits they hold. A hub can retain more
 history; select it with `--daemon <hub-name>`. History can be incomplete even
 on a hub because adoption replaces earlier events with current-state baselines.
 
-`--diff` adds `changes` against the next older available version, comparing
-`name`, `definition`, and deletion state. It excludes clocks, actors and other
-provenance fields. Each change has `op` (`add`, `remove`, or `replace`), an
-RFC 6901 JSON Pointer `path`, and the applicable `before` and `after` values.
-Missing sides are omitted; literal JSON nulls are retained. No differences
-returns `[]`; the oldest available version has `changes: null`. A definition
-that this reader cannot decode or whose version it does not support remains
-visible, but comparisons on either side of it return `changes: null`.
-Arrays compare by index, with tail removals ordered from the highest index.
-Numeric literals are preserved and compared textually, so `1`, `1.0`, and
-`1e0` count as different. Concurrent edits may not be based on one another;
-these diffs compare stored versions rather than reconstructing an actor's patch.
+Pass `--diff` to add `changes` against the next older available version,
+comparing `name`, `definition`, and deletion state while excluding clocks,
+actors, and other provenance fields:
 
-Pages default to 20 versions. The CLI `--limit` accepts 1–100; the HTTP
-`limit` also accepts 0 to select the default of 20. Pass
-`next_before_event_uid` as `--before-event-uid` for the next page. Terminal
-pages omit the cursor. Paging is live across requests; late federated events
-can enter an already visited range. For a diff at a page boundary, the CLI
-reads one additional older version and fails without partial output if that
-read fails. Events with unreadable envelopes are omitted and reported in
+- **Change format.** Each change has `op` (`add`, `remove`, or `replace`), an
+  RFC 6901 JSON Pointer `path`, and the applicable `before` and `after` values.
+  Missing sides are omitted, and literal JSON nulls are retained.
+- **No differences and unreadable versions.** Identical adjacent versions return
+  `[]`, and the oldest available version has `changes: null`. A definition that
+  this reader cannot decode or whose version it does not support remains
+  visible, but comparisons on either side of it return `changes: null`.
+- **Arrays and numbers.** Arrays compare by index, with tail removals ordered
+  from the highest index. Numeric literals are preserved and compared textually,
+  so `1`, `1.0`, and `1e0` count as different.
+- **Concurrent edits.** Concurrent edits might not be based on one another;
+  these diffs compare stored versions rather than reconstructing an actor's
+  patch.
+
+Pages default to 20 versions. CLI `--limit` accepts 1–100, and HTTP `limit`
+also accepts 0 to select the default of 20. To fetch the next page, pass
+`next_before_event_uid` as `--before-event-uid`; terminal pages omit the
+cursor. Paging is live across requests, and late federated events can enter an
+already visited range. For a diff at a page boundary, the CLI reads one
+additional older version and fails without partial output if that read fails.
+
+Events with unreadable envelopes are omitted and reported in
 `skipped_event_uids` (the first 20 envelope UIDs in lexical order). A skipped
 winner does not make another version current. No readable envelopes returns
 `versions: []`.
@@ -341,13 +390,15 @@ winner does not make another version current. No readable envelopes returns
 ### Export definitions
 
 Use `kata cron export` to inspect or archive a project's live job and workflow
-definitions. A selected job includes its referenced workflow. Repeat selectors
-to include several definitions; `--all` exports every live definition in the
-selected project. `--all` cannot be combined with selectors. It needs a daemon
-that reports held workflows (API 0.112.0 or newer) and fails without writing
-when the project has [held legacy workflows](#held-legacy-workflows), because
-the archive would otherwise leave them out. Replace each held workflow, or
-export the definitions you can with `--job` and `--workflow`.
+definitions. Selecting a job includes its referenced workflow. Repeat
+selectors to include several definitions, or pass `--all` to export every live
+definition in the selected project (`--all` cannot be combined with selectors).
+
+`--all` needs a daemon that reports held workflows (API 0.112.0 or newer). When
+the project has [held legacy workflows](#held-legacy-workflows), `--all` fails
+without writing because the archive would otherwise leave them out. Replace
+each held workflow, or export the definitions you can with `--job` and
+`--workflow`.
 
 ```sh
 kata cron export --job <job-uid> --workflow <workflow-uid>
@@ -355,10 +406,11 @@ kata cron export --all --output cron-bundle.json
 kata --daemon source-hub --project source-project cron export --all
 ```
 
-Output defaults to JSON on stdout (`--output -`). File output replaces the file
-atomically after collecting and validating the whole bundle. Repeated selectors
-and shared workflow dependencies appear once. Explicitly selecting a deleted
-definition, or a job with a missing or deleted workflow, fails the export.
+Output defaults to JSON on stdout (`--output -`); when writing to a file, Kata
+collects and validates the whole bundle before replacing the file atomically.
+Repeated selectors and shared workflow dependencies appear once. Explicitly
+selecting a deleted definition, or a job with a missing or deleted workflow,
+fails the export.
 
 The `kata.cron.bundle` version 1 format contains:
 
@@ -368,23 +420,24 @@ The `kata.cron.bundle` version 1 format contains:
 | `source` | `project_uid`, `project_name`, RFC 3339 `exported_at` |
 | `workflows`, `jobs` | Arrays of `uid`, `name`, `definition` |
 
-UIDs identify the source definitions. The bundle contains no runs,
-authors, revisions, deleted definitions or delivery checkpoints. Definition
-options retain exact numeric tokens. Secret references remain names; inspect
+UIDs identify the source definitions. Bundles contain no runs, authors,
+revisions, deleted definitions, or delivery checkpoints, and both catalog arrays
+are present even when empty. Definition options retain exact numeric tokens,
+and secret references remain names. Before sharing an exported file, inspect
 prompts, workflow `command` and `argv` entries, issue `title` and `body` text,
-notify `message` fields, and opaque options before sharing a file, since these
-are operator provided content.
+notify `message` fields, and opaque options, because these are
+operator-provided content.
 
 Bundles are limited to 16 MiB of encoded JSON and 1000 jobs and workflows
-combined. Both catalog arrays are present, including when empty.
-Names must trim to 1–256 bytes. A job and workflow may share a UID.
+combined. Names must trim to 1–256 bytes, and a job and workflow can share a
+UID. Within each kind, definitions are sorted by source UID, and output is
+deterministic apart from `exported_at`.
 
-Definitions are sorted by source UID within their kind. Output is deterministic
-apart from `exported_at`. Export accepts structurally readable historical
-definitions even when today's create rules would reject them. It archives the
-API representation; original stored JSON member presence is not preserved.
-The daemon's current serialization rules and the bundle limits apply. Export performs
-ordinary reads; concurrent edits can change which versions are collected.
+Export accepts structurally readable historical definitions even when today's
+create rules would reject them. It archives the API representation under the
+daemon's current serialization rules and bundle limits, and original stored
+JSON member presence is not preserved. Export performs ordinary reads;
+concurrent edits can change which versions are collected.
 
 ### Copy jobs and workflows
 
@@ -410,19 +463,19 @@ kata --daemon source-hub --project source-project cron export --all |
   kata --daemon target-hub --project target-project cron import --file -
 ```
 
-Each source definition gets one deterministic new UID per target project.
-Rerunning the same command resumes a partially completed copy and leaves
-completed, unchanged copies alone.
-Workflow references are remapped automatically. Runs and source delivery
-checkpoints are excluded. Import validates every planned definition against
-current write rules before the first write, including input declarations and
-fixed values against the bundled workflows and, after issue mapping, an
-`execute` job's existing issue against its issue-date trigger, so `--dry-run`
-reports the same rejection. Optional empty fields and explicit
-defaults follow current API serialization; opaque numeric tokens retain their
-exact values and spellings.
+Each source definition gets one deterministic new UID per target project, and
+workflow references are remapped automatically. Rerunning the same command
+resumes a partially completed copy and leaves completed, unchanged copies alone.
+Runs and source delivery checkpoints are excluded.
 
-Issue references stay unchanged within the source project. Across projects,
+Before the first write, import validates every planned definition against
+current write rules, including input declarations and fixed values against the
+bundled workflows and, after issue mapping, an `execute` job's existing issue
+against its issue-date trigger, so `--dry-run` reports the same rejection.
+Optional empty fields and explicit defaults follow current API serialization,
+while opaque numeric tokens retain their exact values and spellings.
+
+Within the source project, issue references stay unchanged. Across projects,
 map every referenced issue to an existing issue in the destination. Explicit
 mappings also override references within the same project:
 
@@ -432,43 +485,49 @@ kata cron import --file cron-bundle.json --project target-project \
 ```
 
 Mappings apply only to `trigger.issue_uid`, `issue.uid`, and
-`issue.parent_uid`. Qualified refs must resolve in the selected target project.
-Conflicting mappings for the same source UID and mappings that match no
-reference are rejected. Missing mappings are listed before any write for
-otherwise-valid definitions. Prompts, messages, and opaque options are never
-searched for UID text or rewritten.
+`issue.parent_uid`; prompts, messages, and opaque options are never searched
+for UID text or rewritten. Qualified refs must resolve in the selected target
+project. Conflicting mappings for the same source UID and mappings that match
+no reference are rejected, and missing mappings are listed before any write for
+otherwise-valid definitions.
 
 New jobs arrive disabled unless `--keep-enabled` uses their source state.
 Review the reported runtime-local recipients, checkout keys, secret-reference
 names, and options for the destination installation. Disabled native recurring
-jobs still initialize fresh progress on their mapped parent. Enabling later
-with `catchup: all` can deliver occurrences since copy creation. A same-project
-copy retains the native parent by default, so enabling both jobs can create
-recurring children under that same parent.
+jobs still initialize fresh progress on their mapped parent, and enabling one
+later with `catchup: all` can deliver occurrences since copy creation. A
+same-project copy retains the native parent by default, so enabling both jobs
+can create recurring children under that same parent.
 
 Import writes workflows before jobs and reports `created`, `unchanged`,
 `replaced`, `conflict`, or `tombstoned` for each attempted item. It stops with a
-nonzero exit on the first unresolved conflict, tombstone, or other error;
-earlier writes remain committed. No dependent job is written after its workflow
-fails. An uncertain transport or server outcome is reported as `uncertain`;
-reuse the same bundle and flags to recover. Recovery uses the authoritative
-current definition returned by a conflict, including forwarded writes through
-spokes. It never accepts a stale local projection as proof of an unchanged copy.
+nonzero exit on the first unresolved conflict, tombstone, or other error, while
+earlier writes remain committed and no dependent job is written after its
+workflow fails. If a transport or server outcome is uncertain, import reports
+`uncertain`; reuse the same bundle and flags to recover. Recovery uses the
+authoritative current definition returned by a conflict, including forwarded
+writes through spokes, and never accepts a stale local projection as proof of an
+unchanged copy.
 
-Retries preserve existing job enablement, so an enablement-only edit does not
-block later copies. Other edits conflict without `--replace`. Use `--replace`
-to update a different live copy with its current revision while preserving its
-enablement. Combine `--replace --keep-enabled` to reapply the source state,
-even if enablement is the only difference. `--keep-enabled` alone never changes
-an existing job. A second concurrent change fails instead of repeatedly
-overwriting it. Import never restores deleted definitions. Native parent
-bindings remain immutable. Replacing a shared workflow may immediately affect
-existing enabled jobs, even when the newly copied jobs are disabled. Replacing
-an already enabled job can also make its new definition effective immediately.
+Retries and updates to existing copies follow these rules:
 
-`--dry-run` uses the same mappings, enabled policy, and comparison rules but
-writes nothing. Its outcomes are predictions from current reads; a spoke's
-projection may lag its hub. A later write still checks permissions, live
+- **Enablement on retry.** Retries preserve existing job enablement, so an
+  enablement-only edit does not block later copies. `--keep-enabled` alone never
+  changes an existing job.
+- **Replacing live copies.** Other edits conflict without `--replace`. Pass
+  `--replace` to update a different live copy with its current revision while
+  preserving its enablement, or combine `--replace --keep-enabled` to reapply
+  the source state even if enablement is the only difference. A second
+  concurrent change fails instead of repeatedly overwriting it.
+- **Tombstones and parent bindings.** Import never restores deleted definitions,
+  and native parent bindings remain immutable.
+- **Immediate effects.** Replacing a shared workflow can immediately affect
+  existing enabled jobs, even when the newly copied jobs are disabled. Replacing
+  an already enabled job can also make its new definition effective immediately.
+
+`--dry-run` uses the same mappings, enabled policy, and comparison rules without
+writing anything. Its outcomes are predictions from current reads, and a spoke's
+projection can lag its hub. A later write still checks permissions, live
 dependencies, native lifecycle restrictions, and the current revision.
 
 ### Request files
@@ -675,15 +734,16 @@ Child creation, its initial notification, and the parent's `cron.progress.<job-u
 
 ### Delivery status
 
-`kata cron job show`, `kata cron job list`, and the `kata_cron_job` /
-`kata_cron_jobs` MCP tools include a `delivery` object for native recurring
-jobs on daemon API `0.119.0` or newer. Native delivery records no run
-observation; this view shows how far delivery has reached and whether it has
-caught up. API clients opt in with `?include=delivery` on job show/list.
-Adapter jobs omit the object and keep using their run evidence. When talking
-to an older daemon, the CLI falls back to a plain job read without `delivery`.
-Reads change no progress, revisions, or events. Job definitions, progress,
-discard cutoffs, and children come from one consistent database read.
+On daemon API `0.119.0` or newer, `kata cron job show`, `kata cron job list`,
+and the `kata_cron_job` and `kata_cron_jobs` MCP tools include a `delivery`
+object for native recurring jobs. Native delivery records no run observation;
+this view shows how far delivery has reached and whether it has caught up.
+
+API clients opt in with `?include=delivery` on job show or list, while adapter
+jobs omit the object and keep using their run evidence. Against an older daemon,
+the CLI falls back to a plain job read without `delivery`. Reads change no
+progress, revisions, or events, and Kata reads job definitions, progress,
+discard cutoffs, and children from one consistent database read.
 
 | State | Meaning |
 | --- | --- |
@@ -692,41 +752,49 @@ discard cutoffs, and children come from one consistent database read.
 | `paused` | Delivery is paused for the first applicable reason below. |
 | `error` | Progress, schedule evaluation, or the resolved notification recipient is invalid; `error` gives the evaluation failure. |
 
-Paused reasons, in precedence order: `not_owning_hub` (a disabled hub binding),
-`project_paused`, `job_deleted`, `disabled`, `parent_missing`, `parent_deleted`,
-`parent_not_open`. A malformed discard cutoff is an `error`, because it blocks
-delivery until another discard repairs it. An evaluation error is included even while paused, so a
-problem that would prevent resuming remains visible.
+Paused reasons appear in precedence order: `not_owning_hub` (a disabled hub
+binding), `project_paused`, `job_deleted`, `disabled`, `parent_missing`,
+`parent_deleted`, and `parent_not_open`. A malformed discard cutoff is an
+`error`, because it blocks delivery until another discard repairs it. An
+evaluation error is included even while paused, so a problem that would prevent
+resuming remains visible.
 
-`evaluated_at` is the serving daemon's UTC clock. `anchor` is the original
-binding time; `through` is the durable checkpoint. Idle sweeps do not rewrite it.
-`next_due_at` is the first occurrence strictly after `through`, or after a
-later discard cutoff, using the same schedule stepping as delivery. A past time means work remains undelivered.
-`pending.count` is the next bounded planner batch (at most 50 children),
-`pending.more` says another step is needed, and `pending.oldest` is its first
-retained occurrence. Catch-up policy applies: `latest` retains only the newest
-occurrence and `skip` retains only those within its grace window.
+The `delivery` object includes these timing and queue fields:
+
+- `evaluated_at`: the serving daemon's UTC clock.
+- `anchor` and `through`: the original binding time and the durable checkpoint
+  (idle sweeps do not rewrite `through`).
+- `next_due_at`: the first occurrence strictly after `through`, or after a
+  later discard cutoff, using the same schedule stepping as delivery. A past
+  time means work remains undelivered.
+- `pending`: the next bounded planner batch under the job's catch-up policy
+  (`latest` retains only the newest occurrence, and `skip` retains only those
+  within its grace window). `pending.count` is the batch size (at most 50
+  children), `pending.more` says another step is needed, and `pending.oldest`
+  is the batch's first retained occurrence.
 
 `behind` means **not caught up**, not that the hub is dead. A busy `latest`
-calendar scan can show `pending.count: 0`, `pending.more: true` and a durable
-`scan` with `until` and `cursor`. Compare two reads to see whether `scan.cursor`
-or `through` is advancing. `scan` is the stored checkpoint, while `pending`
-comes from a dry run of the current definition. A definition change can cause
-the next sweep to reset the stored scan instead of resuming its cursor.
-On a paused job, pending work is hypothetical: what
-resuming would create if the resume succeeds. Re-enabling is a write and may
-first require fixing a definition rejected by current write rules.
+calendar scan can show `pending.count: 0`, `pending.more: true`, and a durable
+`scan` with `until` and `cursor`; compare two reads to see whether `scan.cursor`
+or `through` is advancing. `scan` is the stored checkpoint, while `pending` comes
+from a dry run of the current definition. A definition change can cause the next
+sweep to reset the stored scan instead of resuming its cursor.
+
+On a paused job, pending work is hypothetical: what resuming would create if the
+resume succeeds. Re-enabling is a write and can first require fixing a
+definition rejected by current write rules.
 
 `last_child` gives the UID and occurrence time of the latest live child still
-linked to this parent with this job's provenance. It considers only readable,
+linked to this parent with this job's provenance, considering only readable,
 non-archived child projects. It orders by occurrence time, then UID for ties,
 so moved children, restore, and replication do not change the ordering.
 
-`authority` is `local`, `hub`, `hub_disabled`, or `spoke`; `delivers_here` is true
-only for local projects and enabled hubs. On a spoke, status is evaluated locally
-from replicated delivery evidence. It trails the hub by replication lag; the
-spoke's version or clock may differ, and it cannot see the hub's pause state.
-An active spoke view does not confirm that the hub is running or enabled.
+`authority` is `local`, `hub`, `hub_disabled`, or `spoke`, and `delivers_here`
+is true only for local projects and enabled hubs. On a spoke, status is
+evaluated locally from replicated delivery evidence. It trails the hub by
+replication lag; the spoke's version or clock can differ, and it cannot see the
+hub's pause state. An active spoke view does not confirm that the hub is running
+or enabled.
 
 ### Workflow definitions
 
@@ -930,7 +998,7 @@ Only the project's root (a local project or a hub) offers the last four, because
 
 `--discard-missed` on `kata cron job resume` or `kata cron resume` records a discard cutoff at the time of the write. Delivery then skips every occurrence at or before the cutoff, including older backlog, and keeps the job's schedule anchor. Discard is root-only and requires a retained revision: the job's `definition_event_uid` or the project revision, which the CLI and MCP read for you when you omit it. Cutoffs only move forward, and a malformed cutoff blocks the job until another discard repairs it.
 
-Project merge carries each moved job's cutoff to the target, but not a project pause: `kata projects merge` prints the pause it dropped, and moved jobs follow the target's own pause. If a source cutoff is unreadable, the merge fails with `project_merge_cron_passover`; repair it with a discard first. Adopting a project into another hub drops cutoffs that no live job uses. It refuses while a live job still has one; delete that job, or enable federation on this project as the hub instead.
+Project merge carries each moved job's cutoff to the target, but not a project pause: moved jobs follow the target's own pause. If the source is paused, the target is not, and the source has an enabled job, the merge fails with `project_merge_cron_paused` and changes nothing, so no job starts unexpectedly. Pause the target or resume the source, then merge again. If a source cutoff is unreadable, the merge fails with `project_merge_cron_passover`; repair it with a discard first. Adopting a project into another hub drops cutoffs that no live job uses. It refuses while a live job still has one; delete that job, or enable federation on this project as the hub instead.
 
 ### Runtime requests
 
@@ -954,20 +1022,20 @@ limited.
 | `define` | Creating, editing, deleting or restoring an `execute` job, including a disabled job; every workflow mutation. |
 | `observe` | Every run observation, including starting, continuing, replaying and reaping a run. |
 
-A job change that only sets `enabled` from `true` to `false` remains available
-to ordinary project writers. Changing its name, lifecycle or any other field
-requires `define`, and so does resuming an `execute` job, with or without
+Ordinary project writers can still make a job change that only sets `enabled`
+from `true` to `false`. Changing a job's name, lifecycle, or any other field
+requires `define`, as does resuming an `execute` job with or without
 `discard_missed`. Notification jobs, project pause/resume, and immediate run or
 cancel requests (`request-run`, `request-cancel`) use ordinary project write
 authority because they neither edit definitions nor report run evidence.
 
-Each grant uses `any`, which permits ordinary project writers, or `teams`,
-which permits members of any listed team. `teams` with no teams denies that
+Each grant uses `any` (permitting ordinary project writers) or `teams`
+(permitting members of any listed team); `teams` with no teams denies that
 operation. Grants do not bypass project visibility, token validity, enrollment
-scope, host policy or existing route restrictions. The credential's actor is
-checked; request attribution and historical event authors do not grant access.
-Owner-local authority bypasses the use grants. Identity-mode bootstrap can
-administer policy but cannot perform attributed cron writes.
+scope, host policy, or existing route restrictions. Kata checks the
+credential's actor; request attribution and historical event authors do not
+grant access. Owner-local authority bypasses the use grants, and identity-mode
+bootstrap can administer policy but cannot perform attributed cron writes.
 
 ```sh
 kata cron access show example-project --agent
@@ -976,15 +1044,18 @@ kata cron access set example-project --observe teams --observe-team runtimes --a
 kata cron access set example-project --define any --agent
 ```
 
-Team flags accept names or UIDs and may be repeated. A team flag without a
-mode selects `teams`. A grant omitted from `set` keeps its current value.
-Use `--define teams` or `--observe teams` without team flags to clear that
-grant's team list. `--json` returns the policy and the write's audit event;
-`--agent` returns an `OK cron-access` line. The commands require daemon API
-`0.128.0` or newer and refuse older daemons before sending a request.
+These CLI commands require daemon API `0.128.0` or newer and refuse older
+daemons before sending a request:
+
+- Team flags accept names or UIDs and can be repeated; passing a team flag
+  without a mode selects `teams`.
+- Omitting a grant from `set` keeps its current value. Pass `--define teams` or
+  `--observe teams` without team flags to clear that grant's team list.
+- `--json` returns the policy and the write's audit event; `--agent` returns an
+  `OK cron-access` line.
 
 Owner-only `GET` and `PUT /api/v1/projects/{project_id}/cron/access` read or
-replace both grants. A PUT requires `define`, `observe` and the current
+replace both grants. A `PUT` requires `define`, `observe`, and the current
 `revision`, including revision zero for a missing policy. Each grant has
 `mode: "any"|"teams"` and `team_uids`, a list of at most 64 distinct canonical
 team UIDs. Concurrent edits return `409 revision_conflict`; reload the policy
@@ -993,17 +1064,17 @@ before retrying. Successful writes publish the exact daemon-local
 
 Deleting a team removes it from every grant that lists it, so a grant can lose
 its last team and deny that operation. The same transaction records the change
-through the existing `team.deleted` audit event, not a separate
-`project.cron_access_changed` event. Read each policy's new revision with
-`kata cron access show`.
+through the existing `team.deleted` audit event rather than a separate
+`project.cron_access_changed` event. Run `kata cron access show` to read each
+policy's new revision.
 
 Ordinary cron API refusals return `403 cron_permission_denied` and name the
 missing grant in the hint. Fresh downstream federation events use the receiving
-hub's policy and the authenticated hop enrollment's actor. A refusal is a
-validation-class `400 cron_permission_denied` so legacy spokes quarantine it.
-Grant the intended team access, then use the normal
+hub's policy and the authenticated hop enrollment's actor. A refusal returns a
+validation-class `400 cron_permission_denied` so legacy spokes quarantine it;
+grant the intended team access, then use the normal
 [federation quarantine recovery](../operations/federation.md#quarantine).
-Trusted upstream history, approved adoption baselines and retained transport
+Trusted upstream history, approved adoption baselines, and retained transport
 duplicates keep their replication semantics.
 
 ## Capabilities
@@ -1091,11 +1162,22 @@ Stored definitions and events stay unchanged, and deleting a cron job does not r
 
 ## Run statistics
 
-Use `kata cron run stats --since 30d --bucket day --timezone America/New_York --json` to summarize retained runs. Filter by `--job-uid` or `--workflow-uid`, but not both. `--since` accepts an RFC 3339 instant or a duration such as `30d` or `24h`; a day suffix accepts one signed decimal quantity, not mixed units such as `1h1d`. `--until` accepts an RFC 3339 instant. Relative `--since` durations count back from `--until`, or from now when omitted. The default window is the 30 days ending at `until` or now. The maximum span is 366 days, with an inclusive start and exclusive end. Window endpoints must be representable as UTC RFC 3339 timestamps. Timezones must be named IANA zones; `Local` is not accepted.
+Run `kata cron run stats --since 30d --bucket day --timezone America/New_York --json` to summarize retained runs. Filter by `--job-uid` or `--workflow-uid`, but not both.
 
-The response counts every status. Success rate is succeeded divided by succeeded plus failed, rounded to four decimal places, or null when neither exists. Durations cover succeeded and failed runs with start and end times; min, median, p95 and max use seconds and nearest-rank percentiles. A failure streak skips running, cancelled, unknown and skipped runs and stops at a success. Last success and failure are the maximum end instant, falling back to start, then creation, for each run. The streak covers the reported window and follows finish order, with ties ordered by later start, then UID. Running, cancelled, unknown and skipped runs do not enter the success rate or failure streak, so those figures alone do not show unfinished, unknown or skipped runs. A skipped run has no start, so it also does not enter the duration statistics, and it is windowed and bucketed by creation. Day buckets group start instants, or creation when a start was not recorded, in the requested IANA time zone, default UTC, and appear newest first; they omit empty days and zero status counts.
+- **Window bounds.** `--since` accepts an RFC 3339 instant or a duration such as `30d` or `24h` (a day suffix accepts one signed decimal quantity, not mixed units such as `1h1d`), and `--until` accepts an RFC 3339 instant. Relative `--since` durations count back from `--until`, or from now when omitted.
+- **Window limits.** The default window is the 30 days ending at `until` or now. The maximum span is 366 days, with an inclusive start and exclusive end, and window endpoints must be representable as UTC RFC 3339 timestamps.
+- **Timezones.** Timezones must be named IANA zones; `Local` is not accepted.
 
-The response contains `project_uid`, optional `job_uid` or `workflow_uid`, `window.since` and `window.until`, `scanned`, `truncated`, `by_status`, `success_rate`, `duration_seconds`, `last_succeeded_at`, `last_failed_at` and `consecutive_failures`. The duration object contains `count`, `min`, `median`, `p95` and `max`, or is null when no run qualifies. Last timestamps are null when no matching run exists. With `bucket=day`, `buckets` contains objects with `date`, `by_status` and nullable `median_duration_seconds`; an empty result has an empty array. Without day buckets, `buckets` is omitted.
+The response counts every status and calculates these metrics:
+
+- **Success rate.** `succeeded` divided by `succeeded` plus `failed`, rounded to four decimal places, or null when neither exists.
+- **Durations.** Cover succeeded and failed runs with start and end times; min, median, p95, and max use seconds and nearest-rank percentiles.
+- **Failure streak.** Covers the reported window in finish order (with ties ordered by later start, then UID), skips `running`, `cancelled`, `unknown`, and `skipped` runs, and stops at a success.
+- **Last timestamps.** Each run contributes its end instant (or its start when it has no end, or its creation when it has neither); last success is the latest of those instants among succeeded runs, and last failure is the latest among failed runs.
+- **Excluded statuses.** `running`, `cancelled`, `unknown`, and `skipped` runs do not enter the success rate or failure streak, so those figures alone do not show unfinished, unknown, or skipped runs. A skipped run has no start, so it also does not enter the duration statistics, and it is windowed and bucketed by creation.
+- **Day buckets.** Group start instants (or creation when no start was recorded) in the requested IANA time zone (default UTC) and appear newest first, omitting empty days and zero status counts.
+
+The response contains `project_uid`, optional `job_uid` or `workflow_uid`, `window.since` and `window.until`, `scanned`, `truncated`, `by_status`, `success_rate`, `duration_seconds`, `last_succeeded_at`, `last_failed_at`, and `consecutive_failures`. `duration_seconds` contains `count`, `min`, `median`, `p95`, and `max`, or is null when no run qualifies; last timestamps are null when no matching run exists. With `bucket=day`, `buckets` contains objects with `date`, `by_status`, and nullable `median_duration_seconds` (an empty array when no runs match); without day buckets, `buckets` is omitted.
 
 For example:
 
@@ -1112,11 +1194,13 @@ For example:
 }
 ```
 
-Windows filter by start instant, or creation when no start was recorded. The read scans the project's retained runs because no index covers start time, and returns at most 10,000 matching runs, newest first. `truncated` means older runs were omitted and `window.since` is the oldest scanned instant; equal timestamps at that boundary can include omitted runs. Results cover only retained runs held by this daemon. Pruning or a replica that has not pulled all events reduces the data available. The read returns no message, actor, label or issue reference. MCP accepts the same relative `since` shorthand as the CLI; HTTP accepts RFC 3339 timestamps only. The forms use the same filters, window, bucket and timezone; the HTTP operation is `getCronRunStats` and the MCP tool is `kata_cron_run_stats` under `kata_load_cron`. This read requires daemon API 0.89.0.
+Windows filter by start instant, or creation when no start was recorded. Because no index covers start time, the read scans the project's retained runs and returns at most 10,000 matching runs, newest first. `truncated` means older runs were omitted and `window.since` is the oldest scanned instant; equal timestamps at that boundary can include omitted runs. Results cover only retained runs held by this daemon; pruning or a replica that has not pulled all events reduces the data available. The read returns no message, actor, label, or issue reference.
 
 `workflow_uid` matches the `workflow_uid` recorded on each observation. It scans the project index, so sparse matches can examine more than 10,000 index entries. Unknown well-formed job or workflow UIDs return empty statistics, as with the run list.
 
-In `kata tui`, a job's detail on the Jobs tab shows this read for the default window on one line, for example `30d: 42 runs · 92% ok · median 3m12s · p95 8m40s · failing ×3`. The success rate rounds down to a whole percent; the median and p95 are omitted when no run has a duration, and `failing ×N` appears only during a failure streak. When the read is truncated, the label changes to `Since:` followed by the oldest scanned run time in UTC, and `N+ runs` gives the count. The line loads each time the detail opens and refreshes with `r` and with the run list; a slow read does not hold the lists. A failed read, or a daemon older than API 0.89.0, shows a notice on that line and leaves the rest of the detail unchanged.
+This read requires daemon API 0.89.0. The HTTP operation (`getCronRunStats`) and MCP tool (`kata_cron_run_stats` under `kata_load_cron`) share the same filters, window, bucket, and timezone options. MCP accepts the same relative `since` shorthand as the CLI, while HTTP accepts RFC 3339 timestamps only.
+
+In `kata tui`, a job's detail on the **Jobs** tab shows this read for the default window on one line, for example `30d: 42 runs · 92% ok · median 3m12s · p95 8m40s · failing ×3`. The success rate rounds down to a whole percent, median and p95 are omitted when no run has a duration, and `failing ×N` appears only during a failure streak. When the read is truncated, the label changes to `Since:` followed by the oldest scanned run time in UTC, and `N+ runs` gives the count. The line loads each time the detail opens and refreshes with `r` and with the run list; a slow read does not hold the lists. A failed read, or a daemon older than API 0.89.0, shows a notice on that line and leaves the rest of the detail unchanged.
 
 ## Independent run evidence
 
@@ -1298,18 +1382,25 @@ while it is disabled, confirm the hub supports `cron_run_summary_v2` before
 enabling it. Enabling it against an older hub blocks the push until the hub
 is upgraded or the project is bound to a compatible hub.
 
-The TUI Runs list prefixes messages with the structured reason code; legacy-only
-messages keep their existing display. A matching legacy first line is hidden
-when a structured reason is prefixed, and in run details after the Reason
-field. Conflicting first lines stay visible. Run details show usage, ordered steps, known-zero cost and exit values, and the log
-reference as plain text. Step blocks retain each step's own reason. A single
-step timestamp, a span too large for a duration, or subnanosecond precision
-that a duration would discard shows the original start and end instants. Costs retain exact micros with insignificant trailing zeros
-trimmed to at least two decimals; zero attempts are omitted. Log
-references are never opened or fetched. Run details show Trigger after the
-occurrence key, with `(derived)` on values inferred from older run evidence.
-Unknown triggers stay hidden. The three shared drop reasons show
-`(not launched)` after the selected reason code.
+The TUI **Runs** list prefixes messages with the structured reason code, while
+legacy-only messages keep their existing display. A matching legacy first line
+is hidden when a structured reason is prefixed, and in run details after the
+**Reason** field; conflicting first lines stay visible.
+
+Run details display structured fields as follows:
+
+- **Reason.** The three shared drop reasons show `(not launched)` after the
+  selected reason code.
+- **Usage and costs.** Details show usage and known-zero cost values, retaining
+  exact micros with insignificant trailing zeros trimmed to at least two
+  decimals.
+- **Steps.** Details show ordered steps, known-zero exit values, and each
+  step's own reason, omitting zero attempts. A single step timestamp, a span
+  too large for a duration, or subnanosecond precision that a duration would
+  discard shows the original start and end instants.
+- **Log references.** Shown as plain text and never opened or fetched.
+- **Trigger.** Shown after the occurrence key, with `(derived)` on values
+  inferred from older run evidence; unknown triggers stay hidden.
 
 When a run links to an issue, its TUI detail shows the latest comment below
 **Message** and before **Recorded with**, or tells you if the issue has no
@@ -1418,26 +1509,27 @@ List and show reads evaluate staleness. Write responses and conflict results
 contain ordinary run evidence; read the run again for a current verdict.
 
 A run becomes stale at `updated_at` plus the current job's positive
-`timeout_seconds` and a 15-minute reporting margin. Without a timeout, including
-workflow-only runs and missing jobs, the deadline is `updated_at` plus 24 hours
-and `basis` is `default`. Retained job tombstones still supply their timeout.
-Changing a job's timeout changes the warning for existing runs. Deadlines beyond
-`9999-12-31T23:59:59.999999999Z` stop there.
+`timeout_seconds` and a 15-minute reporting margin. Without a timeout (including
+workflow-only runs and missing jobs), the deadline is `updated_at` plus 24 hours
+and `basis` is `default`. Retained job tombstones still supply their timeout,
+and changing a job's timeout updates the warning for existing runs. Deadlines
+beyond `9999-12-31T23:59:59.999999999Z` stop there.
 
-Staleness is an advisory age warning, never a run status or proof a process
-stopped. Reading it changes no evidence, revision, or events. Kata does not stop
-processes or enforce an execution timeout. The margin allows for reporting
-latency and modest clock skew. Replicas evaluate their local clock and current
-job definition against replicated `updated_at`; verdicts can differ while
-replication catches up or clocks disagree.
+Staleness is an advisory age warning, never a run status or proof that a process
+stopped. Reading it changes no evidence, revision, or events, and Kata does not
+stop processes or enforce an execution timeout. The reporting margin allows for
+reporting latency and modest clock skew. Replicas evaluate their local clock and
+current job definition against replicated `updated_at`; verdicts can differ
+while replication catches up or clocks disagree.
 
-An identical observation retry does not refresh `updated_at`. An adapter that
-reports progress must send changed evidence, such as a new summary message.
-The TUI uses the server verdict. It marks these runs `running · stale` and shows
-the deadline in run detail. CLI and MCP reads return the server verdict at
-request time. Staleness evaluation requires daemon API `0.95.0` or newer; older
-daemons omit `staleness`, as do runs referencing a stored job definition this
-daemon cannot decode. Completed runs omit the field too.
+An identical observation retry does not refresh `updated_at`; to report
+progress, an adapter must send changed evidence, such as a new summary message.
+
+CLI and MCP reads return the server verdict at request time, and the TUI uses
+that verdict to mark stale runs `running · stale` and display the deadline in
+run detail. Staleness evaluation requires daemon API `0.95.0` or newer.
+Completed runs, older daemons, and runs referencing a stored job definition that
+this daemon cannot decode all omit `staleness`.
 
 ### Reap abandoned evidence
 
@@ -1448,9 +1540,16 @@ kata cron run reap <run-uid> --json
 kata cron run reap <run-uid> --apply --json
 ```
 
-Without `--apply`, reap writes nothing and returns `dry_run: true` with an `action` of `would_reap`, `not_running`, `not_stale`, or `unevaluated`. `--force` permits a running run before its deadline or when its job definition cannot be decoded by this daemon; it does not bypass revision checks or authorization. Reap records `unknown` using the current read revision. It preserves the starter, summary and start/end evidence; it does not stop a process. The ordinary `cron.run.observed` event names the operator. Refresh and retry after a conflict. Prefer the project's hub, where observations converge. A late adapter can report the true outcome after refreshing the revision.
+Without `--apply`, reap writes nothing and returns `dry_run: true` with an `action` of `would_reap`, `not_running`, `not_stale`, or `unevaluated`. `--force` permits a running run before its deadline or when this daemon cannot decode its job definition; it does not bypass revision checks or authorization.
 
-The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force` (API `0.108.0` or newer). It requires ordinary project write authorization and the `observe` grant. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, an undecodable job definition without `force` returns `409 cron_run_unevaluated`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
+When applied, reap records `unknown` using the current read revision without stopping a process, preserving the starter, summary, and start/end evidence. The ordinary `cron.run.observed` event names the operator. Prefer the project's hub, where observations converge, and refresh and retry after a conflict. A late adapter can still report the true outcome after refreshing the revision.
+
+On daemon API `0.108.0` or newer, `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force`, and requires ordinary project write authorization and the `observe` grant. Conflict responses distinguish four cases:
+
+- `409 cron_conflict`: stale revision.
+- `409 cron_run_not_running`: terminal run.
+- `409 cron_run_unevaluated`: undecodable job definition without `force`.
+- `409 cron_run_not_stale`: fresh run (includes `stale_at`).
 
 ### Advisory run state machine
 
@@ -1470,23 +1569,29 @@ starting processes or enforcing this protocol.
 ### Live run cost
 
 Configure [AgentsView usage](configuration.md#agentsview-usage) on the serving
-daemon (API `0.100.0` or later), then run `kata cron run usage <run-uid>`. Add `--json` for the full
-response or `--agent` for agent output. Cost is read on demand and is not
-stored, federated, included in snapshots, or written to run evidence.
+daemon (API `0.100.0` or later), then run `kata cron run usage <run-uid>`. Pass
+`--json` for the full response or `--agent` for agent output. Kata reads cost
+on demand; cost is not stored, federated, included in snapshots, or written to
+run evidence.
 
-A complete total prices every recorded session. A partial total ends in `+`
-and is a floor; the output names unpriced sessions and explains an incomplete
-session list. Unknown means no recorded session could be priced or the recorded
-list is incomplete and empty. Unsupported source versions, upstream failures,
-and an exhausted lookup budget are reported per session. A run with no sessions
-causes no AgentsView request. Zero cost is distinct from missing
-cost. Computed and mixed prices carry `~`.
+Totals reflect which recorded sessions could be priced:
 
-Each total prices exactly the recorded sessions, each by its own usage. AgentsView
-stores a subagent's transcript as a separate session. Record a child's session ID
-to include its cost, and set `sessions_incomplete` when the list may omit sessions.
-Kata never infers or counts an unrecorded session. Matching canonical session IDs
-are counted once.
+- **Complete total.** Prices every recorded session.
+- **Partial total (`+`).** A floor ending in `+`; the output names unpriced
+  sessions and explains an incomplete session list.
+- **Unknown.** No recorded session could be priced, or the recorded list is
+  incomplete and empty.
+
+Computed and mixed prices carry `~`, and zero cost is distinct from missing
+cost. Unsupported source versions, upstream failures, and an exhausted lookup
+budget are reported per session. A run with no sessions causes no AgentsView
+request.
+
+Each total prices exactly the recorded sessions, each by its own usage, and
+matching canonical session IDs are counted once. AgentsView stores a subagent's
+transcript as a separate session, and Kata never infers or counts an unrecorded
+session. To include a child's cost, record its session ID; set
+`sessions_incomplete` when the list might omit sessions.
 
 Every open fetches current usage from AgentsView. If a session has not been
 indexed yet, it reads “not in AgentsView yet”; run the command again.
@@ -1506,9 +1611,15 @@ retries.
 
 ## Runtime observations
 
-Adapters can report their local liveness with `kata cron runtime beat` and operators can inspect the selected daemon's inventory with `kata cron runtime list` or the `kata_cron_runtimes` MCP tool. Each heartbeat uses a stable runtime ULID, a label, an adapter name, and an optional interval from 10 to 3600 seconds (default 60). Use `kata cron runtime beat --help` for the request body. A stopping report expires immediately; otherwise a report expires after three intervals. Expired reports remain for up to 24 hours, subject to the daemon's retained inventory limit.
+Adapters can report their local liveness with `kata cron runtime beat`, and operators can inspect the selected daemon's inventory with `kata cron runtime list` or the `kata_cron_runtimes` MCP tool. Each heartbeat uses a stable runtime ULID, a label, an adapter name, and an optional interval from 10 to 3600 seconds (default 60); run `kata cron runtime beat --help` for the request body. A stopping report expires immediately, while other reports expire after three intervals. Expired reports remain for up to 24 hours, subject to the daemon's retained inventory limit.
 
-The inventory is project-scoped and held in daemon memory. A restart clears it. The reporter is the attributed actor on the latest accepted heartbeat for that runtime. The inventory warns when observed live runtimes for the same adapter report different adapter versions. Reports do not establish eligibility or authorize execution. For execute jobs, TUI detail fetches the inventory on demand and shows matching live reports on this daemon as of the last successful read. Only `options.adapter` filters reports: a string value must exactly match the runtime adapter name, with case-sensitive comparison. A missing, non-string, or whitespace-only adapter option is absent; other values are compared without trimming. `options.executor` is owned by the adapter and does not filter reports. When no observation history is retained, the detail shows the count as unknown. The count does not say which runtime will run the job.
+The inventory is project-scoped, held in daemon memory, and cleared on restart. Each runtime's reporter is the attributed actor on its latest accepted heartbeat. The inventory warns when observed live runtimes for the same adapter report different adapter versions, and reports do not establish eligibility or authorize execution.
+
+For execute jobs, TUI detail fetches the inventory on demand and shows matching live reports on this daemon as of the last successful read:
+
+- Only `options.adapter` filters reports, requiring an exact, case-sensitive string match against the runtime adapter name. A missing, non-string, or whitespace-only adapter option is treated as absent; other values are compared without trimming.
+- `options.executor` is owned by the adapter and does not filter reports.
+- When no observation history is retained, the detail shows the count as unknown. The count does not say which runtime runs the job.
 
 The API routes are `PUT /api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}` and `GET /api/v1/projects/{project_id}/cron/runtimes`. Reports are local to the receiving daemon and are not forwarded.
 
@@ -1665,23 +1776,29 @@ SQLite and PostgreSQL schema 31 store cron data in `cron_jobs`, `cron_workflows`
 
 Cron policies remain local to each daemon in reserved
 `cron_access_policy.<project_uid>` metadata. Only a missing key means
-unrestricted access; malformed or unreadable policy fails closed. Returning to
-`any` retains the policy revision. Archival, upstream resets and adoption retain
-local policy. Deleting a team removes its UID and advances affected revisions
-without changing `teams` to `any`. Hard project removal retires its policy;
-a merge is refused if the target would broaden either source grant
-(`project_merge_access_policy`, 409, naming the `define` or `observe` grant to
-narrow to teams the source's grant already names), and an
-ordinary caller needs the target's `define` grant to merge a source holding live
-`execute` jobs or any live workflow, and its `observe` grant to merge a source
-holding run observations (`cron_permission_denied`, 403).
+unrestricted access; a malformed or unreadable policy fails closed. Returning to
+`any` retains the policy revision.
+
+Policy lifecycle and merge rules:
+
+- **Retained state.** Archival, upstream resets, and adoption retain local
+  policy. Deleting a team removes its UID and advances affected revisions
+  without changing `teams` to `any`. Hard project removal retires its policy.
+- **Merge grant narrowing.** Kata refuses a merge if the target would broaden
+  either source grant, returning `project_merge_access_policy` (409) and naming
+  the `define` or `observe` grant to narrow to teams the source's grant already
+  names.
+- **Merge caller permissions.** An ordinary caller needs the target's `define`
+  grant to merge a source holding live `execute` jobs or any live workflow, and
+  its `observe` grant to merge a source holding run observations; otherwise the
+  merge fails with `cron_permission_denied` (403).
 
 Complete owner backups preserve policies as typed
 `project_cron_access_policy` records with their revisions and team references.
-Raw metadata and project-only exports exclude them; raw reserved-key imports
-are rejected. Federation baselines and checkpoints never transfer this policy.
+Raw metadata and project-only exports exclude them, raw reserved-key imports are
+rejected, and federation baselines and checkpoints never transfer this policy.
 Older binaries cannot enforce these grants, so there is no safe downgrade while
-relying on restricted policies. Keep a supporting daemon and complete owner
+relying on restricted policies; keep a supporting daemon and complete owner
 backup for recovery.
 
 ## Routes, events, and records

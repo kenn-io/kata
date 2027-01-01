@@ -112,7 +112,7 @@ func PrintAgentMutationDecoded(
 		}
 	}
 	if m.Issue.ShortID != "" && m.Issue.Title != "" {
-		if _, err := fmt.Fprintf(w, "Issue: %s %s\n", AgentValue(m.Issue.ShortID), AgentValue(m.Issue.Title)); err != nil {
+		if _, err := fmt.Fprintf(w, "Issue: %s %s\n", AgentValue(m.Issue.ShortID), AgentText(m.Issue.Title)); err != nil {
 			return err
 		}
 	}
@@ -385,14 +385,14 @@ func EmitAgentError(w io.Writer, command string, err error) {
 	if command == "" {
 		command = "kata"
 	}
-	message := FirstLine(cli.Message)
+	message := textsafe.ProseLine(FirstLine(cli.Message))
 	switch cli.Code {
 	case "idempotency_mismatch", "idempotency_deleted", "duplicate_candidates":
 		message = appendCreateConflictRefs(message, cli)
 	}
 	_, _ = fmt.Fprintf(w, "ERR %s %s: %s\n", command, cli.Kind, message) //nolint:gosec // G705: CLI stderr error text, not HTML.
 	if cli.Hint != "" {
-		_, _ = fmt.Fprintln(w, "Hint:", FirstLine(cli.Hint))
+		_, _ = fmt.Fprintln(w, "Hint:", textsafe.ProseLine(FirstLine(cli.Hint)))
 	}
 }
 
@@ -441,7 +441,20 @@ func appendCreateConflictRefs(message string, cli *Error) string {
 
 // AgentValue returns s as one field value, quoted when it needs quotes.
 func AgentValue(s string) string {
-	clean := textsafe.Block(s)
+	return agentQuote(textsafe.Block(s))
+}
+
+// AgentText is AgentValue for titles, messages and other prose, where joiners
+// that change how the text reads stay as written.
+func AgentText(s string) string {
+	return joinerUnescaper.Replace(agentQuote(textsafe.Prose(s)))
+}
+
+// joinerUnescaper undoes strconv.Quote's escapes for the two joiners. It takes
+// each escaped backslash first, so text that spells out an escape stays as is.
+var joinerUnescaper = strings.NewReplacer(`\\`, `\\`, `\u200c`, "\u200c", `\u200d`, "\u200d")
+
+func agentQuote(clean string) string {
 	if clean == "" {
 		return `""`
 	}
@@ -463,7 +476,7 @@ func WriteAgentField(w io.Writer, name, value string) error {
 // bytes per line (0 leaves lines whole). Wrapped text is preceded by a
 // "Body-Wrapped: true" line.
 func AgentFencedText(s string, width int) string {
-	clean, wrapped := wrapAgentText(textsafe.Block(s), width)
+	clean, wrapped := wrapAgentText(textsafe.Prose(s), width)
 	fence := "```"
 	for strings.Contains(clean, fence) {
 		fence += "`"

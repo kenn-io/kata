@@ -1,7 +1,7 @@
 ---
 title: Unix socket activation
 description: Run Kata behind a service-manager-owned Unix socket without detached replacement daemons.
-last_edited: 2026-12-07
+last_edited: 2026-12-30
 ---
 
 # Unix socket activation
@@ -104,15 +104,16 @@ export KATA_AUTH_TOKEN_FILE="$HOME/.local/share/kata-managed/token"
 kata health --json
 ```
 
-The first health probe can activate the service. `kata daemon locate` also
-connects to probe the selected endpoint and can therefore activate it. Neither
-command starts a detached process itself.
+The first health probe can activate the service. Because `kata daemon locate`
+also connects to probe the selected endpoint, it can activate the service too.
+Neither command starts a detached process itself.
 
-`KATA_SERVER`, a workspace `server.url`, or a named catalog `url` can select the
-socket without an existing runtime record. See [Daemon discovery](../reference/daemon-discovery.md)
-for precedence and source-specific credentials. Explicit socket targets never
-fall back to another home or database. They retain conservative filesystem
-semantics and are not interchangeable with a pinned local-home profile.
+You can select the socket without an existing runtime record with
+`KATA_SERVER`, a workspace `server.url`, or a named catalog `url`; see
+[Daemon discovery](../reference/daemon-discovery.md) for precedence and
+source-specific credentials. Explicit socket targets never fall back to another
+home or database; they retain conservative filesystem semantics and are not
+interchangeable with a pinned local-home profile.
 
 ## Restart, stop and upgrade
 

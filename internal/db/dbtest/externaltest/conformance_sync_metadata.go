@@ -234,6 +234,24 @@ func checkIssueSyncLifecycleProvider(t *testing.T, store db.Storage, provider st
 		return fmt.Errorf("claim issue sync binding again: %w", err)
 	}
 	assert.True(t, claimed)
+	// A renewed claim expires from its last progress, but keeps its start time as identity.
+	renewedAt := secondStarted.Add(50 * time.Minute)
+	require.ErrorIs(t, store.RenewIssueSyncClaim(ctx, binding.ID, wrongClaim, renewedAt), db.ErrIssueSyncAlreadyRunning)
+	require.NoError(t, store.RenewIssueSyncClaim(ctx, binding.ID, secondStarted, renewedAt))
+	for _, check := range []struct {
+		staleBefore time.Time
+		claimable   bool
+	}{{secondStarted.Add(time.Minute), false}, {renewedAt.Add(time.Millisecond), true}} {
+		due, err = store.ListDueIssueSyncBindings(ctx, provider, renewedAt.Add(time.Hour), check.staleBefore, 10)
+		require.NoError(t, err)
+		assert.Equal(t, check.claimable, len(due) == 1)
+		next, err = store.NextIssueSyncDue(ctx, provider, check.staleBefore)
+		require.NoError(t, err)
+		assert.Equal(t, check.claimable, !next.IsZero())
+	}
+	_, claimed, err = store.ClaimIssueSyncBinding(ctx, binding.ID, provider, renewedAt.Add(time.Minute), secondStarted.Add(time.Minute))
+	require.NoError(t, err)
+	assert.False(t, claimed, "a renewed claim is not stale")
 	succeededAt := secondStarted.Add(time.Minute)
 	cursorAt := succeededAt.Add(-time.Minute)
 	status, err = store.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{
@@ -244,6 +262,7 @@ func checkIssueSyncLifecycleProvider(t *testing.T, store db.Storage, provider st
 		return fmt.Errorf("record issue sync success: %w", err)
 	}
 	assert.Nil(t, status.SyncStartedAt)
+	assert.Equal(t, &secondStarted, status.LastAttemptAt, "the next sync is due one interval after the run started")
 	assert.Equal(t, &succeededAt, status.LastSuccessAt)
 	assert.Nil(t, status.LastErrorAt)
 	assert.Empty(t, status.LastError)

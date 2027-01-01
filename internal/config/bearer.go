@@ -13,8 +13,8 @@ import (
 // policy.
 //
 // The target is validated whether or not a token is present (decision D2,
-// daemon-strict). An empty token against a safe target installs nothing and
-// returns nil; an unsafe target is an error regardless of token presence, so a
+// daemon-strict). A safe target can use a pinned certificate independently
+// of its credentials. An unsafe target is an error even without a token, so a
 // misrouted or plaintext-exposed endpoint is reported at construction instead
 // of silently producing a client that will fail later as an opaque 401. Legal
 // deployments stay legal through TrustPrivateNetwork and
@@ -27,8 +27,25 @@ func (p BearerPolicy) ConfigureClient(c *http.Client, baseURL, token string) err
 	if err != nil {
 		return err
 	}
+	if err := p.pin(c); err != nil {
+		return err
+	}
 	c.Transport = p.Transport(c.Transport, token, origin)
 	return nil
+}
+
+// ConfigureBearerClient uses only the project grant for authorization.
+// The grant retains the hub's TLS roots independently of catalog credentials.
+func (credential FederationCredential) ConfigureBearerClient(client *http.Client, trustPrivateNetwork bool) error {
+	p := BearerPolicy{AllowInsecurePlaintext: credential.AllowInsecure, TrustPrivateNetwork: trustPrivateNetwork}
+	if credential.Certificate != "" {
+		transport, err := CertificateTransport(credential.HubURL, credential.Certificate)
+		if err != nil {
+			return err
+		}
+		p.CatalogTransport = transport
+	}
+	return p.ConfigureClient(client, credential.HubURL, credential.Token)
 }
 
 // ResolvedBearerTrustPrivateNetwork reports the operator's configured
@@ -44,6 +61,7 @@ func ResolvedBearerTrustPrivateNetwork() bool {
 
 // BearerPolicy controls bearer-token target validation.
 type BearerPolicy struct {
+	CatalogTransport
 	// TrustPrivateNetwork allows plaintext HTTP only for literal non-public
 	// IPs. It is intended for daemon-wide private-network opt-in.
 	TrustPrivateNetwork bool
@@ -115,12 +133,11 @@ func (p BearerPolicy) OriginForBaseURL(baseURL string) (string, error) {
 	return httpurl.CanonicalHTTPOrigin(baseURL)
 }
 
-// Transport wraps base with bearer-token injection when token is non-empty,
-// applying this policy per request. An empty token returns base unchanged so
-// no-auth deployments incur zero cost; target validation for the empty-token
-// case belongs to ConfigureClient, not here.
+// Transport attaches the supplied token or acquires a provider lease per
+// request. Without either credential it returns base unchanged. ConfigureClient
+// validates the target and sets up TLS before wrapping the transport.
 func (p BearerPolicy) Transport(base http.RoundTripper, token, origin string) http.RoundTripper {
-	if token == "" {
+	if token == "" && p.provider == nil {
 		return base
 	}
 	if base == nil {
@@ -144,7 +161,7 @@ func (t *bearerTransport) CloseIdleConnections() {
 }
 
 func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.token == "" || req.Header.Get("Authorization") != "" {
+	if req.Header.Get("Authorization") != "" {
 		return t.base.RoundTrip(req)
 	}
 	if err := t.policy.CheckTargetURL(req.URL); err != nil {
@@ -163,9 +180,25 @@ func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			"client is bound to daemon origin %q; cross-origin redirects "+
 			"are blocked to prevent token leakage", reqOrigin, boundOrigin)
 	}
+	token := t.token
+	var lease *daemonLease
+	if token == "" && t.policy.provider != nil {
+		lease, err = t.policy.provider.acquire(req.Context())
+		if err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, err
+		}
+		token = lease.token
+	}
 	clone := req.Clone(req.Context())
-	clone.Header.Set("Authorization", "Bearer "+t.token)
-	return t.base.RoundTrip(clone)
+	clone.Header.Set("Authorization", "Bearer "+token)
+	response, err := t.base.RoundTrip(clone)
+	if lease != nil && response != nil && response.StatusCode == http.StatusUnauthorized {
+		t.policy.provider.invalidate(lease)
+	}
+	return response, err
 }
 
 // cgnatBlock is RFC6598 100.64.0.0/10. Go's net.IP.IsPrivate() intentionally
