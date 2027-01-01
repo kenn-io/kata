@@ -1123,6 +1123,7 @@ func pullDirectSpoke(
 		deliver := make([]bool, len(body.Events))
 		repairEcho := make([]bool, len(body.Events))
 		duplicate := make([]bool, len(body.Events))
+		historicalLocalEcho := make([]bool, len(body.Events))
 		pending := make([]int, 0, len(body.Events))
 		projectsByUID := map[string]int64{binding.HubProjectUID: binding.ProjectID}
 		projectID := func(ev api.EventEnvelope) (int64, error) {
@@ -1144,7 +1145,10 @@ func pullDirectSpoke(
 					// authored in a project that has since been purged or
 					// adopted under another UID. That project does not exist
 					// locally, so insert the event via InsertRemoteEvents,
-					// which creates the retained placeholder project.
+					// which creates the retained placeholder project, without
+					// re-delivering this spoke's own historical events to
+					// hooks or SSE.
+					historicalLocalEcho[i] = true
 					pending = append(pending, i)
 					continue
 				}
@@ -1181,6 +1185,11 @@ func pullDirectSpoke(
 				return err
 			}
 			for j, i := range pending {
+				if historicalLocalEcho[i] {
+					duplicate[i] = !inserted[j]
+					repairEcho[i] = shouldDeliverPage
+					continue
+				}
 				deliver[i] = inserted[j]
 				duplicate[i] = !inserted[j]
 				insertedThisPull[body.Events[i].EventUID] = insertedThisPull[body.Events[i].EventUID] || inserted[j]

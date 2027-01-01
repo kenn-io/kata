@@ -3088,12 +3088,26 @@ are pushed into the replacement, because an archived project keeps its issues,
 so their UIDs stay taken. The error does not name the other project, because
 the spoke may not be allowed to see it.
 
-A retry cannot succeed while the other project holds the issue. A federated
-hub project cannot be purged, so the hub operator must restore the archived
-project (`kata projects restore <archived-project>`), move the held issues into
-the replacement project (`kata --project <archived-project> move <ref> <replacement-project>`),
-and archive the old project again if desired. Then the spoke operator retries
-the quarantine.
+A retry cannot succeed while the other project holds the issue. For a
+quarantined adoption snapshot (`fresh issue.snapshot`), a federated hub project
+cannot be purged, so the hub operator must restore the archived project
+(`kata projects restore <archived-project>`), move the held issues into the
+replacement project (`kata --project <archived-project> move <ref> <replacement-project>`),
+and archive the old project again if desired. If any held issue was
+soft-deleted before the old project was archived, restoring the project leaves
+that issue deleted and `move` fails with `not found`; restore each soft-deleted
+issue first (`kata restore <ref>`), move it into the replacement project, and
+delete it again (`kata delete <ref>`) if it should stay deleted.
+
+Before retrying the quarantine on the spoke, inspect the held batch
+(`kata federation quarantine show <id>`) or export local state (`kata export`)
+if the spoke made offline edits, comments, labels, links, or status changes
+after its last sync. Moving an issue on the hub advances its `updated_at`, so
+the hub rejects the spoke's older adoption snapshot on retry and the spoke drops
+its unpushed snapshot copy; any offline changes must be re-applied after sync
+resumes. Retrying a quarantined `issue.created` batch still fails with
+`targets existing issue` once the replacement project holds that UID, so
+inspect the held events before retrying or skipping.
 
 ### Two parents that form a cycle
 
