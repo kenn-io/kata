@@ -24,6 +24,40 @@ var relaySyncTurnBatches = 8
 // relaySyncBatchLimit is the delivery count one event or receipt batch carries.
 var relaySyncBatchLimit = federationPollLimit
 
+// relayPushBatchBodyBytes keeps bridge/relay push requests below common 1 MiB
+// reverse-proxy limits (such as nginx client_max_body_size), matching direct
+// spoke pushes. A single envelope larger than this cap is sent alone.
+var relayPushBatchBodyBytes = maxFederationPushIngestBodyBytes
+
+// nextRelayPushBatchEnvelopes returns the longest non-empty prefix of envelopes
+// whose serialized RelayBatch request body fits within relayPushBatchBodyBytes.
+// An oversized first envelope is sent alone so one large change cannot stall
+// the stream when the upstream accepts it.
+func nextRelayPushBatchEnvelopes(stream string, after int64, envelopes []db.RelayEnvelope) ([]db.RelayEnvelope, error) {
+	if len(envelopes) <= 1 {
+		return envelopes, nil
+	}
+	overhead, err := json.Marshal(db.RelayBatch{Stream: stream, After: after, Envelopes: []db.RelayEnvelope{}})
+	if err != nil {
+		return nil, fmt.Errorf("marshal relay batch for size check: %w", err)
+	}
+	size := len(overhead)
+	for i, envelope := range envelopes {
+		encoded, err := json.Marshal(envelope)
+		if err != nil {
+			return nil, fmt.Errorf("marshal relay envelope for size check: %w", err)
+		}
+		size += len(encoded)
+		if i > 0 {
+			size++
+		}
+		if size > relayPushBatchBodyBytes && i > 0 {
+			return envelopes[:i], nil
+		}
+	}
+	return envelopes, nil
+}
+
 // relaySyncTurn records that a budgeted loop stopped with work still pending.
 type relaySyncTurn struct{ remaining bool }
 
@@ -278,6 +312,10 @@ func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.Fe
 		if err != nil {
 			return err
 		}
+		pending, err = nextRelayPushBatchEnvelopes(db.RelayStreamEvent, after, pending)
+		if err != nil {
+			return err
+		}
 		batch := db.RelayBatch{Stream: db.RelayStreamEvent, After: after, Envelopes: pending}
 		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 		if err != nil {
@@ -419,6 +457,10 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 				if err != nil {
 					return err
 				}
+			}
+			pending, err = nextRelayPushBatchEnvelopes(stream, after, pending)
+			if err != nil {
+				return err
 			}
 			batch := db.RelayBatch{Stream: stream, After: after, Envelopes: pending}
 			accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
