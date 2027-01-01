@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	kitdaemon "go.kenn.io/kit/daemon"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/version"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 // DaemonMCPUnavailableHandler logs why MCP could not start and answers every
@@ -33,8 +35,44 @@ func DaemonMCPUnavailableHandler(err error) http.Handler {
 }
 
 // NewDaemonMCPHandler serves MCP from inside the daemon, through the daemon's
-// own API.
-func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, token string, endpoint kitdaemon.Endpoint, auth config.AuthConfig) (http.Handler, error) {
+// own API. After stopping HTTP requests, call stop to cancel and join telemetry
+// workers before closing the store or removing its data directory.
+func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, token string, endpoint kitdaemon.Endpoint, auth config.AuthConfig) (handler http.Handler, stop context.CancelFunc, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	reporters := new(daemonMCPReporters)
+	stop = func() {
+		cancel()
+		reporters.mu.Lock()
+		reporters.stopped = true
+		reporters.mu.Unlock()
+		reporters.workers.Wait()
+	}
+	handler, err = newDaemonMCPHandler(ctx, store, cfg, token, endpoint, auth, reporters)
+	if err != nil {
+		stop()
+		return nil, nil, err
+	}
+	return handler, stop, nil
+}
+
+// daemonMCPReporters keeps worker registration and shutdown ordered even if a
+// request reaches the mount while it is stopping.
+type daemonMCPReporters struct {
+	mu      sync.Mutex
+	stopped bool
+	workers sync.WaitGroup
+}
+
+func (r *daemonMCPReporters) start(ctx context.Context, apiClient *kataclient.Client, target client.ResolvedDaemon, drain bool) (func(), context.CancelFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return nil, func() {}
+	}
+	return startMCPAgentUseReporter(ctx, apiClient, target, drain, &r.workers)
+}
+
+func newDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, token string, endpoint kitdaemon.Endpoint, auth config.AuthConfig, reporters *daemonMCPReporters) (http.Handler, error) {
 	scope, err := daemonMCPScope(ctx, store, cfg)
 	if err != nil {
 		return nil, err
@@ -44,7 +82,7 @@ func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 		return nil, err
 	}
 	if auth.RequireTokenIdentity {
-		return newDaemonMCPIdentityHandler(ctx, store, cfg, scope, endpoint, auth)
+		return newDaemonMCPIdentityHandler(ctx, store, cfg, scope, endpoint, auth, reporters)
 	}
 	resolved := client.ResolvedDaemon{
 		Address: endpoint.Address, Network: endpoint.Network, BaseURL: endpoint.BaseURL(),
@@ -62,7 +100,7 @@ func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	if err != nil {
 		return nil, err
 	}
-	observe, stopReporting := StartMCPAgentUseReporter(ctx, apiClient, resolved, false)
+	observe, stopReporting := reporters.start(ctx, apiClient, resolved, false)
 	// Token administration remains an explicit sidecar-only capability.
 	admission := mcpserver.NewToolAdmission()
 	transcriptConfig, _ := config.ReadCloseTranscriptConfig()
