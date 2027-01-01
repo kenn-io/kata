@@ -32,6 +32,10 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // with the version that the migration under test will read.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 75 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.uniq_federation_quarantine_active; CREATE UNIQUE INDEX uniq_federation_quarantine_active ON %[1]s.federation_quarantine(project_id, direction) WHERE skipped_at IS NULL`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 74 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`
 			ALTER TABLE IF EXISTS %[1]s.issues_search DROP COLUMN IF EXISTS title_fold, DROP COLUMN IF EXISTS body_fold;

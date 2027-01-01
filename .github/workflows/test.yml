@@ -534,11 +534,15 @@ jobs:
             TestRunnerRepollsOnlySpokesWithRemainingWork|\
             TestSyncAfterApprovedMoveReturnsBeforeLeave|\
             TestSyncFederationHeldEditsAfterDestinationReset|\
+            TestSyncFederationHoldsOnlyTheRefusedTask|TestSyncFederationHoldsReplyChain|\
             TestSyncFederationOldSpokeSessionRaceRefusesWinningRunOnly|\
+            TestSyncFederationParentCycleArrivesAfterUnlinkAndRetry|\
             TestSyncFederationPushHeldOlderHubStillPulls|\
             TestSyncFederationPushHeldQuarantineStillPulls|\
             TestSyncFederationPushHeldSchemaRefusalAfterHubUpgrade|\
             TestSyncFederationPushSkippedRunAwaitsHubUpgrade|\
+            TestSyncFederationSplitDeliversEachGoodChangeOnce|\
+            TestSyncFederationSplitKeepsCloseAndReopenTogether|\
             TestSyncFederationUnrelatedEditsPushPastUnenrolledIssue)$"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
           # Test processes are short-lived and hosted runners have spare memory, so collect

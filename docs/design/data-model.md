@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-24
+last_edited: 2027-01-01
 ---
 
 # Data model and durability
@@ -305,6 +305,9 @@ Kata registers on its own connections, so another SQLite client can't add or
 delete issues, comments, or close events, or edit issue or comment text.
 PostgreSQL adds `kata_fold(text)` and stores folded titles, bodies, and comments
 for board search and task pickers while keeping its `unaccent` full-text search.
+
+Schema 75 adds the first event to the unique index on active federation
+quarantines, so a direct spoke can hold several refused groups at once.
 
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

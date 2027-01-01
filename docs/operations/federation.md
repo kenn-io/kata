@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # Federation
@@ -186,11 +186,11 @@ Kata refuses to move an issue that the hub syncs with an external service such
 as GitHub or TickTick, even while that sync is disabled. A spoke doesn't have the
 hub's sync settings, so a move made there, or its `--dry-run`, can succeed
 locally. The hub then rejects the push, and the spoke
-[quarantines](#quarantine) it, which stops the destination project's later
-changes from reaching the hub. The issue stays in its original project on the
-hub, and retrying the same move fails again. To let later changes through, use
-`kata federation quarantine skip`; the spoke then still shows the issue in the
-destination project. Move only issues the hub doesn't sync.
+[quarantines](#quarantine) it. That issue's later changes wait on the spoke,
+and the rest of your work still reaches the hub. The issue stays in its original
+project on the hub, and retrying the same move fails again. To let its later
+changes through, use `kata federation quarantine skip`; the spoke then still
+shows the issue in the destination project. Move only issues the hub doesn't sync.
 
 Moves between different hubs, mixed local and federated projects, and paused
 bindings return `federated_move_unsupported`. Create an issue in the target
@@ -248,9 +248,9 @@ releasing events or checkpoints.
 
 Fresh direct-spoke pushes also reject additions, close parents, and duplicate
 or superseded evidence that name a stored sibling issue when either project has
-a relay binding or an active relay enrollment. The whole batch returns
-`400 validation` and the spoke quarantines it; check [Quarantine](#quarantine)
-before retrying or skipping. Removals and missing peers remain admissible.
+a relay binding or an active relay enrollment. The push returns
+`400 validation` and the spoke quarantines that issue's changes; check
+[Quarantine](#quarantine) before retrying or skipping. Removals and missing peers remain admissible.
 Already accepted events keep their delivery order and retry identities, and
 retained crossing history uses the existing checkpoint recovery.
 
@@ -2674,8 +2674,8 @@ While the fallback holds the writer, other local writes wait, so a slow
 preparation can make local CLI writes time out until it commits.
 
 If a response is lost after the hub commits, retrying the same batch is safe.
-Permanent validation failures or hash conflicts record a quarantine on the
-spoke instead of retrying forever.
+Permanent validation failures or hash conflicts record a
+[quarantine](#quarantine) on the spoke instead of retrying forever.
 
 ## Leases and write gates
 
@@ -3024,11 +3024,40 @@ team access, then retry the quarantined batch. The policy applies to direct
 spokes and negotiated relay hops. See [cron permissions](../reference/cron.md#permissions)
 for setup and the preserved upstream/baseline exceptions.
 
-A spoke records an active quarantine when it encounters a permanently poisoned
-push batch. Quarantine blocks further push and can block reset. Direct spokes
-continue pulling hub work while the push is quarantined.
+When the hub refuses a change, a direct spoke holds back that task and sends the
+rest of its work. Each refused task gets its own quarantine, which lists exactly
+the changes that wait. The spoke keeps pulling hub work. While a quarantine is
+active:
 
-Inspect the retained event range and error before choosing a disposition:
+- Later changes to the same task wait on the spoke. So do changes to tasks tied
+  to it by a new link or by a comment that replies across tasks.
+- All cron changes of a project wait together: definitions, runs, pauses, and
+  the recurring tasks Kata creates.
+- `kata next --claim` and changes to native recurring jobs are refused, because
+  they need the hub to have all of your earlier work. Claiming a named task
+  works.
+- The hub can't [reset](#reset-recovery) the project on this spoke.
+
+A move to another shared project can arrive before the hub has the task's earlier
+changes. Then only that task waits in the new project, without a quarantine, and
+`kata federation status` says `a moved task waits`. Each sync tries the move
+again. A move carries the task as it is on your computer, so it can bring a
+change to the hub that a quarantine in the old project still holds.
+
+To find the refused task, the spoke sends at most 32 extra requests in one sync
+and continues in the next one. A project holds at most 20 quarantines. When the
+hub refuses more tasks than that, the project's push stops until you retry or
+skip one. Nothing is lost, and `kata federation status` shows the reason.
+
+Some refusals are about the whole project, such as a missing cron grant. The
+spoke then quarantines the whole batch, and its tasks wait. A refused adoption
+baseline stops the project's push.
+
+A quarantine that an older version recorded can list a whole batch, with good
+changes in it. Retry it once before you skip anything. Kata then sends the good
+changes and holds only the refused task.
+
+Inspect the held changes and the error before choosing what to do:
 
 ```sh
 kata federation quarantine list
@@ -3063,21 +3092,39 @@ A retry cannot succeed while the other project holds the issue. The hub
 operator must free the UIDs first by purging the archived project or moving the
 issues, and then the spoke operator retries the quarantine.
 
+### Two parents that form a cycle
+
+While two computers are apart, one can make A the parent of B and the other B
+the parent of A. The hub then refuses the spoke's link with `parent cycle` and
+both tasks wait. Until you remove the link on the spoke, new hub work doesn't
+reach that project on the spoke either. Skipping alone doesn't fix that. Remove
+the link, then retry:
+
+```sh
+kata edit <child> --remove-parent <parent>
+kata federation quarantine retry <id> --confirm "RETRY FEDERATION BATCH <id>"
+```
+
+The hub accepts the link and its removal when they arrive in one batch. If much
+other work lies between them, they can go in separate batches, and the hub
+refuses the link again. Look at the new quarantine before you skip it: it can
+list other changes to these tasks.
+
 ### Other validation quarantines
 
 A fresh direct-spoke cross-project addition involving a relayed project also
-returns `400 validation` and quarantines the whole push batch, including
-earlier valid events. The error names the offending event UID. Unlinking
+returns `400 validation`. The error names the offending event UID. Unlinking
 locally and retrying resends the same stored addition, so the hub refuses it
-again while either project still uses a relay. Inspect the retained event range
-before using the explicit skip command below. Skipping advances past every
-event in that batch. None of that skipped work reaches the hub, and later
-removals do not restore it.
+again while either project still uses a relay. Inspect the held events
+before using the explicit skip command below. None of the skipped work reaches
+the hub, and later removals do not restore it.
 
-Unknown primary issues are different. Errors such as `issue.updated references
-unknown issue` still indicate a poisoned mutation, stay quarantined, and stop
-before another network request. Fix the root cause, then retry other
-recoverable push quarantines explicitly:
+Errors such as `issue.commented references unknown issue` mean that the hub
+doesn't have the task, for example because someone purged it there. A retry
+can't succeed until the hub has the task. If you skip, the next change to the
+same task is refused again.
+
+Fix the root cause, then retry other recoverable push quarantines explicitly:
 
 ```sh
 kata federation quarantine retry <id> \
@@ -3085,9 +3132,9 @@ kata federation quarantine retry <id> \
   --reason "hub upgraded"
 ```
 
-For legacy spokes, retry supports push quarantines. It marks the quarantine
-resolved without advancing the push cursor, so the next sync sends the same
-local events again. Retrying a legacy pull quarantine returns
+For direct spokes, retry supports push quarantines. It releases the held changes
+without giving any up, so the next sync sends them again with the rest of your
+pending work. Retrying a legacy pull quarantine returns
 `federation_quarantine_retry_unsupported`.
 
 #### Direct-spoke history after an actor change
@@ -3163,9 +3210,17 @@ kata federation quarantine skip <id> \
   --reason "operator accepted the skipped outbound batch"
 ```
 
-For a legacy spoke, skipping advances its push cursor past the quarantined
-event range. It does not delete local events, and it does not make skipped work
-appear on the hub. The last successful sync time does not change.
+On a direct spoke, skipping gives up exactly the changes that the quarantine
+lists. Other changes that waited behind it are sent in the next sync, and an
+earlier change that still waits stays pending. Check the whole list first. The
+quarantine for cron changes, for example, can include comments on the recurring
+tasks, and a skip gives those up too. Skipping does not delete local events, and
+it does not make skipped work appear on the hub. The last successful sync time
+does not change.
+
+If you moved the task to another shared project, fix the cause and retry instead
+of skipping. When you skip a comment edit, the hub never gets it, so that task
+keeps waiting in the new project. The rest of that project syncs.
 
 ### Withheld creations after a root checkpoint
 
@@ -3257,21 +3312,21 @@ Federation has expected stale or deferred states:
 - Lease violation signals are best-effort at ingest time, not proof of causal
   authorization at the original edit time. Unleased edits are expected and are
   not violations.
-- Poisoned push batches require an operator decision.
+- A change the hub refuses waits with its task for an operator decision.
 - Hub outages degrade lease acquisition, pull, push, and status freshness.
 - Future-schema push skew pauses push until you upgrade the hub. Stale
   schema-skew quarantines from older spoke builds release automatically after
   you upgrade and restart the spoke.
 - Stale peer-validation quarantines from older builds release automatically when
   a compatible spoke syncs against a compatible hub. Unknown-primary and other
-  validation failures stay blocked for operator diagnosis.
+  validation failures wait for operator diagnosis.
 - Purge causes spoke re-bootstrap.
 - Enrollment creation uses normal daemon authentication. The generated
   enrollment token authorizes only the spoke transport grant and is not a user
   daemon API token.
 - Direct-spoke push binds fresh event actors to the enrollment actor. If a
   spoke pushes a new event with a different actor, the hub rejects it and the
-  spoke records the batch in quarantine. Exact retained history can be
+  spoke quarantines it. Exact retained history can be
   acknowledged after an
   [actor change](#direct-spoke-history-after-an-actor-change). Negotiated
   relays keep source actors separate from accountable attribution; see

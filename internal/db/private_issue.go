@@ -146,6 +146,12 @@ func FederationPrivateEventSQL(alias string) string {
 	return federationMarkedEventSQL(alias, `'`+federationPrivateMark+`'`)
 }
 
+// FederationResolvedEventSQL identifies events the push resolved ahead of its
+// cursor: those the hub accepted out of order and those an operator skipped.
+func FederationResolvedEventSQL(alias string) string {
+	return federationMarkedEventSQL(alias, `'1'`)
+}
+
 // privateEventIssueSQL reports whether another, unshared project holds the
 // event's issue privately. That project never reads the hub's history of it.
 func privateEventIssueSQL(alias string) string {
