@@ -235,11 +235,15 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 		require.NotContains(t, payload, "owner")
 		require.NotContains(t, payload, "priority")
 		if reason == "" {
+			require.Contains(t, payload, "closed_reason")
+			require.Contains(t, payload, "closed_at")
 			require.Nil(t, payload["closed_reason"])
 			require.Nil(t, payload["closed_at"])
 		} else {
 			require.Equal(t, reason, payload["closed_reason"])
 			require.Equal(t, at.UTC().Format(db.EventTimestampFormat), payload["closed_at"])
+			require.Contains(t, payload, "assignment_expires_on")
+			require.Nil(t, payload["assignment_expires_on"])
 		}
 		got, err := store.IssueByID(ctx, initial.ID)
 		require.NoError(t, err)

@@ -582,6 +582,9 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 		payload["status"] = item.Status
 		payload["closed_reason"] = optionalStringValue(item.ClosedReason)
 		payload["closed_at"] = optionalFormattedTime(item.ClosedAt)
+		if item.Status == "closed" {
+			payload["assignment_expires_on"] = nil
+		}
 	}
 	if (item.ClearAssignmentExpiry || item.Status == "closed") && existing.AssignmentExpiresOn != nil {
 		payload["assignment_expires_on"] = nil

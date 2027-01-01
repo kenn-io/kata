@@ -82,10 +82,19 @@ func TestSyncFederationOfflineReopenWithImportedCompletionConverges(t *testing.T
 	require.NotNil(t, syncedSpoke.ClosedReason)
 	require.Equal(t, "wontfix", *syncedSpoke.ClosedReason)
 
-	// 2. Spoke goes offline, reopens the synced task, and creates a new task.
+	// 2. Spoke goes offline, reopens the synced task, claims it with a timed
+	// assignment, and creates a new task.
 	_, reopenEvt, _, err := spoke.DB.ReopenIssue(ctx, syncedSpoke.ID, "worker")
 	require.NoError(t, err)
 	require.NotNil(t, reopenEvt)
+	claimed, err := spoke.DB.ClaimOwner(ctx, db.ClaimOwnerParams{
+		IssueID: syncedSpoke.ID,
+		Actor:   "worker",
+		TTL:     time.Hour,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, claimed.Event)
+	assignEvt := claimed.Event
 	offlineTask, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: spokeProjectID,
 		Title:     "Created offline",
@@ -94,14 +103,14 @@ func TestSyncFederationOfflineReopenWithImportedCompletionConverges(t *testing.T
 	require.NoError(t, err)
 
 	// Advance the hub's HLC clock via a separate local-only project so the
-	// hub's import event deterministically orders after the spoke's reopen
-	// without altering any event hashes in the shared project.
+	// hub's import event deterministically orders after the spoke's reopen and
+	// timed assignment without altering any event hashes in the shared project.
 	anchorProject, err := hub.DB.CreateProject(ctx, "clock-anchor")
 	require.NoError(t, err)
 	_, anchorEvt, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: anchorProject.ID, Title: "anchor", Author: "worker"})
 	require.NoError(t, err)
 	_, err = hub.DB.ExecContext(ctx, `UPDATE events SET hlc_physical_ms = ? WHERE id = ?`,
-		reopenEvt.HLCPhysicalMS+10, anchorEvt.ID)
+		max(reopenEvt.HLCPhysicalMS, assignEvt.HLCPhysicalMS)+10, anchorEvt.ID)
 	require.NoError(t, err)
 
 	// 3. Meanwhile, someone completes the task in Todoist and the hub imports it.
@@ -141,8 +150,10 @@ func TestSyncFederationOfflineReopenWithImportedCompletionConverges(t *testing.T
 	require.NotNil(t, gotHub.ClosedReason)
 	require.Equal(t, "done", *gotHub.ClosedReason)
 	require.NotNil(t, gotHub.ClosedAt)
+	require.Nil(t, gotHub.AssignmentExpiresOn, "imported completion must clear the intervening temporary assignment expiry")
 	require.Equal(t, gotHub.Status, gotSpoke.Status)
 	require.Equal(t, gotHub.ClosedReason, gotSpoke.ClosedReason)
+	require.Nil(t, gotSpoke.AssignmentExpiresOn)
 
 	_, err = hub.DB.IssueByUID(ctx, offlineTask.UID, db.IncludeDeletedNo)
 	require.NoError(t, err, "offline task created after reopen must reach the hub")

@@ -676,7 +676,8 @@ func TestImportedIssueUpdatedPayloadEmitsStatusWithCloseFields(t *testing.T) {
 		require.NoError(t, err)
 		require.JSONEq(t, `{
 			"source":"todoist:proj","external_id":"td-1","updated_at":"2026-05-23T12:01:00.000Z",
-			"status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:01:00.000Z"
+			"status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:01:00.000Z",
+			"assignment_expires_on":null
 		}`, raw)
 	})
 
@@ -688,8 +689,28 @@ func TestImportedIssueUpdatedPayloadEmitsStatusWithCloseFields(t *testing.T) {
 		require.NoError(t, err)
 		require.JSONEq(t, `{
 			"source":"todoist:proj","external_id":"td-1","updated_at":"2026-05-23T12:01:00.000Z",
-			"status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:01:00.000Z"
+			"status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:01:00.000Z",
+			"assignment_expires_on":null
 		}`, raw)
+	})
+
+	t.Run("imported completion clears intervening timed assignment during fold", func(t *testing.T) {
+		raw, err := ImportedIssueUpdatedPayload("todoist:proj", "td-1",
+			Issue{Title: "Task", Status: "closed", ClosedReason: &wontfix, ClosedAt: &t1, CreatedAt: t1, UpdatedAt: t1},
+			ImportItem{Title: "Task", Status: "closed", ClosedReason: &done, ClosedAt: &t2, CreatedAt: t1, UpdatedAt: t2},
+		)
+		require.NoError(t, err)
+		got := FoldEvents([]FoldEvent{
+			testEvent("issue.created", 1, `{"uid":"issue-1","title":"Task","status":"open"}`),
+			testEvent("issue.closed", 2, `{"reason":"wontfix","closed_at":"2026-05-23T12:00:00.000Z"}`),
+			testEvent("issue.reopened", 3, `{}`),
+			testEvent("issue.assigned", 4, `{"owner":"worker","assignment_expires_on":"2026-05-23T13:00:00.000Z"}`),
+			testEvent("issue.updated", 5, raw),
+		}).Issues["issue-1"]
+		require.Equal(t, "closed", got.Status)
+		require.NotNil(t, got.Owner)
+		require.Equal(t, "worker", *got.Owner)
+		require.Nil(t, got.AssignmentExpiresOn, "imported completion must clear intervening temporary assignment expiry")
 	})
 
 	t.Run("content only edit omits status and close fields", func(t *testing.T) {
