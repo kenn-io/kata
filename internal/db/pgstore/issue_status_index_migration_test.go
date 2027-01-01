@@ -12,11 +12,11 @@ import (
 	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
-// Contract: schema 74 upgrades to 75 by adding the status history index,
+// Contract: schema 75 upgrades to 76 by adding the status history index,
 // matching a fresh install. Reading the status history of an issue with many
 // other edits then uses that index, under custom and generic plans, and still
 // finds closes made before the upgrade.
-func TestIssueStatusIndexMigrationUpgradeVersion74(t *testing.T) {
+func TestIssueStatusIndexMigrationUpgradeVersion75(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -52,7 +52,7 @@ func TestIssueStatusIndexMigrationUpgradeVersion74(t *testing.T) {
 	}
 	fresh := index()
 	require.NotEmpty(t, fresh)
-	stampSchemaVersion(ctx, t, admin, schema, "74")
+	stampSchemaVersion(ctx, t, admin, schema, "75")
 	require.Empty(t, index())
 
 	store, err = pgstore.OpenWithConfig(ctx, dsn, config)

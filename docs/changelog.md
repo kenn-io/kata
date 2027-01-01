@@ -22,6 +22,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
   project it left can't both be shared at the same time. Tasks that an earlier
   version already moved back stay in the shared project. See
   [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
+- Keep syncing when the hub refuses one of your changes. Only that task waits,
+  together with tasks you linked to it or that reply to it, and the rest of your
+  work reaches the hub. One refused change used to hold back everything you did
+  after it in that project. `kata federation quarantine list` shows each refused task, and
+  `retry` and `skip` act on exactly the changes it lists. Skipping no longer
+  drops earlier work that still waited. After 20 refused tasks in one project,
+  sync stops until you retry or skip one. The hub doesn't need an update. On
+  PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
+  up. See [Quarantine](operations/federation.md#quarantine).
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
   command. Repeat `--meta key=value` and `--unset key` to apply all changes
   together. If any key fails validation, the issue stays unchanged.
@@ -455,10 +464,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Open a closed issue quickly however often it has been edited. Showing a closed
   issue used to load its whole history, so one with 217,000 metadata changes
   took about 50 seconds and 6 GB of memory, enough to crash the daemon on a small
-  server. It now takes a few milliseconds. SQLite adds the schema 75 index at
+  server. It now takes a few milliseconds. SQLite adds the schema 76 index at
   startup. On PostgreSQL, run `kata storage postgres migrate` before starting the
   new binary. See
-  [schema 75](development/postgres-migrations.md#schema-75-issue-status-history-index).
+  [schema 76](development/postgres-migrations.md#schema-76-issue-status-history-index).
 
 ## 0.28.0
 <small>2026-12-23</small>

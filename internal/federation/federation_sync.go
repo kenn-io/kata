@@ -77,8 +77,8 @@ var ErrProviderAuthorizationPending = errors.New("federation provider authorizat
 // reset because it still has local-origin events that the hub has not accepted.
 var ErrFederationResetBlockedByPendingPush = db.ErrFederationResetBlockedByPendingPush
 
-// ErrFederationPushQuarantined reports that an unresolved poisoned push batch
-// requires explicit operator action before push can continue.
+// ErrFederationPushQuarantined reports that changes the hub refused wait for
+// explicit operator action. Other changes may have been delivered.
 var ErrFederationPushQuarantined = db.ErrFederationPushQuarantined
 
 var errFederationPushAwaitsHubUpgrade = errors.New("pending edits wait for the hub to upgrade")
@@ -288,7 +288,25 @@ type directPushFlight struct {
 	waiterJoined chan struct{}
 	cursor       int64
 	ackedIDs     map[int64]struct{}
-	err          error
+	// outOfOrder is set when this push can deliver an event while an earlier
+	// one still waits. It says why that one waits.
+	outOfOrder error
+	err        error
+}
+
+func (f *directPushFlight) deliverOutOfOrder(reason error) {
+	directPushFlightsMu.Lock()
+	f.outOfOrder = reason
+	directPushFlightsMu.Unlock()
+}
+
+// resultLocked is the answer for a waiter whose event the hub has. Everything
+// before the event arrived too, unless the cursor stays behind it.
+func (f *directPushFlight) resultLocked(through int64) error {
+	if f.cursor < through {
+		return f.outOfOrder
+	}
+	return nil
 }
 
 func (f *directPushFlight) satisfiedLocked(through int64) bool {
@@ -422,12 +440,12 @@ func acquireDirectPushFlight(
 			return flight, finish, true, nil
 		}
 		if inFlight.satisfiedLocked(through) {
-			cursor := inFlight.cursor
+			cursor, result := inFlight.cursor, inFlight.resultLocked(through)
 			directPushFlightsMu.Unlock()
 			if cursor > binding.PushCursorEventID {
 				binding.PushCursorEventID = cursor
 			}
-			return nil, nil, false, nil
+			return nil, nil, false, result
 		}
 		progressCh := inFlight.progress
 		select {
@@ -456,13 +474,13 @@ func acquireDirectPushFlight(
 		if !done {
 			directPushFlightsMu.Lock()
 			reached := inFlight.satisfiedLocked(through)
-			cursor := inFlight.cursor
+			cursor, result := inFlight.cursor, inFlight.resultLocked(through)
 			directPushFlightsMu.Unlock()
 			if reached {
 				if cursor > binding.PushCursorEventID {
 					binding.PushCursorEventID = cursor
 				}
-				return nil, nil, false, nil
+				return nil, nil, false, result
 			}
 			continue
 		}
@@ -491,7 +509,9 @@ func acquireDirectPushFlight(
 	}
 }
 
-// syncDirectSpoke pushes and pulls one ordinary spoke binding to completion.
+// pushDirectSpoke sends one direct spoke's pending events. When the hub refuses
+// a batch because of what an event says, it divides the batch by task,
+// quarantines each task the hub refuses, and delivers the rest.
 func pushDirectSpoke(
 	ctx context.Context,
 	store db.Storage,
@@ -521,36 +541,30 @@ func pushDirectSpoke(
 		var refusedEvents []api.FederationIngestRefusedEvent
 		refusedDeps := db.NewFederationRefusedDependencies()
 		refusedComments := newSpokeRefusedCommentChecker(store, client.baseURL)
+		holds, err := loadFederationPushHolds(ctx, store, *binding)
+		if err != nil {
+			return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+		}
+		// A push can end early for another reason while a move waits. The caller
+		// still has to learn of the move, so it can push the old projects.
+		defer func() {
+			if retErr != nil && holds.move != nil && !errors.Is(retErr, holds.move) {
+				retErr = recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(retErr, holds.move))
+			}
+		}()
+		if holds.baseline {
+			return recordFederationSyncError(ctx, store, binding.ProjectID, ErrFederationPushQuarantined)
+		}
+		if holds.active() {
+			flight.deliverOutOfOrder(ErrFederationPushQuarantined)
+		}
+		heldErr := ErrFederationPushQuarantined
+		splitRequests := 0
 	pushLoop:
 		for {
 			if through > 0 && scanCursor >= through && !baselineOpen {
 				stoppedEarly = true
 				break
-			}
-			if q, err := store.ActiveFederationQuarantine(ctx, binding.ProjectID, db.FederationQuarantineDirectionPush); err == nil {
-				quarantinedEvents, eventErr := store.EventsByUIDs(ctx, binding.ProjectID, q.EventUIDs)
-				if eventErr != nil {
-					if errors.Is(eventErr, db.ErrNotFound) {
-						return recordFederationSyncError(ctx, store, binding.ProjectID, ErrFederationPushQuarantined)
-					}
-					return recordFederationSyncError(ctx, store, binding.ProjectID, eventErr)
-				}
-				retry, reason := autoRetryFederationQuarantine(q, quarantinedEvents, binding.Actor)
-				if retry {
-					if _, err := store.RetryFederationQuarantine(ctx, db.RetryFederationQuarantineParams{
-						ID:        q.ID,
-						ProjectID: binding.ProjectID,
-						Actor:     binding.Actor,
-						Reason:    reason,
-						Now:       time.Now().UTC(),
-					}); err != nil {
-						return recordFederationSyncError(ctx, store, binding.ProjectID, err)
-					}
-				} else {
-					return recordFederationSyncError(ctx, store, binding.ProjectID, ErrFederationPushQuarantined)
-				}
-			} else if err != nil && !errors.Is(err, db.ErrNotFound) {
-				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
 			pending, err := store.PendingFederationPushEvents(
 				ctx, binding.ProjectID, store.InstanceUID(), scanCursor, federationPushPageLimit)
@@ -571,6 +585,17 @@ func pushDirectSpoke(
 				scanCursor = max(scanCursor, binding.PushCursorEventID)
 				continue pushLoop
 			}
+			scannedThrough := pending[len(pending)-1].ID
+			if holds.active() {
+				// An adoption baseline is one unit that replaces the project's
+				// history on the hub. It waits until nothing is held.
+				if hasFederationSnapshot(pending) {
+					break
+				}
+				pending = holds.sendable(pending)
+			}
+			// parts is the rest of a refused batch, divided by task.
+			var parts []pushPart
 			for len(pending) > 0 {
 				if through > 0 && scanCursor >= through && !baselineOpen {
 					stoppedEarly = true
@@ -592,15 +617,32 @@ func pushDirectSpoke(
 						break
 					}
 				}
-				segment := federationContiguousBaselinePrefix(submittable)
-				batchInput := federationRetryBatchInput(segment, binding.Actor, retryBatchSize, singleRunRetry)
-				batch, adoptionBaseline, adoptionBaselineEndEventID, err := federationPushIngestBatch(segment, batchInput, through)
-				if err != nil {
-					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
-				}
-				if len(batch) == 0 {
-					stoppedEarly = true
-					break pushLoop
+				var batch []db.Event
+				var part pushPart
+				var adoptionBaseline string
+				var adoptionBaselineEndEventID int64
+				splitting := false
+				if len(parts) > 0 {
+					splitting = true
+					part, parts = nextPushPart(parts[0], parts[1:])
+					if batch = part.events(submittable); len(batch) == 0 {
+						continue
+					}
+					if splitRequests == maxFederationPushSplitRequests {
+						return recordFederationSyncError(ctx, store, binding.ProjectID, errFederationPushSplitLimit())
+					}
+					splitRequests++
+				} else {
+					segment := federationContiguousBaselinePrefix(submittable)
+					batchInput := federationRetryBatchInput(segment, binding.Actor, retryBatchSize, singleRunRetry)
+					batch, adoptionBaseline, adoptionBaselineEndEventID, err = federationPushIngestBatch(segment, batchInput, through)
+					if err != nil {
+						return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+					}
+					if len(batch) == 0 {
+						stoppedEarly = true
+						break pushLoop
+					}
 				}
 				sourceTokens, err := federationMoveSourceTokens(ctx, store, credentials, *binding, client.baseURL, batch, opts)
 				if err != nil {
@@ -646,11 +688,48 @@ func pushDirectSpoke(
 							}
 						}
 					}
-					if isPoisonedFederationPushError(err) {
-						if qErr := recordFederationPushQuarantine(ctx, store, binding.ProjectID, batch, err); qErr != nil {
-							return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(err, qErr))
+					if statusErr != nil && isMoveNotReady(statusErr, batch) {
+						early, divided, divideErr := divideAtMoves(ctx, store, batch)
+						if divideErr != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(err, divideErr))
+						}
+						parts = append(divided, parts...)
+						if len(early) > 0 {
+							holds.move = &moveWaitsError{err: err}
+							holds.hold(early)
+							pending = holds.sendable(withoutPushEvents(pending, pushEventUIDs(early)))
+						}
+						flight.deliverOutOfOrder(&moveWaitsError{err: err})
+						continue
+					}
+					if statusErr != nil && isPoisonedFederationPushError(err) {
+						aboutContent := isFederationContentRefusal(statusErr.Body) && !hasFederationSnapshot(batch)
+						// A project that cannot hold more has no use for
+						// finding out which other task the hub refuses.
+						if (aboutContent || !holds.projectWide) && holds.rows >= maxActiveFederationPushQuarantines {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, errFederationPushHoldLimit())
+						}
+						if aboutContent {
+							if groups := groupFederationPushEvents(batch); len(groups) > 1 {
+								flight.deliverOutOfOrder(ErrFederationPushQuarantined)
+								first, second := splitPushGroups(groups)
+								parts = append([]pushPart{first, second}, parts...)
+								continue
+							}
+						}
+						if aboutContent || !holds.projectWide {
+							if qErr := recordFederationPushQuarantine(ctx, store, binding.ProjectID, batch, err); qErr != nil {
+								return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(err, qErr))
+							}
 						}
 						err = fmt.Errorf("%w: %w", ErrFederationPushQuarantined, err)
+						if aboutContent {
+							flight.deliverOutOfOrder(ErrFederationPushQuarantined)
+							holds.add(batch, statusErr.Body)
+							heldErr = err
+							pending = holds.sendable(withoutPushEvents(pending, pushEventUIDs(batch)))
+							continue
+						}
 					}
 					if statusErr != nil && isFederationSchemaRefusal(statusErr) {
 						err = fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
@@ -661,7 +740,10 @@ func pushDirectSpoke(
 				}
 				baselineOpen = adoptionBaseline == api.FederationAdoptionBaselineOpen
 				lastSubmittedEventID := batch[len(batch)-1].ID
-				if len(ack.RefusedEvents) > 0 || hasRefused {
+				if part.first && len(parts) > 0 {
+					parts[0].refused = true
+				}
+				if len(ack.RefusedEvents) > 0 || hasRefused || splitting || holds.active() {
 					if adoptionBaseline != "" {
 						return recordFederationSyncError(ctx, store, binding.ProjectID,
 							errors.New("federation push returned partial refusal for adoption baseline"))
@@ -699,7 +781,7 @@ func pushDirectSpoke(
 						refusedComments.recordAccepted(batch, acceptedUIDs)
 						nextScanCursor = ack.PushCursorEventID
 					}
-					if len(deferred) > 0 {
+					if len(deferred) > 0 && !splitting {
 						if err := commitFederationPushDeferredDependencies(ctx, deferred, nextScanCursor, refusedComments, refusedDeps); err != nil {
 							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 						}
@@ -729,11 +811,18 @@ func pushDirectSpoke(
 						}
 						flight.notifyAcked(binding.PushCursorEventID, acceptedIDs)
 					}
-					scanCursor = max(scanCursor, nextScanCursor)
 					singleRunRetry = false
 					if retryBatchSize > 0 && batch[0].Actor != binding.Actor {
 						retryBatchSize = min(retryBatchSize*2, federationPollLimit)
 					}
+					if splitting {
+						// Other tasks' events lie between these, so the scan
+						// stays before them until every part is done.
+						sent := slices.DeleteFunc(batch, func(ev db.Event) bool { return ev.ID > nextScanCursor })
+						pending = withoutPushEvents(pending, pushEventUIDs(sent))
+						continue
+					}
+					scanCursor = max(scanCursor, nextScanCursor)
 					pending = pendingFederationEventsAfterCursor(pending, nextScanCursor)
 					continue
 				}
@@ -779,10 +868,20 @@ func pushDirectSpoke(
 				}
 				pending = pendingFederationEventsAfterCursor(pending, ack.PushCursorEventID)
 			}
+			scanCursor = max(scanCursor, scannedThrough)
 		}
+		var waiting []error
 		if len(refusedEvents) > 0 {
-			return recordFederationSyncError(ctx, store, binding.ProjectID,
-				federationPartialRefusalError(hubProjectID, refusedEvents))
+			waiting = append(waiting, federationPartialRefusalError(hubProjectID, refusedEvents))
+		}
+		if holds.rows > 0 {
+			waiting = append(waiting, heldErr)
+		}
+		if holds.move != nil {
+			waiting = append(waiting, holds.move)
+		}
+		if len(waiting) > 0 {
+			return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(waiting...))
 		}
 		if stoppedEarly {
 			return nil
@@ -860,6 +959,11 @@ func syncDirectSpoke(
 }
 
 func isFederationHeldPush(err error) bool {
+	if _, moveWaits := errors.AsType[*moveWaitsError](err); moveWaits {
+		if reason, _, _ := classifySyncRetry(err); reason == "" {
+			return true
+		}
+	}
 	return isFederationProjectNotEnrolledError(err) ||
 		errors.Is(err, ErrFederationPushQuarantined) ||
 		errors.Is(err, errFederationPushAwaitsHubUpgrade) ||
@@ -2154,11 +2258,7 @@ func federationQuarantineEventDefersLinkPeer(event db.Event, peerUID string) boo
 				found = true
 			}
 		}
-		for _, key := range []string{
-			"blocks_added_uids", "blocks_removed_uids",
-			"blocked_by_added_uids", "blocked_by_removed_uids",
-			"related_added_uids", "related_removed_uids",
-		} {
+		for _, key := range federationLinkListKeys {
 			if raw, ok := payload[key]; ok {
 				var uids []string
 				if err := json.Unmarshal(raw, &uids); err != nil {

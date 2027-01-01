@@ -833,9 +833,24 @@ pre-upgrade backup and matching older binary.
 SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
 
-## Schema 75: issue status history index
+## Schema 75: several quarantines in one project
 
-The 74→75 migration adds the partial index `idx_events_issue_status` on
+The 74→75 migration replaces the unique index
+`uniq_federation_quarantine_active`. It now covers the project, the direction,
+and the first event, so a direct spoke can hold each task the hub refused in its
+own [quarantine](../operations/federation.md#quarantine). Existing rows satisfy
+the new index, because earlier schemas allowed one active quarantine for each
+project and direction. The migration changes no data.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 76: issue status history index
+
+The 75→76 migration adds the partial index `idx_events_issue_status` on
 `events(issue_uid, id)`. It covers creates, closes, reopens, moves, snapshots,
 and updates that set the status or closing time. Kata uses it to find the close
 behind a closed issue without reading the issue's other edits.
@@ -844,7 +859,7 @@ Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` as the schema owner before starting the matching
 binary. Building the index reads every `events` row once and blocks event writes
 until it finishes. The migration adds no tables or columns, so existing grants
-suffice. Older binaries cannot open schema 75. Rollback requires the pre-upgrade
+suffice. Older binaries cannot open schema 76. Rollback requires the pre-upgrade
 backup and matching older binary.
 
 SQLite builds the index

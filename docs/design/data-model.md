@@ -306,7 +306,10 @@ delete issues, comments, or close events, or edit issue or comment text.
 PostgreSQL adds `kata_fold(text)` and stores folded titles, bodies, and comments
 for board search and task pickers while keeping its `unaccent` full-text search.
 
-Schema 75 adds the partial index `idx_events_issue_status` to both backends. It
+Schema 75 adds the first event to the unique index on active federation
+quarantines, so a direct spoke can hold several refused groups at once.
+
+Schema 76 adds the partial index `idx_events_issue_status` to both backends. It
 covers only the events that can change an issue's status, so showing a closed
 issue doesn't read its other edits.
 

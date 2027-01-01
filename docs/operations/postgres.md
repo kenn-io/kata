@@ -256,7 +256,7 @@ before starting the matching binary. See the
 for locking, grants, SQLite upgrade, and rollback details.
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, 73, and 75 add no new tables,
+before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, 73, 75, and 76 add no new tables,
 sequences, or functions.
 
 Schema 72 adds four optional comment vector tables and a sequence. Apply the
@@ -270,9 +270,9 @@ the `comments` table. Plan for an offline migration. If the database uses
 another encoding, [convert it to UTF-8](#convert-a-database-to-utf-8) instead of
 running `migrate`. See
 [schema 74 migration requirements](../development/postgres-migrations.md#schema-74-search-folding).
-Schema 75 adds the partial index `idx_events_issue_status` for reading closed
+Schema 76 adds the partial index `idx_events_issue_status` for reading closed
 issues; see the
-[schema 75 migration requirements](../development/postgres-migrations.md#schema-75-issue-status-history-index).
+[schema 76 migration requirements](../development/postgres-migrations.md#schema-76-issue-status-history-index).
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:

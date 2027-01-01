@@ -231,7 +231,7 @@ func TestFederationQuarantineRecordAndActiveRoundTrip(t *testing.T) {
 	assert.Nil(t, active.SkipReason)
 }
 
-func TestFederationQuarantineRecordIsIdempotentPerProjectDirection(t *testing.T) {
+func TestFederationQuarantineRecordIsIdempotentPerFirstEvent(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
 	// Quarantine recording is binding-guarded (leave race); seed the binding.
@@ -249,7 +249,7 @@ func TestFederationQuarantineRecordIsIdempotentPerProjectDirection(t *testing.T)
 	second, err := d.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID:    p.ID,
 		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 10,
+		FirstEventID: 7,
 		LastEventID:  12,
 		EventUIDs:    []string{"evt-10"},
 		Error:        "second error",
@@ -275,16 +275,19 @@ func TestSkipFederationQuarantineAdvancesPushCursor(t *testing.T) {
 		ReplayHorizonEventID: 1,
 		PushEnabled:          true,
 		Actor:                "bound-actor",
-		PushCursorEventID:    3,
 		Enabled:              true,
 	})
+	require.NoError(t, err)
+	_, first, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "first", Author: "bound-actor"})
+	require.NoError(t, err)
+	_, last, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "last", Author: "bound-actor"})
 	require.NoError(t, err)
 	recorded, err := d.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID:    p.ID,
 		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 7,
-		LastEventID:  9,
-		EventUIDs:    []string{"evt-7", "evt-8", "evt-9"},
+		FirstEventID: first.ID,
+		LastEventID:  last.ID,
+		EventUIDs:    []string{first.UID, last.UID},
 		Error:        "hub rejected batch",
 		CreatedAt:    time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC),
 	})
@@ -310,7 +313,7 @@ func TestSkipFederationQuarantineAdvancesPushCursor(t *testing.T) {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	binding, err := d.FederationBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), binding.PushCursorEventID)
+	assert.Equal(t, last.ID, binding.PushCursorEventID)
 }
 
 func TestRetryFederationQuarantineLeavesPushCursorUnchanged(t *testing.T) {

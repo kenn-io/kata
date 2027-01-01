@@ -469,7 +469,7 @@ CREATE TABLE federation_quarantine (
   CHECK (skipped_at IS NULL OR length(trim(skipped_by)) > 0)
 );
 CREATE UNIQUE INDEX uniq_federation_quarantine_active
-  ON federation_quarantine(project_id, direction)
+  ON federation_quarantine(project_id, direction, first_event_id)
   WHERE skipped_at IS NULL;
 
 CREATE TABLE federation_enrollments (

@@ -9,9 +9,9 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-// Contract: schema 74 upgrades to 75 in place by building the status history
+// Contract: schema 75 upgrades to 76 in place by building the status history
 // index, matching a fresh install, and closes made before the upgrade are found.
-func TestIssueStatusIndexUpgradeVersion74InPlace(t *testing.T) {
+func TestIssueStatusIndexUpgradeVersion75InPlace(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	before, err := sqlitestore.Open(ctx, path)
@@ -31,11 +31,11 @@ func TestIssueStatusIndexUpgradeVersion74InPlace(t *testing.T) {
 	}
 	fresh := definition(before)
 	require.NotEmpty(t, fresh)
-	stampSchemaVersion(ctx, t, before, 74)
+	stampSchemaVersion(ctx, t, before, 75)
 	require.Empty(t, definition(before))
 	require.NoError(t, before.Close())
 
-	require.True(t, sqlitestore.UpgradesInPlace(74))
+	require.True(t, sqlitestore.UpgradesInPlace(75))
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
 	after, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
