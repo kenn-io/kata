@@ -189,6 +189,7 @@ type Storage interface {
 	ProjectByUIDTx(ctx context.Context, tx Transaction, uid string) (Project, error)
 	ListProjects(ctx context.Context) ([]Project, error)
 	ListProjectsIncludingArchived(ctx context.Context) ([]Project, error)
+	ListProjectsIncludingArchivedTx(ctx context.Context, tx Transaction) ([]Project, error)
 	RenameProject(ctx context.Context, id int64, name string) (Project, error)
 	RenameProjectAndEvent(ctx context.Context, id int64, name, actor string) (Project, *Event, bool, error)
 	RemoveProject(ctx context.Context, p RemoveProjectParams) (Project, *Event, error)

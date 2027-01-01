@@ -59,7 +59,10 @@ func buildHostAccessRules() map[string]hostAccessRule {
 	}, "disconnectRelayEnrollment")
 	registerHostAccessRules(rules, hostAccessRule{
 		SelfAuthenticated: true, AcceptsFederationBearer: true,
-	}, "federatedDocbankCapabilities", "uploadFederatedDocbank", "linkFederatedDocbank", "federatedDocbankContent")
+	}, "federatedDocbankCapabilities", "uploadFederatedDocbank", "federatedDocbankContent")
+	registerHostAccessRules(rules, hostAccessRule{
+		SelfAuthenticated: true, AcceptsFederationBearer: true, RequiresAllProjects: true,
+	}, "linkFederatedDocbank")
 	registerHostAccessRules(rules, hostAccessRule{
 		SelfAuthenticated: true, AcceptsFederationBearer: true,
 	}, "getRelayReset", "relayRootKeyTransitions", "offerRelayDeliveries", "acceptRelayDeliveries", "ackRelayDeliveries", "getFederationProjectMetadata", "searchFederationProject",

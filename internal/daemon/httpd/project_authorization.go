@@ -638,46 +638,119 @@ func AuthorizeActorAllProjects(ctx context.Context, store db.Storage, actor stri
 }
 
 // AuthorizeFederatedDocbankLink checks whether a federated attachment link
-// request may resolve files from the daemon's Docbank vault. Both the
-// enrollment actor and any forwarded X-Kata-Project-Scope limit must cover
-// every non-system project (active or archived) on this daemon, while still
-// permitting ordinary non-owner spoke callers whose forwarded scope includes
-// every hub project.
-func AuthorizeFederatedDocbankLink(ctx context.Context, store db.Storage, actor string) error {
-	if err := AuthorizeActorAllProjects(ctx, store, actor); err != nil {
-		return err
+// request may resolve files from the daemon's Docbank vault. The enrollment
+// actor, any forwarded X-Kata-Project-Scope limit, and any embedding host's
+// FederationAccessController must approve every non-system project (active or
+// archived) on this daemon before contacting Docbank. The returned context
+// carries the pre-I/O transaction fences for additional host-checked projects.
+func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed FederationPrincipal) (context.Context, error) {
+	if err := AuthorizeActorAllProjects(ctx, cfg.DB, fed.Actor); err != nil {
+		return ctx, err
 	}
-	if store == nil {
-		return nil
+	if cfg.DB == nil {
+		return ctx, nil
 	}
 	decision, _ := ctx.Value(ProjectAccessContextKey{}).(*ProjectAccessDecision)
-	if decision == nil || decision.FixedUIDs == nil {
-		return nil
+	if (decision == nil || decision.FixedUIDs == nil) && cfg.HostFederationAccess == nil {
+		return ctx, nil
 	}
-	projects, err := store.ListProjectsIncludingArchived(db.WithAuthorizedProjects(ctx, nil))
+	projects, err := cfg.DB.ListProjectsIncludingArchived(db.WithAuthorizedProjects(ctx, nil))
 	if err != nil {
-		return InternalAPIError(err)
+		return ctx, InternalAPIError(err)
 	}
-	for _, project := range projects {
-		if !slices.Contains(decision.FixedUIDs, project.UID) {
-			return DocbankLinkForbiddenError()
+	if decision != nil && decision.FixedUIDs != nil {
+		for _, project := range projects {
+			if !slices.Contains(decision.FixedUIDs, project.UID) {
+				return ctx, DocbankLinkForbiddenError()
+			}
 		}
 	}
-	return nil
+	if cfg.HostFederationAccess == nil {
+		return ctx, nil
+	}
+	for _, project := range projects {
+		if project.UID == fed.request.Project.UID {
+			continue
+		}
+		peerCtx := ctx
+		if authorized, restricted := db.AuthorizedProjects(ctx); restricted {
+			peerCtx = db.WithAuthorizedProjects(ctx, append(slices.Clone(authorized), project.UID))
+		}
+		peerReq := fed.request
+		peerReq.Project = project
+		hostDecision, accessErr := cfg.HostFederationAccess.AuthorizeFederation(peerCtx, peerReq)
+		if errors.Is(accessErr, ErrHostAccessDenied) {
+			return ctx, FederationCredentialDenied()
+		}
+		if errors.Is(accessErr, ErrHostFederationAdmissionLimited) {
+			return ctx, api.NewError(http.StatusTooManyRequests,
+				"admission_limited", "federation request admission is full", "", nil)
+		}
+		if api.IsRequestCanceled(ctx, accessErr) {
+			return ctx, api.NewRequestCanceledError(ctx)
+		}
+		if accessErr != nil {
+			return ctx, api.NewError(http.StatusServiceUnavailable,
+				"access_unavailable", "federation credential authorization is unavailable", "", nil)
+		}
+		if peerReq.Operation.Mutation && hostDecision.TransactionFence == nil {
+			return ctx, api.NewError(http.StatusServiceUnavailable,
+				"access_unavailable", "federation transaction access decision unavailable", "", nil)
+		}
+		if fence := sanitizeFederationTransactionFence(hostDecision.TransactionFence); fence != nil {
+			ctx = db.WithAdditionalTransactionFence(ctx, fence)
+		}
+	}
+	return ctx, nil
 }
 
 // FederatedDocbankLinkTransactionFence returns a transaction fence that
 // rechecks under the project-access lock that actor still has access to every
-// non-system project on this daemon.
-func FederatedDocbankLinkTransactionFence(store db.Storage, actor string) db.TransactionFence {
-	if store == nil {
+// non-system project on this daemon, that any forwarded X-Kata-Project-Scope
+// still covers every project, and that any embedding host's
+// FederationAccessController approves every project inside the transaction.
+func FederatedDocbankLinkTransactionFence(cfg Config, fed FederationPrincipal) db.TransactionFence {
+	if cfg.DB == nil {
 		return nil
 	}
 	return func(fenceCtx context.Context, tx db.Transaction) error {
-		err := store.AllProjectsAccessTransactionFence(actor)(fenceCtx, tx)
-		if errors.Is(err, db.ErrNotFound) {
-			return DocbankLinkForbiddenError()
+		if err := cfg.DB.AllProjectsAccessTransactionFence(fed.Actor)(fenceCtx, tx); err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				return DocbankLinkForbiddenError()
+			}
+			return err
 		}
-		return err
+		decision, _ := fenceCtx.Value(ProjectAccessContextKey{}).(*ProjectAccessDecision)
+		if (decision == nil || decision.FixedUIDs == nil) && cfg.HostFederationAccess == nil {
+			return nil
+		}
+		projects, err := cfg.DB.ListProjectsIncludingArchivedTx(db.WithAuthorizedProjects(fenceCtx, nil), tx)
+		if err != nil {
+			return err
+		}
+		if decision != nil && decision.FixedUIDs != nil {
+			for _, project := range projects {
+				if !slices.Contains(decision.FixedUIDs, project.UID) {
+					return DocbankLinkForbiddenError()
+				}
+			}
+		}
+		if cfg.HostFederationAccess == nil {
+			return nil
+		}
+		for _, project := range projects {
+			if project.UID == fed.request.Project.UID {
+				continue
+			}
+			peerReq := fed.request
+			peerReq.Project = project
+			if _, err := authorizeFederationPeerHost(fenceCtx, cfg, tx, peerReq); err != nil {
+				if errors.Is(err, ErrHostFederationAdmissionLimited) {
+					return errors.Join(ErrHostFederationAccessUnavailable, err)
+				}
+				return err
+			}
+		}
+		return nil
 	}
 }

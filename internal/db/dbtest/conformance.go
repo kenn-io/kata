@@ -360,7 +360,7 @@ var storageScenarios = []Scenario{
 		name: "projects",
 		methods: []string{
 			"CreateProject", "CreateProjectAndEvent", "CreateProjectWithUID", "CreateProjectWithUIDAndEvent",
-			"ListProjects", "ListProjectsIncludingArchived", "ProjectByID", "ProjectByName",
+			"ListProjects", "ListProjectsIncludingArchived", "ListProjectsIncludingArchivedTx", "ProjectByID", "ProjectByName",
 			"ProjectByNameIncludingArchived", "ProjectByUID", "ProjectByUIDTx", "RenameProject", "RenameProjectAndEvent",
 		},
 		run: checkProjects,

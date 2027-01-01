@@ -352,6 +352,7 @@ var alreadyImplemented = map[string]bool{
 	"ListPendingClaimRequestsForIssue":     true, // claims_pending.go
 	"ListProjects":                         true, // projects.go
 	"ListProjectsIncludingArchived":        true, // projects.go
+	"ListProjectsIncludingArchivedTx":      true, // projects.go
 	"ListRecurrencesByProject":             true, // recurrences.go
 	"LinkByEndpoints":                      true, // links.go
 	"LinkByID":                             true, // links.go

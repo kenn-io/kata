@@ -116,11 +116,12 @@ func registerFederatedDocbankHandlers(h huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if err := httpd.AuthorizeFederatedDocbankLink(ctx, cfg.DB, fed.Actor); err != nil {
+		preFenceCtx, err := httpd.AuthorizeFederatedDocbankLink(ctx, cfg, fed)
+		if err != nil {
 			return nil, err
 		}
 		principal := db.ClaimPrincipal{HolderInstanceUID: fed.SpokeInstanceUID, Holder: fed.Actor}
-		issue, err := docbankServiceIssue(ctx, cfg, project, in.Ref, principal)
+		issue, err := docbankServiceIssue(preFenceCtx, cfg, project, in.Ref, principal)
 		if err != nil {
 			return nil, err
 		}
@@ -147,11 +148,8 @@ func registerFederatedDocbankHandlers(h huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if err := httpd.AuthorizeFederatedDocbankLink(ctx, cfg.DB, fed.Actor); err != nil {
-			return nil, err
-		}
 		fencedCtx := db.WithAdditionalTransactionFence(ctx, authorization.TransactionFence)
-		if fence := httpd.FederatedDocbankLinkTransactionFence(cfg.DB, fed.Actor); fence != nil {
+		if fence := httpd.FederatedDocbankLinkTransactionFence(cfg, fed); fence != nil {
 			fencedCtx = db.WithAdditionalTransactionFence(fencedCtx, fence)
 		}
 		if _, err := docbankServiceIssue(fencedCtx, cfg, project, issue.UID, principal); err != nil {
