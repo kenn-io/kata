@@ -155,9 +155,9 @@ func RelayPendingReplacementRootEpochTx(ctx context.Context, tx db.Transaction, 
 	return parsed, nil
 }
 
-// RelayCheckpointMetadataTx reads the root manifest epoch and snapshot digest
-// of the installed checkpoint and any recorded root-rollback epoch using exact
-// PK lookups.
+// RelayCheckpointMetadataTx reads the root manifest epoch and entity set of
+// the installed checkpoint and any recorded root-rollback epoch using exact PK
+// lookups.
 func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUID string) (db.RelayCheckpointMeta, error) {
 	var meta db.RelayCheckpointMeta
 	var raw string
@@ -169,7 +169,31 @@ func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUI
 		var cp db.RelayResetCheckpoint
 		if json.Unmarshal([]byte(raw), &cp) == nil {
 			meta.InstalledRootEpoch = cp.Manifest.ResetEpoch
-			meta.InstalledSnapshotDigest = cp.Manifest.SnapshotDigest
+			seen := map[db.RelayCheckpointEntity]struct{}{}
+			addEntity := func(kind, entityUID string) {
+				if kind == "" || entityUID == "" {
+					return
+				}
+				ent := db.RelayCheckpointEntity{Kind: kind, EntityUID: entityUID}
+				if _, ok := seen[ent]; !ok {
+					seen[ent] = struct{}{}
+					meta.InstalledEntities = append(meta.InstalledEntities, ent)
+				}
+			}
+			var prov db.RootResetProvenance
+			if json.Unmarshal(cp.Snapshot.Provenance, &prov) == nil {
+				for _, ref := range prov.Entities {
+					addEntity(ref.Kind, ref.EntityUID)
+				}
+			}
+			var entities [][]byte
+			if json.Unmarshal(cp.Snapshot.Entities, &entities) == nil {
+				for _, rawEnt := range entities {
+					if ev, dErr := db.DecodeRelaySourceEvent(rawEnt); dErr == nil && ev.IssueUID != nil && *ev.IssueUID != "" {
+						addEntity("issue", *ev.IssueUID)
+					}
+				}
+			}
 		}
 	}
 	var rawRollback string

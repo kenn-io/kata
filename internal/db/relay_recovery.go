@@ -90,12 +90,18 @@ type RelayRootRollbackInfo struct {
 	RootOnlyCount       int
 }
 
+// RelayCheckpointEntity identifies one entity present in a root reset snapshot.
+type RelayCheckpointEntity struct {
+	Kind      string
+	EntityUID string
+}
+
 // RelayCheckpointMeta summarizes the currently installed root reset checkpoint
 // and any active root-rollback marker for a project.
 type RelayCheckpointMeta struct {
-	InstalledRootEpoch      int64
-	InstalledSnapshotDigest string
-	RollbackRootEpoch       int64
+	InstalledRootEpoch int64
+	InstalledEntities  []RelayCheckpointEntity
+	RollbackRootEpoch  int64
 }
 
 // RelayCursorStore exposes read-only relay stream cursor, digest, and rollback

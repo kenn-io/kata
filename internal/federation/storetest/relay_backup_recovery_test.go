@@ -1425,3 +1425,62 @@ func TestRelayHubRestoreReusedEpochDifferentSnapshotReplacesSpokeAndLeaveCleansP
 		}
 	}
 }
+
+func TestRelaySameEpochHubRestoreWithPostRestorePurgeReplaysAcknowledgedEdit(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-same-epoch")
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-same-epoch-project", false)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			// Create an unrelated root issue before backup, then back up the hub.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			toPurge, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Unrelated purge target", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Spoke creates and syncs a new task in the same epoch (epoch 1).
+			spokeTask, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spoke.Project.ID, Title: "Acknowledged edit before same-epoch restore", Author: spoke.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+			_, err = root.Store.IssueByUID(ctx, spokeTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore the hub to the backup (same epoch 1) and purge the unrelated
+			// issue before reconnecting so handshake reports ResetRequired=true.
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restored
+			root.Serve(t)
+			restoredPurge, err := root.Store.IssueByUID(ctx, toPurge.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.Store.PurgeIssue(ctx, restoredPurge.ID, root.Account, new("purge after same-epoch restore"))
+			require.NoError(t, err)
+
+			// Spoke must rewind its lost acknowledged edit even though ResetRequired
+			// is true, replay it before installing the reset checkpoint, and drop
+			// the purged issue without stalling on omitted receipt history.
+			binding, err := spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, spoke.Store, binding, spoke.Credential), "root hub lost")
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, spoke)
+			}
+			for _, node := range []*federationtest.RelayMatrixNode{root, spoke} {
+				got, gotErr := node.Store.IssueByUID(ctx, spokeTask.UID, db.IncludeDeletedNo)
+				require.NoError(t, gotErr, "node %s must retain spoke's acknowledged task", node.Account)
+				require.Equal(t, "Acknowledged edit before same-epoch restore", got.Title)
+				_, purgeErr := node.Store.IssueByUID(ctx, toPurge.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, purgeErr, db.ErrNotFound, "node %s must drop purged issue", node.Account)
+			}
+		})
+	}
+}

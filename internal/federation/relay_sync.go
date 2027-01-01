@@ -245,6 +245,19 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			if err != nil {
 				return err
 			}
+			// 1. Hub restored behind this spoke's acknowledged outbound edits:
+			// rewind local outbox BEFORE any reset drain so lost edits resend
+			// even when the restored hub also purged another issue and requires
+			// a reset in the same epoch.
+			if len(quarantines) == 0 && handshake.AcceptedEventThrough < local.EventAcknowledged {
+				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+					return err
+				}
+				n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, handshake.AcceptedEventThrough)
+				if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
+					return lost
+				}
+			}
 			if handshake.ResetRequired {
 				spokeBehindOnReset = spokeBehind
 				if !rootRollbackOnReset && len(quarantines) == 0 {
@@ -262,17 +275,6 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 					}
 				}
 			} else if len(quarantines) == 0 {
-				// 1. Hub restored behind this spoke's acknowledged outbound edits:
-				// rewind local outbox so our lost edits resend before any reset.
-				if handshake.AcceptedEventThrough < local.EventAcknowledged {
-					if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-						return err
-					}
-					n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, handshake.AcceptedEventThrough)
-					if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
-						return lost
-					}
-				}
 				// 2. Spoke restored from its own backup behind the upstream hub:
 				// install a fresh checkpoint at epoch+1 while preserving any
 				// post-restore local edits on a leaf spoke.
@@ -589,7 +591,7 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				}
 			}
 			if !superseded {
-				_, provenance, err := db.DecodeRootResetPayload(historical, checkpoint.Snapshot)
+				checkpointEvents, provenance, err := db.DecodeRootResetPayload(historical, checkpoint.Snapshot)
 				if err != nil {
 					return n, false, err
 				}
@@ -604,15 +606,33 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				if err != nil {
 					return n, false, err
 				}
-				// A restored hub can also reuse the same root manifest epoch
-				// with a different snapshot (e.g. a post-restore purge minted
-				// a new epoch-2 checkpoint after this spoke already installed
-				// the pre-restore epoch-2 checkpoint). Require a strictly newer
-				// replacement manifest whenever the epoch or snapshot differs.
-				manifestDiffers := checkpoint.Manifest.ResetEpoch > installedRootEpoch ||
-					(installedRootEpoch > 0 && (checkpoint.Manifest.ResetEpoch != installedRootEpoch ||
-						(cpMeta.InstalledSnapshotDigest != "" && checkpoint.Manifest.SnapshotDigest != cpMeta.InstalledSnapshotDigest)))
-				if supersededBlocked || manifestDiffers {
+				// A restored hub regenerating the same epoch assigns fresh
+				// synthetic snapshot event UIDs, so compare committed entities
+				// rather than raw snapshot digest: keep the installed checkpoint
+				// unchanged when the restored checkpoint is identical or a
+				// superset, and require replacement whenever the epoch changed
+				// or any entity from the installed snapshot was purged/omitted.
+				omitsInstalledEntity := false
+				if len(cpMeta.InstalledEntities) > 0 {
+					present := make(map[db.RelayCheckpointEntity]struct{}, len(provenance.Entities)+len(checkpointEvents))
+					for _, ref := range provenance.Entities {
+						present[db.RelayCheckpointEntity{Kind: ref.Kind, EntityUID: ref.EntityUID}] = struct{}{}
+					}
+					for _, ev := range checkpointEvents {
+						if ev.IssueUID != nil && *ev.IssueUID != "" {
+							present[db.RelayCheckpointEntity{Kind: "issue", EntityUID: *ev.IssueUID}] = struct{}{}
+						}
+					}
+					for _, ent := range cpMeta.InstalledEntities {
+						if _, ok := present[ent]; !ok {
+							omitsInstalledEntity = true
+							break
+						}
+					}
+				}
+				manifestRequiresReplacement := checkpoint.Manifest.ResetEpoch > installedRootEpoch ||
+					(installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch == installedRootEpoch && omitsInstalledEntity)
+				if supersededBlocked || manifestRequiresReplacement {
 					rootOmitted = true
 				}
 				// Persist the replacement requirement BEFORE activating epoch on
