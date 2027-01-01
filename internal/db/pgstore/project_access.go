@@ -475,6 +475,51 @@ func (s *Store) ProjectAccessTransactionFence(actor string, projectUIDs []string
 	}
 }
 
+const hiddenProjectForActorSQL = `SELECT 1 FROM projects p LEFT JOIN project_access_policies a ON a.project_uid=p.uid WHERE p.uid<>$1 AND NOT (COALESCE(a.visibility,'all')='all' OR EXISTS(SELECT 1 FROM project_access_teams pat JOIN team_memberships tm ON tm.team_uid=pat.team_uid WHERE pat.project_uid=p.uid AND tm.actor=$2 AND tm.actor<>'')) LIMIT 1`
+
+// AllProjectsAccessibleToActor reports whether every non-system project
+// (active or archived) is accessible to actor in a single query.
+func (s *Store) AllProjectsAccessibleToActor(ctx context.Context, actor string) (bool, error) {
+	if actor != "" && db.ValidateTokenActor(actor) != nil {
+		return false, nil
+	}
+	var hidden int
+	err := s.QueryRowContext(ctx, hiddenProjectForActorSQL, db.SystemProjectUID, strings.TrimSpace(actor)).Scan(&hidden)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("all-projects access check: %w", err)
+	}
+	return false, nil
+}
+
+// AllProjectsAccessTransactionFence rechecks while holding the policy lock
+// through commit that no non-system project (active or archived) is hidden
+// from actor.
+func (s *Store) AllProjectsAccessTransactionFence(actor string) db.TransactionFence {
+	return func(ctx context.Context, tx db.Transaction) error {
+		if actor == "" && !db.UnrestrictedProjectWrites(ctx) {
+			return db.ErrNotFound
+		}
+		if actor != "" && db.ValidateTokenActor(actor) != nil {
+			return db.ErrNotFound
+		}
+		if err := lockProjectAccess(ctx, tx); err != nil {
+			return err
+		}
+		var hidden int
+		err := tx.QueryRowContext(ctx, hiddenProjectForActorSQL, db.SystemProjectUID, strings.TrimSpace(actor)).Scan(&hidden)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("all-projects access fence: %w", err)
+		}
+		return db.ErrNotFound
+	}
+}
+
 var _ db.ProjectAccessStorage = (*Store)(nil)
 
 // ExportProjectAccess emits owning-hub policy only for complete owner backups.

@@ -149,11 +149,13 @@ var alreadyImplemented = map[string]bool{
 	"SetProjectAccessPolicy":               true, // project_access.go
 	"AccessibleProjectUIDs":                true, // project_access.go
 	"ProjectAccessibleToActor":             true, // project_access.go
+	"AllProjectsAccessibleToActor":         true, // project_access.go
 	"AnonymousProjectAccess":               true, // project_access.go
 	"AnonymousAccessibleProjectUIDs":       true, // project_access.go
 	"ProjectAccessRevision":                true, // project_access.go
 	"ProjectByUIDTx":                       true, // projects.go
 	"ProjectAccessTransactionFence":        true, // project_access.go
+	"AllProjectsAccessTransactionFence":    true, // project_access.go
 	"ExportProjectAccess":                  true, // project_access.go
 	"ApplyExternalFieldProjection":         true, // external_roots.go
 	"ActiveFederationQuarantine":           true, // federation_quarantine.go
@@ -350,6 +352,7 @@ var alreadyImplemented = map[string]bool{
 	"ListPendingClaimRequestsForIssue":     true, // claims_pending.go
 	"ListProjects":                         true, // projects.go
 	"ListProjectsIncludingArchived":        true, // projects.go
+	"ListProjectsIncludingArchivedTx":      true, // projects.go
 	"ListRecurrencesByProject":             true, // recurrences.go
 	"LinkByEndpoints":                      true, // links.go
 	"LinkByID":                             true, // links.go

@@ -180,6 +180,7 @@ func TestIssueScopedBrowserSessionUsesSameRouteAllowlist(t *testing.T) {
 	}{
 		{name: "local embeddings status", method: http.MethodGet, path: "/api/v1/embeddings/local", want: http.StatusNoContent},
 		{name: "ordinary issue read", method: http.MethodGet, path: "/api/v1/projects/1/issues/abc4", want: http.StatusNoContent},
+		{name: "attachment link denied", method: http.MethodPost, path: "/api/v1/projects/1/issues/abc4/attachments/links", want: http.StatusForbidden},
 		{name: "cron run pruning denied", method: http.MethodPost, path: "/api/v1/projects/1/cron/runs/actions/prune", want: http.StatusForbidden},
 		{name: "recurrence denied", method: http.MethodGet, path: "/api/v1/projects/1/recurrences", want: http.StatusForbidden},
 		{name: "project deletion denied", method: http.MethodDelete, path: "/api/v1/projects/2", want: http.StatusForbidden},

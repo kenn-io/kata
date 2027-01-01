@@ -13,10 +13,15 @@ Only references federate. Attachments require Kata 0.21.0 or later.
 
 ## Configure the daemon
 
-Choose a Docbank vault whose contents you can share with every issue reader and
-metadata writer served by this daemon. A metadata writer can reference any
-content version in that vault, and a reader can fetch it through Kata. Folders
-organize files; use separate vaults for different audiences.
+Choose a Docbank vault whose contents you can share with every full-access
+issue reader and metadata writer served by this daemon. A metadata writer who
+can see every project on the daemon can reference any content version in that
+vault, and any reader of that issue can fetch it through Kata. Folders organize
+files; use separate vaults for different audiences. Callers restricted to an
+issue subtree, narrowed with `X-Kata-Project-Scope`, or hidden from any project
+by team visibility cannot link existing Docbank files or write raw
+`attachment.*` metadata; they can still upload new attachments, download
+attachments already on accessible issues, and unlink attachments.
 
 `kata docbank setup` turns attachments on for the current `KATA_HOME` and
 restarts its running daemons. Run it on each daemon that uploads or serves
@@ -248,7 +253,17 @@ Pass one positive node ID or an absolute Docbank path. The link pins the
 current content version by default, and `--version UUID` selects an older
 version of that same node.
 
-Linking requires daemon API 0.38.0 or newer.
+Linking requires daemon API 0.38.0 or newer, and requires access to every
+project on the daemon. Issue-scoped tokens receive `403
+scoped_operation_forbidden`, and callers restricted by team visibility or
+`X-Kata-Project-Scope` receive `403 docbank_link_forbidden`. Restricted callers
+can still upload new files with `kata docbank attachments add`.
+
+In a shared project, upgrade Kata on your computer, any relay between, and the
+hub. An upgraded hub can refuse links that come from or through an older one,
+and the command then fails with `502 hub_credential_rejected`. The credential
+is fine; upgrade that computer or relay. Uploads and downloads keep working
+meanwhile.
 
 Kata refuses directories, trashed files, versions belonging to another node,
 and file names that fail the same rules as uploads. Names must be valid UTF-8,
