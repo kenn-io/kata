@@ -145,7 +145,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.85.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -212,7 +212,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.85.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -341,7 +341,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.85.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -452,11 +452,11 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.85.0
 
       - name: Check Huma API conventions
         run: |
-          huma=go.kenn.io/kit/cmd/huma-check@v0.84.0
+          huma=go.kenn.io/kit/cmd/huma-check@v0.85.0
           kit-retry 3 5 go run -n "$huma"
           go run "$huma" ./...
 
@@ -663,7 +663,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.85.0
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -785,7 +785,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with: *linux-go-cache
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.85.0
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
@@ -1001,7 +1001,7 @@ jobs:
           install: false
           env: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.85.0
 
       - name: Install mise tools
         env:

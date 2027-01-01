@@ -47,7 +47,7 @@ describe('IssueFilters', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Project: All projects' }))
     const projectInput = screen.getByRole('combobox', { name: 'Project' })
     expect(document.activeElement).toBe(projectInput)
-    await fireEvent.input(projectInput, { target: { value: 'exam' } })
+    await fireEvent.input(projectInput, { target: { value: 'proj exam' } })
     await fireEvent.mouseDown(screen.getByRole('option', { name: /example-project/ }))
 
     await waitFor(() => expect(changes.length).toBeGreaterThanOrEqual(5))
