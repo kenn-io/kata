@@ -46,6 +46,10 @@ const closeWordHits = `
  FROM terms` + closeMessages + `
    AND kata_search_vector(regexp_replace(left((e.payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')) @@ terms.q`
 
+// bodyStart is the part of a long body that kata_search_vector indexes. The cut
+// must match that function, so that a word cut in two never matches.
+const bodyStart = `regexp_replace(left(i.body || ' ', 100001), '[^[:space:][:punct:]]*$', '')`
+
 // substringHits matches words inside unspaced text. Titles rank above bodies and comments.
 const substringHits = `
  UNION ALL
@@ -173,7 +177,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
    AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
-        OR (length(i.body) > 100000 AND kata_search_vector(left(i.body, 100000)) @@ terms.q)
+        OR (length(i.body) > 100000 AND kata_search_vector(`+bodyStart+`) @@ terms.q)
         OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_close) AS in_close
@@ -193,7 +197,7 @@ SELECT `+issueColumns+`,
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  CROSS JOIN LATERAL (SELECT kata_search_vector(i.title) AS title, kata_search_vector(i.body) AS body,
-       CASE WHEN length(i.body) > 100000 THEN kata_search_vector(left(i.body, 100000)) END AS body_start OFFSET 0) vectors`+db.SearchCommentJoin+`
+       CASE WHEN length(i.body) > 100000 THEN kata_search_vector(`+bodyStart+`) END AS body_start OFFSET 0) vectors`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
  ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), instantKeySQL("c", "created_at"), order)
 	rows, err := s.QueryContext(ctx, query, predicateArgs...)

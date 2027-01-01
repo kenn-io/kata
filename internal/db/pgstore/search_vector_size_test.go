@@ -126,6 +126,16 @@ func TestSearchVectorCutKeepsWholeWords(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, hits, want, query)
 	}
+
+	// The cut of a long body must not report a word that the body doesn't hold.
+	cut, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "cut", Body: start + "birdcage", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: cut.ID, Body: "a bird", Author: "tester"})
+	require.NoError(t, err)
+	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "bird"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, []string{"comments"}, hits[0].MatchedIn)
 }
 
 // A body can fit the limit alone but not together with its title. The stored data
