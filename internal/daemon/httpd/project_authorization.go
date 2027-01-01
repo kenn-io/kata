@@ -637,15 +637,27 @@ func AuthorizeActorAllProjects(ctx context.Context, store db.Storage, actor stri
 	return nil
 }
 
+// DocbankLinkProjectsChangedError reports that the daemon's project catalog
+// changed between host approval and transaction commit so the caller can retry.
+func DocbankLinkProjectsChangedError() error {
+	return api.NewError(
+		http.StatusConflict,
+		"docbank_link_projects_changed",
+		"projects changed while authorizing Docbank link",
+		"retry the link request",
+		nil,
+	)
+}
+
 // AuthorizeFederatedDocbankLink checks whether a federated attachment link
 // request may resolve files from the daemon's Docbank vault. The enrollment
 // actor, any forwarded X-Kata-Project-Scope limit, and any embedding host's
 // FederationAccessController must approve every non-system project (active or
 // archived) on this daemon outside any database transaction. The returned
 // context carries a transaction fence that rechecks native visibility and the
-// approved project set under the project-access lock before running the
-// collected host transaction fences—never calling AuthorizeFederation while a
-// transaction is open.
+// approved project set (including the target project) under the project-access
+// lock before running the collected host transaction fences—never calling
+// AuthorizeFederation while a transaction is open.
 func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed FederationPrincipal) (context.Context, error) {
 	if err := AuthorizeActorAllProjects(ctx, cfg.DB, fed.Actor); err != nil {
 		return ctx, err
@@ -672,8 +684,14 @@ func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed Federati
 		}
 		if cfg.HostFederationAccess != nil {
 			approved = make(map[string]db.Project, len(projects))
+			approved[fed.request.Project.UID] = fed.request.Project
+			foundTarget := false
 			for _, project := range projects {
 				if project.UID == fed.request.Project.UID {
+					foundTarget = true
+					if !sameProjectForHostAuth(fed.request.Project, project) {
+						return ctx, DocbankLinkProjectsChangedError()
+					}
 					continue
 				}
 				peerCtx := ctx
@@ -704,6 +722,9 @@ func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed Federati
 				approved[project.UID] = project
 				peerFence = composeFederationTransactionFences(peerFence, sanitizeFederationTransactionFence(hostDecision.TransactionFence))
 			}
+			if !foundTarget {
+				return ctx, DocbankLinkProjectsChangedError()
+			}
 		}
 	}
 	linkFence := func(fenceCtx context.Context, tx db.Transaction) error {
@@ -731,13 +752,13 @@ func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed Federati
 		if cfg.HostFederationAccess == nil {
 			return nil
 		}
+		if len(liveProjects) != len(approved) {
+			return DocbankLinkProjectsChangedError()
+		}
 		for _, project := range liveProjects {
-			if project.UID == fed.request.Project.UID {
-				continue
-			}
 			prev, ok := approved[project.UID]
 			if !ok || !sameProjectForHostAuth(prev, project) {
-				return ErrHostAccessDenied
+				return DocbankLinkProjectsChangedError()
 			}
 		}
 		if peerFence != nil {
@@ -748,12 +769,12 @@ func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed Federati
 	return db.WithAdditionalTransactionFence(ctx, linkFence), nil
 }
 
+// sameProjectForHostAuth compares only the project fields exposed to embedding
+// hosts on kata.Project (identity, name, and active/archived state), so routine
+// project metadata edits do not spuriously reject in-flight Docbank links.
 func sameProjectForHostAuth(a, b db.Project) bool {
 	return a.ID == b.ID &&
 		a.UID == b.UID &&
 		a.Name == b.Name &&
-		a.Revision == b.Revision &&
-		string(a.Metadata) == string(b.Metadata) &&
-		(a.DeletedAt == nil) == (b.DeletedAt == nil) &&
-		(a.DeletedAt == nil || a.DeletedAt.Equal(*b.DeletedAt))
+		(a.DeletedAt == nil) == (b.DeletedAt == nil)
 }
