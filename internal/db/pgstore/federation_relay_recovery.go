@@ -69,6 +69,30 @@ func (s *Store) RecordRelayCheckpointOmissions(ctx context.Context, projectID in
 	return ready, err
 }
 
+// RelayCheckpointMetadata returns the installed checkpoint's root manifest epoch
+// and any recorded root-rollback epoch.
+func (s *Store) RelayCheckpointMetadata(ctx context.Context, projectUID string) (int64, int64, error) {
+	var installed, rollback int64
+	err := s.withRepeatableReadTx(ctx, func(tx *sql.Tx) error {
+		var txErr error
+		installed, rollback, txErr = feddb.RelayCheckpointMetadataTx(ctx, tx, projectUID)
+		return mapSQLError(txErr, nil)
+	})
+	return installed, rollback, err
+}
+
+// HeldRelayPushEvents decodes durable held-outbox source events for eventUIDs.
+func (s *Store) HeldRelayPushEvents(ctx context.Context, projectUID string, eventUIDs []string) ([]db.RemoteEvent, bool, error) {
+	var events []db.RemoteEvent
+	var ok bool
+	err := s.withRepeatableReadTx(ctx, func(tx *sql.Tx) error {
+		var txErr error
+		events, ok, txErr = feddb.HeldRelayPushEventsTx(ctx, tx, projectUID, eventUIDs)
+		return mapSQLError(txErr, nil)
+	})
+	return events, ok, err
+}
+
 // CountPendingRelayOutboxEvents counts unacknowledged outbound event rows for
 // (bindingUID, epoch) without mutating emitted state.
 func (s *Store) CountPendingRelayOutboxEvents(ctx context.Context, bindingUID string, epoch int64) (int, error) {
@@ -434,7 +458,7 @@ func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectI
 
 func (b relayResetBackend) RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error {
 	_, err := b.tx.ExecContext(ctx,
-		`UPDATE federation_relay_outbox SET acknowledged=1 WHERE binding_uid=$1 AND reset_epoch<=$2 AND acknowledged=0`,
+		`UPDATE federation_relay_outbox SET emitted=1, acknowledged=1 WHERE binding_uid=$1 AND reset_epoch<=$2 AND acknowledged=0`,
 		bindingUID, throughEpoch,
 	)
 	return mapSQLError(err, nil)

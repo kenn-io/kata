@@ -108,9 +108,10 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		ctx = db.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
 		ctx = db.WithRelayRequestedEpoch(ctx, in.Epoch)
+		ctx = db.WithRelayMinRootEpoch(ctx, in.MinRootEpoch)
 		checkpoint, err := store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
 		if errors.Is(err, db.ErrRelayResetNeedsUpstream) {
-			if fetchErr := fetchUpstreamRelayCheckpointForChild(ctx, cfg, store, in.ProjectID); fetchErr == nil {
+			if fetchErr := fetchUpstreamRelayCheckpointForChild(ctx, cfg, store, in.ProjectID, in.MinRootEpoch); fetchErr == nil {
 				checkpoint, err = store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
 			}
 		}
@@ -501,7 +502,7 @@ func relayEnrollmentNeedsReset(ctx context.Context, store db.Storage, bindingUID
 	return capability.RelayEnrollmentNeedsReset(ctx, bindingUID)
 }
 
-func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config, store db.RelayResetStore, projectID int64) error {
+func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config, store db.RelayResetStore, projectID, minRootEpoch int64) error {
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if err != nil {
 		return err
@@ -540,6 +541,9 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 	}
 	nextEpoch := binding.RelayConfig.ResetEpoch + 1
 	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/reset?epoch=%d", baseURL, binding.HubProjectID, nextEpoch)
+	if minRootEpoch > 0 {
+		endpoint += fmt.Sprintf("&min_root_epoch=%d", minRootEpoch)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
@@ -550,7 +554,9 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, db.MaxRelayEnvelopeBytes+1<<20))
+	// Encoded JSON + base64 expands a 64 MiB decoded snapshot past 65 MiB;
+	// InstallRelayReset enforces the exact MaxRelayEnvelopeBytes decoded limit.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*db.MaxRelayEnvelopeBytes+4<<20))
 	if err != nil {
 		return err
 	}

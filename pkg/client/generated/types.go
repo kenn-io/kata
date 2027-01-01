@@ -8415,6 +8415,7 @@ type RelayHandshake struct {
 	ResetRequired              bool                `json:"reset_required"`
 	Root                       RootKeyPin          `json:"root"`
 	RootKeyTransitions         []RootKeyTransition `json:"root_key_transitions,omitempty"`
+	RootRollback               *bool               `json:"root_rollback,omitempty"`
 	UpstreamInstanceUID        string              `json:"upstream_instance_uid" validate:"required"`
 }
 

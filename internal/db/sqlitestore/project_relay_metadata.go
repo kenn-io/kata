@@ -33,6 +33,7 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 		WHERE key = ?
 		   OR key = ?
 		   OR key = ?
+		   OR key = ?
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
@@ -44,6 +45,7 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?`,
 		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, db.ProjectStreamResetMetadataPrefix+projectUID,
+		db.RelayRootRollbackKey(projectUID),
 		resetPrefix, resetPrefix, transitionPrefix, transitionPrefix, pendingPrefix, pendingPrefix,
 		supersededPrefix, supersededPrefix, bootstrapPrefix, bootstrapPrefix,
 		identityDependencyPrefix, identityDependencyPrefix, ackPrefix, ackPrefix,

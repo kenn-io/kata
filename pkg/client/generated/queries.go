@@ -533,7 +533,8 @@ func (o OfferRelayDeliveriesQuery) Validate() error {
 }
 
 type GetRelayResetQuery struct {
-	Epoch *int64 `json:"epoch,omitempty" validate:"omitempty,gte=0"`
+	Epoch        *int64 `json:"epoch,omitempty" validate:"omitempty,gte=0"`
+	MinRootEpoch *int64 `json:"min_root_epoch,omitempty" validate:"omitempty,gte=0"`
 }
 
 func (g GetRelayResetQuery) Validate() error {

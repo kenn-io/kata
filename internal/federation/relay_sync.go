@@ -227,6 +227,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		return syncRelayStreams(ctx, store, project, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 	}
 	spokeBehindOnReset := false
+	rootRollbackOnReset := handshake.RootRollback
 	if handshake.ResetEpoch == c.ResetEpoch && handshake.HasCursors {
 		if cursorStore, ok := store.(db.RelayCursorStore); ok {
 			quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
@@ -243,6 +244,20 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			}
 			if handshake.ResetRequired {
 				spokeBehindOnReset = spokeBehind
+				if !rootRollbackOnReset && len(quarantines) == 0 {
+					if rb, rbErr := cursorStore.RelayRootRollbackState(ctx, db.RelayRootRollbackQuery{
+						ProjectID:        binding.ProjectID,
+						ProjectUID:       project.UID,
+						BindingUID:       c.BindingUID,
+						Epoch:            c.ResetEpoch,
+						HubEventHead:     handshake.EventHead,
+						HubEventDigest:   handshake.EventHeadDigest,
+						HubReceiptHead:   handshake.ReceiptHead,
+						HubReceiptDigest: handshake.ReceiptHeadDigest,
+					}); rbErr == nil && rb.HasRootOnlyRollback {
+						rootRollbackOnReset = true
+					}
+				}
 			} else if len(quarantines) == 0 {
 				// 1. Hub restored behind this spoke's acknowledged outbound edits:
 				// rewind local outbox so our lost edits resend before any reset.
@@ -319,7 +334,15 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		checkpoint, err := client.RelayReset(ctx, remoteProjectID, 0)
+		var minRootEpoch int64
+		if handshake.ResetRequired {
+			if cursorStore, ok := store.(db.RelayCursorStore); ok {
+				if installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); metaErr == nil && installedRootEpoch > 0 {
+					minRootEpoch = installedRootEpoch + 1
+				}
+			}
+		}
+		checkpoint, err := client.RelayReset(ctx, remoteProjectID, 0, minRootEpoch)
 		if err != nil {
 			return err
 		}
@@ -333,7 +356,10 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		// Preserve post-restore local edits on a leaf spoke when catching up
 		// from an earlier epoch or an interrupted spoke-behind-hub recovery.
 		if spokeBehindOnReset || handshake.ResetEpoch > c.ResetEpoch {
-			installCtx = db.WithRelaySpokeRestorePreserveLocal(ctx)
+			installCtx = db.WithRelaySpokeRestorePreserveLocal(installCtx)
+		}
+		if rootRollbackOnReset {
+			installCtx = db.WithRelayRootRollbackInstall(installCtx)
 		}
 		if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
 			return err
@@ -391,7 +417,13 @@ func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding 
 		return binding, err
 	}
 	nextEpoch := c.ResetEpoch + 1
-	checkpoint, err := client.RelayReset(ctx, remoteProjectID, nextEpoch)
+	var minRootEpoch int64
+	if cursorStore, ok := store.(db.RelayCursorStore); ok {
+		if installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, binding.HubProjectUID); metaErr == nil && installedRootEpoch > 0 {
+			minRootEpoch = installedRootEpoch + 1
+		}
+	}
+	checkpoint, err := client.RelayReset(ctx, remoteProjectID, nextEpoch, minRootEpoch)
 	if err != nil {
 		return binding, err
 	}

@@ -24,6 +24,7 @@ func IsFederationLocalMetaKey(key string) bool {
 		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
 		strings.HasPrefix(key, DisplacedRelayReceiptPrefix) ||
 		strings.HasPrefix(key, RelayHeldOutboxMetadataPrefix) ||
+		strings.HasPrefix(key, RelayRootRollbackMetadataPrefix) ||
 		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||
 		strings.HasPrefix(key, FederationLeaveFencePrefix) ||
 		strings.HasPrefix(key, PrivateIssuePrefix) ||

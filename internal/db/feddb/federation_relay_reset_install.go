@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"strconv"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -212,16 +213,27 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 				return err
 			}
 			if !hasOther {
+				// Also include every receipted event from the checkpoint's
+				// provenance (even if its issue was later purged on the root)
+				// so restoring an older spoke backup cannot resurrect a task
+				// the root already accepted and purged.
+				rootReceipted := make(map[string]string, len(install.provenance.Receipts))
+				for _, receipt := range install.provenance.Receipts {
+					if receipt.ProjectUID == install.projectUID && receipt.AuthorityUID == install.pin.AuthorityUID {
+						rootReceipted[receipt.EventUID] = receipt.ContentHash
+					}
+				}
 				preservedByUID := make(map[string]string, len(pendingLocal))
 				for _, ev := range pendingLocal {
-					if rootAccepted[ev.EventUID] == ev.ContentHash {
+					if rootAccepted[ev.EventUID] == ev.ContentHash || rootReceipted[ev.EventUID] == ev.ContentHash {
 						continue
 					}
 					install.preservedLocal = append(install.preservedLocal, ev)
 					preservedByUID[ev.EventUID] = ev.ContentHash
 				}
-				acceptedOrPreserved := make(map[string]string, len(rootAccepted)+len(preservedByUID))
+				acceptedOrPreserved := make(map[string]string, len(rootAccepted)+len(rootReceipted)+len(preservedByUID))
 				maps.Copy(acceptedOrPreserved, rootAccepted)
+				maps.Copy(acceptedOrPreserved, rootReceipted)
 				maps.Copy(acceptedOrPreserved, preservedByUID)
 				awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID)
 				if err != nil {
@@ -373,6 +385,15 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 	}
 	if err := p.installEpoch(ctx, install); err != nil {
 		return err
+	}
+	if db.RelayRootRollbackInstall(ctx) {
+		if err := p.Backend.PutMeta(ctx, db.RelayRootRollbackKey(install.projectUID), strconv.FormatInt(install.checkpoint.Manifest.ResetEpoch, 10)); err != nil {
+			return err
+		}
+	} else {
+		if err := p.Backend.DeleteMeta(ctx, db.RelayRootRollbackKey(install.projectUID)); err != nil {
+			return err
+		}
 	}
 	if heldBackend, ok := p.Backend.(RelayHeldOutboxBackend); ok {
 		if err := heldBackend.AdvanceRelayHeldOutboxEpoch(ctx, install.projectUID, install.bindingUID, install.config.ResetEpoch); err != nil {

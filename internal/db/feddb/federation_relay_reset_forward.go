@@ -117,6 +117,9 @@ func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, gran
 	if err := json.Unmarshal([]byte(raw), &checkpoint, json.RejectUnknownMembers(true)); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
+	if minRoot := db.RelayMinRootEpoch(ctx); minRoot > 0 && checkpoint.Manifest.ResetEpoch < minRoot {
+		return db.RelayResetCheckpoint{}, db.ErrRelayResetNeedsUpstream
+	}
 	historical, err := p.Backend.RootPin(ctx, pin.ProjectUID, checkpoint.Manifest.KeyID)
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err

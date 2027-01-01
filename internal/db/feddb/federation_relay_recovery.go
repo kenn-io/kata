@@ -6,28 +6,96 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"go.kenn.io/kata/internal/db"
 )
 
-func hasRelayResetRollbackBlockerTx(ctx context.Context, tx db.Transaction, projectID int64, projectUID, bindingUID string, epoch int64) (bool, error) {
+func hasRelayResetRollbackBlockerTx(ctx context.Context, tx db.Transaction, projectID int64, bindingUID string, epoch int64) (bool, error) {
 	var blocked bool
+	// Both outbox checks probe idx_relay_outbox_pending starting on binding_uid
+	// and stream; filtering federation_enrollments by project_id first avoids
+	// scanning other projects' pending rows on leaf spokes.
 	err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS(
 			SELECT 1 FROM federation_relay_outbox
-			WHERE project_uid=$1 AND binding_uid=$2 AND reset_epoch<>$3 AND acknowledged=0
+			WHERE binding_uid=$1
+			  AND stream IN ('events','receipts','artifacts')
+			  AND reset_epoch<>$2
+			  AND acknowledged=0
 		) OR EXISTS(
-			SELECT 1 FROM federation_relay_outbox o
-			JOIN federation_enrollments e
-			  ON e.relay_binding_uid=o.binding_uid AND e.relay_reset_epoch=o.reset_epoch
-			WHERE o.project_uid=$1 AND o.acknowledged=0 AND e.revoked_at IS NULL
+			SELECT 1 FROM federation_enrollments e
+			WHERE e.project_id=$3
+			  AND e.relay_protocol_version=1
+			  AND e.revoked_at IS NULL
+			  AND EXISTS(
+			      SELECT 1 FROM federation_relay_outbox o
+			      WHERE o.binding_uid=e.relay_binding_uid
+			        AND o.stream IN ('events','receipts','artifacts')
+			        AND o.reset_epoch=e.relay_reset_epoch
+			        AND o.acknowledged=0
+			  )
 		) OR EXISTS(
 			SELECT 1 FROM pending_claim_requests
-			WHERE project_id=$4 AND rejected_at IS NULL AND resolved_at IS NULL
+			WHERE project_id=$3 AND rejected_at IS NULL AND resolved_at IS NULL
 		)`,
-		projectUID, bindingUID, epoch, projectID,
+		bindingUID, epoch, projectID,
 	).Scan(&blocked)
 	return blocked, err
+}
+
+// RelayCheckpointMetadataTx reads the root manifest epoch of the installed
+// checkpoint and any recorded root-rollback epoch using exact PK lookups.
+func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUID string) (installedRootEpoch, rollbackRootEpoch int64, err error) {
+	var raw string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayResetMetadataPrefix+projectUID).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, err
+	}
+	if err == nil {
+		var cp db.RelayResetCheckpoint
+		if json.Unmarshal([]byte(raw), &cp) == nil {
+			installedRootEpoch = cp.Manifest.ResetEpoch
+		}
+	}
+	var rawRollback string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayRootRollbackKey(projectUID)).Scan(&rawRollback)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return installedRootEpoch, 0, err
+	}
+	if err == nil {
+		rollbackRootEpoch, _ = strconv.ParseInt(rawRollback, 10, 64)
+	}
+	return installedRootEpoch, rollbackRootEpoch, nil
+}
+
+// HeldRelayPushEventsTx decodes durable held-outbox source events for eventUIDs
+// via exact primary-key meta lookups. Reports ok=false if any UID is absent.
+func HeldRelayPushEventsTx(ctx context.Context, tx db.Transaction, projectUID string, eventUIDs []string) ([]db.RemoteEvent, bool, error) {
+	if len(eventUIDs) == 0 {
+		return nil, false, nil
+	}
+	out := make([]db.RemoteEvent, 0, len(eventUIDs))
+	for _, uid := range eventUIDs {
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayHeldOutboxKey(projectUID, uid)).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		var rec db.RelayHeldOutboxRecord
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+			return nil, false, err
+		}
+		ev, err := db.DecodeRelaySourceEvent(rec.Envelope.Body)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, ev)
+	}
+	return out, true, nil
 }
 
 // RelayBindingCursorStateTx reads durable outbox and inbox stream positions and
@@ -143,7 +211,7 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 	// Do not ask the hub to advance reset_epoch while earlier-epoch upstream
 	// rows, active non-superseded downstream deliveries, or open claim requests
 	// would block InstallRelayReset.
-	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, q.ProjectID, q.ProjectUID, q.BindingUID, q.Epoch)
+	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, q.ProjectID, q.BindingUID, q.Epoch)
 	if err != nil {
 		return info, fmt.Errorf("check relay root rollback blockers: %w", err)
 	}
@@ -151,11 +219,13 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 		return info, nil
 	}
 
-	// 1. Check alive displaced receipt witnesses.
+	// 1. Check alive displaced receipt witnesses via an indexed PK range scan
+	// on meta(key); ULIDs lie strictly within ['0', 'Z...Z'] in both BINARY/C
+	// and UTF-8 collations.
 	prefix := db.DisplacedRelayReceiptPrefix + q.ProjectUID + "."
 	wRows, err := tx.QueryContext(ctx,
-		`SELECT value FROM meta WHERE substr(key,1,length($1))=$1`,
-		prefix)
+		`SELECT value FROM meta WHERE key >= $1 AND key <= $2`,
+		prefix+"0", prefix+"ZZZZZZZZZZZZZZZZZZZZZZZZZZ")
 	if err != nil {
 		return info, fmt.Errorf("read displaced relay receipts: %w", err)
 	}
@@ -408,7 +478,7 @@ func RecordRelayCheckpointOmissionsTx(ctx context.Context, tx *sql.Tx, projectID
 	if rootCount == 0 || siblingCount > 0 {
 		return false, nil
 	}
-	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, projectID, projectUID, bindingUID, epoch)
+	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, projectID, bindingUID, epoch)
 	if err != nil {
 		return false, fmt.Errorf("check relay root rollback blockers: %w", err)
 	}

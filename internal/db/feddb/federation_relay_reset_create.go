@@ -156,7 +156,9 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		if err != nil {
 			return db.RelayResetCheckpoint{}, err
 		}
-		if !refresh && (requestedEpoch != grant.RelayResetEpoch+1 || result.Translation.Authority.Epoch != grant.RelayResetEpoch) {
+		minRoot := db.RelayMinRootEpoch(ctx)
+		needsHigherRoot := minRoot > 0 && result.Manifest.ResetEpoch < minRoot && (requestedEpoch == grant.RelayResetEpoch+1 || result.Translation.Authority.Epoch == grant.RelayResetEpoch+1)
+		if !refresh && !needsHigherRoot && (requestedEpoch != grant.RelayResetEpoch+1 || result.Translation.Authority.Epoch != grant.RelayResetEpoch) {
 			return p.AuthorizeCheckpointDownload(ctx, bindingUID, result)
 		}
 	}
@@ -270,6 +272,9 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	rootEpoch, err := NextRootResetEpoch(retained)
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
+	}
+	if minRoot := db.RelayMinRootEpoch(ctx); minRoot > rootEpoch {
+		rootEpoch = minRoot
 	}
 	snapshotUID, err := uid.New()
 	if err != nil {

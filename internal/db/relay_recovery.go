@@ -15,6 +15,16 @@ func RelayHeldOutboxKey(projectUID, sourceUID string) string {
 	return RelayHeldOutboxMetadataPrefix + projectUID + "." + sourceUID
 }
 
+// RelayRootRollbackMetadataPrefix records the installed root manifest epoch
+// when a relay installed a root-only backup rollback checkpoint so downstream
+// children receiving that forwarded checkpoint reconcile rolled-back root edits.
+const RelayRootRollbackMetadataPrefix = "federation_relay_root_rollback."
+
+// RelayRootRollbackKey returns the metadata key recording a root-rollback epoch.
+func RelayRootRollbackKey(projectUID string) string {
+	return RelayRootRollbackMetadataPrefix + projectUID
+}
+
 // RelayHeldOutboxRecord is the durable immutable outbox payload kept while a
 // task's push edits are isolated in quarantine.
 type RelayHeldOutboxRecord struct {
@@ -75,6 +85,10 @@ type RelayCursorStore interface {
 	RelayBindingCursorState(ctx context.Context, bindingUID string, epoch int64) (RelayCursorState, error)
 	RelayOutboxDigestAt(ctx context.Context, bindingUID, stream string, epoch, sequence int64) (string, bool, error)
 	RelayRootRollbackState(ctx context.Context, q RelayRootRollbackQuery) (RelayRootRollbackInfo, error)
+	// RelayCheckpointMetadata returns the root manifest epoch of the currently
+	// installed checkpoint and, if that checkpoint reconciled a root rollback,
+	// its recorded rollback root epoch.
+	RelayCheckpointMetadata(ctx context.Context, projectUID string) (installedRootEpoch int64, rollbackRootEpoch int64, err error)
 	// RecordRelayCheckpointOmissions compares a restored root's re-created
 	// recovery checkpoint provenance against local live root receipts, records
 	// displaced receipt witnesses for any non-local omissions, and reports
@@ -92,6 +106,10 @@ type RelayQuarantineStore interface {
 	// durable hold metadata, and removes those unaccepted rows from the active
 	// outbox so unrelated tasks can advance.
 	HoldRelayPushQuarantine(ctx context.Context, p RecordFederationQuarantineParams, mergeQuarantineID int64) (FederationQuarantine, error)
+	// HeldRelayPushEvents decodes durable held-outbox source events for
+	// eventUIDs when the local events table no longer holds them (for example
+	// after an unrelated root reset checkpoint replaced local history).
+	HeldRelayPushEvents(ctx context.Context, projectUID string, eventUIDs []string) ([]RemoteEvent, bool, error)
 	// DeferRelayOutboxEvents atomically moves specified unacknowledged outbox
 	// events to fresh tail sequence IDs (preserving exact immutable bodies) so
 	// interleaved subject groups can be tested atomically without splitting a task.
@@ -132,4 +150,22 @@ func WithRelayRootRollbackInstall(ctx context.Context) context.Context {
 func RelayRootRollbackInstall(ctx context.Context) bool {
 	rollback, _ := ctx.Value(relayRootRollbackInstallKey{}).(bool)
 	return rollback
+}
+
+type relayMinRootEpochKey struct{}
+
+// WithRelayMinRootEpoch sets a minimum root manifest epoch floor for
+// CreateRelayReset so a restored root whose retained checkpoints were lost
+// issues a manifest epoch strictly above the recovering spoke's retained epoch.
+func WithRelayMinRootEpoch(ctx context.Context, epoch int64) context.Context {
+	if epoch <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, relayMinRootEpochKey{}, epoch)
+}
+
+// RelayMinRootEpoch returns the minimum root manifest epoch floor from ctx.
+func RelayMinRootEpoch(ctx context.Context) int64 {
+	epoch, _ := ctx.Value(relayMinRootEpochKey{}).(int64)
+	return epoch
 }

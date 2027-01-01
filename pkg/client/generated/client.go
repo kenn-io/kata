@@ -7644,7 +7644,8 @@ func (c *Client) GetRelayReset(ctx context.Context, options *GetRelayResetReques
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"epoch": {Style: "form", Explode: &[]bool{false}[0]},
+		"epoch":          {Style: "form", Explode: &[]bool{false}[0]},
+		"min_root_epoch": {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/federation/relay/reset",

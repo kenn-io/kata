@@ -338,14 +338,24 @@ func (c *Client) OfferRootKeyTransitions(ctx context.Context, projectID int64, t
 
 // RelayReset retrieves a retained root-signed checkpoint through the same
 // origin-pinned enrollment credential as ordinary relay delivery.
-func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64) (db.RelayResetCheckpoint, error) {
+func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64, minRootEpoch ...int64) (db.RelayResetCheckpoint, error) {
 	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(replicationDoer{c.client}))
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
 	options := &generated.GetRelayResetRequestOptions{PathParams: &generated.GetRelayResetPath{ProjectID: projectID}}
+	var query generated.GetRelayResetQuery
+	hasQuery := false
 	if epoch > 0 {
-		options.Query = &generated.GetRelayResetQuery{Epoch: &epoch}
+		query.Epoch = &epoch
+		hasQuery = true
+	}
+	if len(minRootEpoch) > 0 && minRootEpoch[0] > 0 {
+		query.MinRootEpoch = &minRootEpoch[0]
+		hasQuery = true
+	}
+	if hasQuery {
+		options.Query = &query
 	}
 	response, callErr := apiClient.GetRelayResetWithResponse(ctx, options)
 	var checkpoint db.RelayResetCheckpoint

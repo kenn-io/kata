@@ -8307,6 +8307,8 @@ components:
           items:
             $ref: "#/components/schemas/RootKeyTransition"
           type: array
+        root_rollback:
+          type: boolean
         upstream_instance_uid:
           type: string
       required:
@@ -14456,6 +14458,13 @@ paths:
         - explode: false
           in: query
           name: epoch
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: min_root_epoch
           schema:
             format: int64
             minimum: 0

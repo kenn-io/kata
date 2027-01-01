@@ -104,7 +104,9 @@ func TestRelaySpokeBackupRestoreCatchesUpAndContinuesSyncing(t *testing.T) {
 				_, err = spoke.Store.IssueByUID(ctx, afterHub.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
 
-				// A subsequent hub purge must succeed cleanly (retired old-epoch outbox rows).
+				// A subsequent hub purge must succeed cleanly (retired old-epoch outbox rows),
+				// and taking a fresh backup of the recovered spoke must pass export validation.
+				_ = collectPreparedRelayBackupRecords(t, spoke.Store)
 				_, err = root.Store.PurgeIssue(rootCtx, afterHub.ID, root.Account, new("post-catchup purge"))
 				require.NoError(t, err)
 				federationtest.SyncRelayMatrixNode(t, spoke)
@@ -447,6 +449,22 @@ func TestRelayPushQuarantineIsolatesMissingTaskAndContinuesOtherTasks(t *testing
 			_, err = root.Store.IssueByUID(ctx, healthyFourth.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 
+			// Even AFTER the unrelated purge replaced local events (removing the held
+			// source events from events), subsequent syncs must keep healthy tasks flowing
+			// rather than falling back to legacy project-wide quarantine.
+			healthyFifth, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spoke.Project.ID,
+				Title:     "Healthy task after reset history replacement",
+				Author:    spoke.Account,
+			})
+			require.NoError(t, err)
+			binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, spoke.Store, binding, spoke.Credential)
+			require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
+			_, err = root.Store.IssueByUID(ctx, healthyFifth.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
 			// Retrying re-enqueues ALL held events back onto the relay outbox in the active epoch.
 			binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
 			require.NoError(t, err)
@@ -588,6 +606,187 @@ func TestRelayPushQuarantineKeepsInterleavedSubjectAtomic(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, quarantines, 1)
 			require.Equal(t, []string{badCommentEv.UID}, quarantines[0].EventUIDs)
+		})
+	}
+}
+
+func TestRelaySpokeRestoreDoesNotResurrectPurgedTask(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-project", false)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			// Create a spoke task, back up the spoke BEFORE pushing it, then push and purge it at root.
+			purgedLocal, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spoke.Project.ID, Title: "Will be purged after push", Author: spoke.Account,
+			})
+			require.NoError(t, err)
+			spokeBackup := collectPreparedRelayBackupRecords(t, spoke.Store)
+
+			federationtest.SyncRelayMatrixNode(t, spoke)
+			rootCopy, err := root.Store.IssueByUID(ctx, purgedLocal.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			_, err = root.Store.PurgeIssue(rootCtx, rootCopy.ID, root.Account, new("purge synced task"))
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			// Restore spoke from pre-push backup: recovery must see the root receipt in
+			// the checkpoint and NOT resurrect the purged task.
+			restoredSpoke := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredSpoke.ImportReplay(ctx, spokeBackup, db.ImportOptions{}))
+			spoke.Store = restoredSpoke
+			spoke.Serve(t)
+
+			federationtest.SyncRelayMatrixNode(t, spoke)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			_, err = root.Store.IssueByUID(ctx, purgedLocal.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "restored spoke must not resurrect purged task on root")
+			_, err = spoke.Store.IssueByUID(ctx, purgedLocal.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "restored spoke must not resurrect purged task locally")
+		})
+	}
+}
+
+func TestRelayPushQuarantineInterleavedABACBDEFDeliversAllHealthyAndSingleHoldAllowsReset(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			author := federationtest.NewRelayMatrixNode(t, backend, "author-member")
+			spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, author, "author-project", false)
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-project", false)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			issueA, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Task A", Author: root.Account})
+			require.NoError(t, err)
+			issueC, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Task C", Author: root.Account})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Task B exists only after root backup (authored by sibling so root-only rollback doesn't clear it).
+			issueB, _, err := author.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.Project.ID, Title: "Task B vanished", Author: author.Account})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			spokeA, err := spoke.Store.IssueByUID(ctx, issueA.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			spokeB, err := spoke.Store.IssueByUID(ctx, issueB.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			spokeC, err := spoke.Store.IssueByUID(ctx, issueC.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Exact A B A C B D E F interleaving where B is refused.
+			_, _, err = spoke.Store.CreateComment(ctx, db.CreateCommentParams{IssueID: spokeA.ID, Author: spoke.Account, Body: "A1"})
+			require.NoError(t, err)
+			_, _, err = spoke.Store.CreateComment(ctx, db.CreateCommentParams{IssueID: spokeB.ID, Author: spoke.Account, Body: "B1"})
+			require.NoError(t, err)
+			_, _, err = spoke.Store.CreateComment(ctx, db.CreateCommentParams{IssueID: spokeA.ID, Author: spoke.Account, Body: "A2"})
+			require.NoError(t, err)
+			_, _, err = spoke.Store.CreateComment(ctx, db.CreateCommentParams{IssueID: spokeC.ID, Author: spoke.Account, Body: "C1 must not be skipped"})
+			require.NoError(t, err)
+			_, _, err = spoke.Store.CreateComment(ctx, db.CreateCommentParams{IssueID: spokeB.ID, Author: spoke.Account, Body: "B2"})
+			require.NoError(t, err)
+			issueD, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.Project.ID, Title: "Task D", Author: spoke.Account})
+			require.NoError(t, err)
+			issueE, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.Project.ID, Title: "Task E", Author: spoke.Account})
+			require.NoError(t, err)
+			issueF, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.Project.ID, Title: "Task F", Author: spoke.Account})
+			require.NoError(t, err)
+
+			binding, err := spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			for range 3 {
+				err = federation.SyncFederationOnce(ctx, spoke.Store, binding, spoke.Credential)
+				require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
+				binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+				require.NoError(t, err)
+			}
+
+			// Verify C's comment and D, E, F all arrived on root!
+			rootC, err := root.Store.IssueByUID(ctx, issueC.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			cComments, err := root.Store.CommentsByIssue(ctx, rootC.ID)
+			require.NoError(t, err)
+			require.Len(t, cComments, 1)
+			require.Equal(t, "C1 must not be skipped", cComments[0].Body)
+			for _, u := range []string{issueD.UID, issueE.UID, issueF.UID} {
+				_, err = root.Store.IssueByUID(ctx, u, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestRelayHubRollbackMultiSpokeAndIntermediateRelayForward(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spoke1 := federationtest.NewRelayMatrixNode(t, backend, "spoke1-member")
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke1, "spoke1-project", false)
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, spoke1)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolledBack, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Root task lost on restore", Author: root.Account,
+			})
+			require.NoError(t, err)
+			toPurge, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purged to advance epoch across multiple spokes", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke1)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			// Spoke 1 installs purge checkpoint first (root manifest epoch 2); relay installs second (root manifest epoch 3).
+			_, err = root.Store.PurgeIssue(rootCtx, toPurge.ID, root.Account, new("advance epoch"))
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke1)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			// Restore root from epoch-1 backup.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			// Both relay (which retained root manifest epoch 3) and leaf behind relay
+			// must converge without stale-epoch deadlock and remove rolledBack.
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+			}
+			_, err = relay.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "intermediate relay must reconcile rolled-back root task")
+			_, err = leaf.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "leaf behind intermediate relay must reconcile rolled-back root task")
 		})
 	}
 }

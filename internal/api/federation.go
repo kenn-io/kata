@@ -315,6 +315,7 @@ type RelayHandshake struct {
 	ReceiptHeadDigest          string `json:"receipt_head_digest,omitempty,omitzero"`
 	AcceptedEventThrough       int64  `json:"accepted_event_through,omitempty,omitzero"`
 	AcceptedEventDigest        string `json:"accepted_event_digest,omitempty,omitzero"`
+	RootRollback               bool   `json:"root_rollback,omitempty,omitzero"`
 }
 
 // RelayOfferRequest selects an authenticated stream prefix or exact offered artifact misses.
@@ -334,6 +335,7 @@ type RelayResetRequest struct {
 	ProjectID     int64  `path:"project_id"`
 	Authorization string `header:"Authorization"`
 	Epoch         int64  `query:"epoch" minimum:"0"`
+	MinRootEpoch  int64  `query:"min_root_epoch" minimum:"0"`
 }
 
 // RelayResetResponse returns the retained signed checkpoint and its hop translation.

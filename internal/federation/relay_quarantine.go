@@ -87,6 +87,31 @@ func loadRelayPushHolds(ctx context.Context, store db.Storage, project db.Projec
 		}
 		events, err := store.EventsByUIDs(ctx, binding.ProjectID, q.EventUIDs)
 		if errors.Is(err, db.ErrNotFound) {
+			// After an unrelated root reset replaces local history, held push
+			// events remain intact in durable hold metadata rather than the
+			// events table; decode their subjects from hold metadata so healthy
+			// tasks stay unblocked.
+			if qStore, ok := store.(db.RelayQuarantineStore); ok {
+				heldEvents, allHeld, hErr := qStore.HeldRelayPushEvents(ctx, project.UID, q.EventUIDs)
+				if hErr != nil {
+					return nil, hErr
+				}
+				if allHeld && len(heldEvents) > 0 {
+					events = make([]db.Event, 0, len(heldEvents))
+					for _, re := range heldEvents {
+						events = append(events, db.Event{
+							UID:             re.EventUID,
+							IssueUID:        re.IssueUID,
+							RelatedIssueUID: re.RelatedIssueUID,
+							Type:            re.Type,
+							Payload:         string(re.Payload),
+						})
+					}
+					err = nil
+				}
+			}
+		}
+		if errors.Is(err, db.ErrNotFound) {
 			holds.legacy = true
 			continue
 		}
@@ -385,27 +410,27 @@ func isolateRelayRefusedPushGroups(
 	turn *relaySyncTurn,
 ) error {
 	c := binding.RelayConfig
-	groups, err := groupRelayPushEnvelopes(ctx, store, binding.ProjectID, pending)
-	if err != nil || len(groups) <= 1 {
-		var label string
-		var q db.FederationQuarantine
-		if err == nil && len(groups) == 1 {
-			label = formatRelayHeldSubjects(ctx, store, project.Name, groups[0].subjects)
-		}
-		q, persistErr := persistRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, label, false, 0, validateLease)
-		if persistErr != nil {
-			return errors.Join(initialErr, persistErr)
-		}
-		if err == nil && len(groups) == 1 {
-			holds.rows++
-			holds.recordHeldGroup(q, groups[0].subjects, label)
-			return fmt.Errorf("%w: holding %s (%v)", db.ErrFederationPushQuarantined, label, initialErr)
-		}
-		return initialErr
-	}
 	qStore, ok := store.(db.RelayQuarantineStore)
 	if !ok {
 		return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, validateLease)
+	}
+	groups, err := groupRelayPushEnvelopes(ctx, store, binding.ProjectID, pending)
+	if err != nil || len(groups) == 0 {
+		q, persistErr := persistRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, "", false, 0, validateLease)
+		if persistErr != nil {
+			return errors.Join(initialErr, persistErr)
+		}
+		_ = q
+		return initialErr
+	}
+	if len(groups) == 1 {
+		// Hold even a single refused subject group aside in durable metadata so
+		// it never blocks subsequent unrelated root checkpoints or new healthy work.
+		label := formatRelayHeldSubjects(ctx, store, project.Name, groups[0].subjects)
+		if err := holdRelayGroup(ctx, store, project, binding, groups[0], initialErr, holds, validateLease); err != nil {
+			return errors.Join(initialErr, err)
+		}
+		return fmt.Errorf("%w: holding %s (%v)", db.ErrFederationPushQuarantined, label, initialErr)
 	}
 
 	type part struct {
@@ -469,12 +494,14 @@ func isolateRelayRefusedPushGroups(
 				if err := qStore.DeferRelayOutboxEvents(ctx, c.BindingUID, c.ResetEpoch, deferUIDs); err != nil {
 					return err
 				}
-				// Re-test g0 atomically; deferred groups will be fetched cleanly
-				// with their new tail sequence IDs on the next loop iteration.
-				queue = append([]part{{groups: []*relayPushGroup{g0}}}, queue...)
+				// Re-test g0 atomically and keep remainingAfter immediately
+				// after g0 (ahead of later queued parts) so delivery and ACK
+				// order stays strictly monotonic in outbox sequence numbers.
+				nextParts := []part{{groups: []*relayPushGroup{g0}}}
 				if len(remainingAfter) > 0 {
-					queue = append(queue, part{groups: remainingAfter})
+					nextParts = append(nextParts, part{groups: remainingAfter})
 				}
+				queue = append(nextParts, queue...)
 				if turn != nil {
 					turn.remaining = true
 				}
