@@ -17,6 +17,19 @@ const FederationImportMappingMetadataPrefix = "federation_import_mapping."
 // keys indicating that saved import mappings await federation replay completion.
 const FederationImportMappingPendingPrefix = "federation_import_mapping_pending."
 
+// FederationImportMappingMovePrefix holds unmatched reset-saved import mappings
+// briefly while sibling spoke projects on the same hub complete one sync pass
+// so issues moved before a former project's purge reset keep their mappings.
+const FederationImportMappingMovePrefix = "federation_import_mapping_move."
+
+// FederationImportMappingMovePendingPrefix marks a sibling spoke project that
+// has not yet completed a sync pass after another project on the same hub reset.
+const FederationImportMappingMovePendingPrefix = "federation_import_mapping_move_pending."
+
+// FederationImportMappingMoveAnyPrefix is an exact-lookup sentinel indicating a
+// project has at least one pending sibling move-mapping handoff to inspect.
+const FederationImportMappingMoveAnyPrefix = "federation_import_mapping_move_any."
+
 type federationBaselineCompleteKey struct{}
 
 // WithFederationBaselineComplete marks a pull cursor advance that reached the

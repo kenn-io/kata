@@ -24,12 +24,15 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
 	recurrencePrefix := db.FederationRecurrenceMetadataPrefix + projectUID + "."
 	importMappingPrefix := db.FederationImportMappingMetadataPrefix + projectUID + "."
+	importMappingMovePrefix := db.FederationImportMappingMovePrefix + projectUID + "."
+	importMappingMovePendingPrefix := db.FederationImportMappingMovePendingPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta
 		WHERE key = $1
 		   OR key = $2
 		   OR key = $7
 		   OR key = $14
+		   OR key = $15
 		   OR left(key, length($3)) = $3
 		   OR left(key, length($4)) = $4
 		   OR left(key, length($5)) = $5
@@ -39,8 +42,10 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 		   OR left(key, length($10)) = $10
 		   OR left(key, length($11)) = $11
 		   OR left(key, length($12)) = $12
-		   OR left(key, length($13)) = $13`,
-		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix, recurrencePrefix, importMappingPrefix, db.FederationImportMappingPendingPrefix+projectUID)
+		   OR left(key, length($13)) = $13
+		   OR left(key, length($16)) = $16
+		   OR left(key, length($17)) = $17`,
+		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix, recurrencePrefix, importMappingPrefix, db.FederationImportMappingPendingPrefix+projectUID, db.FederationImportMappingMoveAnyPrefix+projectUID, importMappingMovePrefix, importMappingMovePendingPrefix)
 	if err != nil {
 		return mapSQLError(err, nil)
 	}

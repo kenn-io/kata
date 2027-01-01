@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
@@ -111,6 +113,141 @@ func TestRelayPurgeKeepsBeadsImportMappings(t *testing.T) {
 			require.Equal(t, 2, repeat.Unchanged)
 			require.Equal(t, 0, repeat.Comments)
 			require.Equal(t, 0, repeat.Links)
+		})
+	}
+}
+
+// A direct spoke keeps Beads import mappings for an issue moved to another
+// project even when the former project suffers a hub purge and resets BEFORE
+// the destination project syncs the move, while still discarding purged bodies
+// once sibling projects finish syncing.
+func TestDirectSpokeMoveBeforeFormerProjectPurgeKeepsImportMappings(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			hub, spoke := nativeStore(t, backend), nativeStore(t, backend)
+			httpHub := nativeHTTP(t, hub)
+
+			srcHub, err := hub.CreateProject(ctx, "beads-src-hub")
+			require.NoError(t, err)
+			srcHubBinding, err := hub.EnableProjectFederation(ctx, srcHub.ID, "admin")
+			require.NoError(t, err)
+			dstHub, err := hub.CreateProject(ctx, "beads-dst-hub")
+			require.NoError(t, err)
+			dstHubBinding, err := hub.EnableProjectFederation(ctx, dstHub.ID, "admin")
+			require.NoError(t, err)
+
+			join := func(hubProj db.Project, hubBinding db.FederationBinding, localName string) (db.Project, db.FederationBinding, config.FederationCredential) {
+				t.Helper()
+				grant, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+					ProjectID:        &hubProj.ID,
+					SpokeInstanceUID: spoke.InstanceUID(),
+					Capabilities:     "pull,push",
+					Actor:            "member",
+				})
+				require.NoError(t, err)
+				local, err := spoke.CreateProjectWithUID(ctx, localName, hubProj.UID)
+				require.NoError(t, err)
+				binding, err := spoke.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID:            local.ID,
+					Role:                 db.FederationRoleSpoke,
+					HubURL:               httpHub.URL,
+					HubProjectID:         hubProj.ID,
+					HubProjectUID:        hubProj.UID,
+					ReplayHorizonEventID: hubBinding.ReplayHorizonEventID,
+					Enabled:              true,
+					PushEnabled:          true,
+					Actor:                "member",
+				})
+				require.NoError(t, err)
+				return local, binding, config.FederationCredential{HubURL: httpHub.URL, HubProjectID: hubProj.ID, Token: grant.Token}
+			}
+
+			srcLocal, srcBinding, srcCred := join(srcHub, srcHubBinding, "beads-src-spoke")
+			dstLocal, dstBinding, dstCred := join(dstHub, dstHubBinding, "beads-dst-spoke")
+
+			base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+			movedItem := db.ImportItem{
+				ExternalID: "mv-1",
+				Title:      "Moved Beads task",
+				Body:       "Moved body",
+				Author:     "member",
+				Status:     "open",
+				CreatedAt:  base,
+				UpdatedAt:  base,
+				Labels:     []string{"moved-label"},
+				Comments: []db.ImportComment{
+					{ExternalID: "mv-c-1", Author: "member", Body: "Moved note", CreatedAt: base.Add(time.Minute)},
+				},
+			}
+			purgedItem := db.ImportItem{
+				ExternalID: "mv-purged",
+				Title:      "Purged in source",
+				Body:       "purged-secret-must-disappear",
+				Author:     "member",
+				Status:     "open",
+				CreatedAt:  base.Add(2 * time.Minute),
+				UpdatedAt:  base.Add(2 * time.Minute),
+			}
+			first, _, err := spoke.ImportBatch(ctx, db.ImportBatchParams{
+				ProjectID: srcLocal.ID, Source: "beads", Actor: "member", SourceOwnsContent: true,
+				Items: []db.ImportItem{movedItem, purgedItem},
+			})
+			require.NoError(t, err)
+			require.Equal(t, 2, first.Created)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, srcBinding, srcCred))
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, dstBinding, dstCred))
+
+			movedMap, err := spoke.ImportMappingBySource(ctx, srcLocal.ID, "beads", "issue", "mv-1")
+			require.NoError(t, err)
+			movedLocal, err := spoke.IssueByID(ctx, *movedMap.IssueID)
+			require.NoError(t, err)
+			purgedMap, err := spoke.ImportMappingBySource(ctx, srcLocal.ID, "beads", "issue", "mv-purged")
+			require.NoError(t, err)
+			purgedLocal, err := spoke.IssueByID(ctx, *purgedMap.IssueID)
+			require.NoError(t, err)
+
+			// Hub moves mv-1 from srcHub -> dstHub, then purges mv-purged in srcHub.
+			hubMoved, err := hub.IssueByUID(ctx, movedLocal.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+				IssueID: hubMoved.ID, FromProjectID: srcHub.ID, ToProjectID: dstHub.ID,
+				IfMatchRev: hubMoved.Revision, Actor: "admin",
+			})
+			require.NoError(t, err)
+			hubPurged, err := hub.IssueByUID(ctx, purgedLocal.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = hub.PurgeIssue(ctx, hubPurged.ID, "admin", new("cleanup"))
+			require.NoError(t, err)
+
+			// Spoke syncs the FORMER project FIRST (triggering reset of srcLocal before dstLocal sees the move).
+			srcBinding, err = spoke.FederationBindingByProject(ctx, srcLocal.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, srcBinding, srcCred))
+
+			// Then spoke syncs destination project.
+			dstBinding, err = spoke.FederationBindingByProject(ctx, dstLocal.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, dstBinding, dstCred))
+
+			// Purged issue body must be gone from metadata once all sibling spokes synced.
+			for row, err := range spoke.ExportMeta(ctx) {
+				require.NoError(t, err)
+				require.NotContains(t, row.Value, "purged-secret-must-disappear")
+				require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMovePrefix), "leftover move mapping %s", row.Key)
+				require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMovePendingPrefix), "leftover move pending %s", row.Key)
+				require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMoveAnyPrefix), "leftover move any %s", row.Key)
+			}
+
+			// Reimporting mv-1 into destination project must be idempotent (zero duplicate issue or comment).
+			repeat, _, err := spoke.ImportBatch(ctx, db.ImportBatchParams{
+				ProjectID: dstLocal.ID, Source: "beads", Actor: "member", SourceOwnsContent: true,
+				Items: []db.ImportItem{movedItem},
+			})
+			require.NoError(t, err)
+			require.Equal(t, 0, repeat.Created)
+			require.Equal(t, 1, repeat.Unchanged)
+			require.Equal(t, 0, repeat.Comments)
 		})
 	}
 }

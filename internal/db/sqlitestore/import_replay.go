@@ -624,7 +624,7 @@ func importMeta(ctx context.Context, tx *sql.Tx, m *db.MetaKV, opts db.ImportOpt
 		return wrapImportErr(db.ImportKindMeta, err)
 	}
 	value := m.Value
-	if strings.HasPrefix(m.Key, db.FederationImportMappingMetadataPrefix) && (!opts.PreserveIssueSyncBindingEnabled || opts.MergeProject) {
+	if (strings.HasPrefix(m.Key, db.FederationImportMappingMetadataPrefix) || strings.HasPrefix(m.Key, db.FederationImportMappingMovePrefix)) && (!opts.PreserveIssueSyncBindingEnabled || opts.MergeProject) {
 		sanitized, err := db.SanitizeFederationImportMappingMeta(value)
 		if err != nil {
 			return wrapImportErr(db.ImportKindMeta, err)

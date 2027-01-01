@@ -1100,6 +1100,7 @@ func pullDirectSpoke(
 			return err
 		}
 	}
+	rawPageLen := len(body.Events)
 	body.Events, err = backfillFederationMoveHistory(ctx, client, hubProjectID, body)
 	if err != nil {
 		return recordPullError(err)
@@ -1260,7 +1261,7 @@ func pullDirectSpoke(
 			return err
 		}
 		cursorCtx := ctx
-		if len(body.Events) < federationPollLimit {
+		if rawPageLen < federationPollLimit {
 			cursorCtx = db.WithFederationBaselineComplete(ctx)
 		}
 		return store.AdvanceFederationPullCursor(cursorCtx, binding.ProjectID, body.NextAfterID)

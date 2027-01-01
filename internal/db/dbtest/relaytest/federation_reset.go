@@ -421,6 +421,7 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	runFederationResetRemovedLabelsAndLinks(t, store)
 	runFederationResetCrossProjectLinkMappings(t, store)
 	runFederationResetPendingStatusAndRestore(t, store)
+	runFederationResetHeldPollAndClaimRetainedStatus(t, store)
 }
 
 func runFederationResetRemovedLabelsAndLinks(t *testing.T, store db.Storage) {
@@ -464,19 +465,30 @@ func runFederationResetRemovedLabelsAndLinks(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
 
-	// Replay only the two issue.created events (label and link were removed on hub).
+	// Replay Page 1 with both issues + the label, then Page 2 removes the label.
+	// Label ownership must wait for replay completion so a multi-page label
+	// removal does not leave a stale label mapping behind.
 	hub, err := uid.New()
 	require.NoError(t, err)
 	hlc := int64(600)
+	var issue1UID string
 	for _, ev := range events {
-		if ev.Type != "issue.created" {
+		if ev.Type != "issue.created" && ev.Type != "issue.labeled" {
 			continue
+		}
+		if ev.Type == "issue.created" && issue1UID == "" && ev.IssueUID != nil {
+			issue1UID = *ev.IssueUID
 		}
 		remote := dbtest.NewRemoteEvent(t, project, ev.IssueUID, ev.Type, ev.Actor, hub, hlc, jsontext.Value(ev.Payload))
 		_, err := store.InsertRemoteEvent(ctx, project.ID, remote)
 		require.NoError(t, err)
 		hlc++
 	}
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	// Page 2 removes "drop-me" before replay completes.
+	unlabel := dbtest.NewRemoteEvent(t, project, &issue1UID, "issue.unlabeled", "alice", hub, hlc, jsontext.Value(`{"label":"drop-me"}`))
+	_, err = store.InsertRemoteEvent(ctx, project.ID, unlabel)
+	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
 	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), project.ID, 650))
 
@@ -488,11 +500,13 @@ func runFederationResetRemovedLabelsAndLinks(t *testing.T, store db.Storage) {
 		require.Equal(t, "issue", m.ObjectType)
 	}
 
-	// Manually recreating the link after replay completes must NOT regain import
-	// ownership; a subsequent Beads import without the link must preserve it.
+	// Manually re-adding the label or link after replay completes must NOT regain
+	// import ownership; a subsequent Beads import without them must preserve both.
 	m1, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "rm-1")
 	require.NoError(t, err)
 	m2, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "rm-2")
+	require.NoError(t, err)
+	_, err = store.AddLabel(ctx, *m1.IssueID, "drop-me", "alice")
 	require.NoError(t, err)
 	_, err = store.CreateLink(ctx, db.CreateLinkParams{
 		FromIssueID: *m1.IssueID, ToIssueID: *m2.IssueID, Type: "blocks", Author: "alice",
@@ -506,6 +520,9 @@ func runFederationResetRemovedLabelsAndLinks(t *testing.T, store db.Storage) {
 	}
 	_, _, err = store.ImportBatch(ctx, noLinkBatch)
 	require.NoError(t, err)
+	labels, err := store.LabelsForIssue(ctx, *m1.IssueID)
+	require.NoError(t, err)
+	require.Contains(t, labels, "drop-me", "manually re-added label must not be deleted by a subsequent import")
 	links, err := store.LinksByIssue(ctx, *m1.IssueID)
 	require.NoError(t, err)
 	require.Len(t, links, 1, "manually recreated link must not be deleted by a subsequent import")
@@ -690,4 +707,84 @@ func runFederationResetPendingStatusAndRestore(t *testing.T, store db.Storage) {
 	require.False(t, gotAt.Valid)
 	require.False(t, gotPending.Valid)
 	require.False(t, gotLocator.Valid)
+}
+
+func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "beads-claim-held")
+	require.NoError(t, err)
+	claimed, createdEv, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Claimed synced task", Author: "alice"})
+	require.NoError(t, err)
+	_, closeEv, _, err := store.CloseIssue(ctx, claimed.ID, "done", "alice", "closed", nil)
+	require.NoError(t, err)
+	purged, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Purged task", Author: "alice"})
+	require.NoError(t, err)
+
+	mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "github:org/repo", ExternalID: "99", ObjectType: "issue",
+		ProjectID: project.ID, IssueID: &claimed.ID,
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "purged-99", ObjectType: "issue",
+		ProjectID: project.ID, IssueID: &purged.ID,
+	})
+	require.NoError(t, err)
+
+	// Retain claimed issue across reset via an active pending claim request, while
+	// its import_mapping holds pending_event_uid referencing closeEv (which reset deletes).
+	_, err = store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+		ProjectID: project.ID, IssueRef: claimed.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "alice", ClientKind: "cli"},
+		ClaimKind: "hard", Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+
+	sqlStore := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
+	_, err = sqlStore.ExecContext(ctx,
+		`UPDATE import_mappings SET observed_status=$1, observed_status_at=$2, pending_event_uid=$3, remote_locator=$4 WHERE id=$5`,
+		"closed", "2026-12-03T12:00:00Z", closeEv.UID, "99", mapping.ID)
+	require.NoError(t, err)
+
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://held-hub.example",
+		HubProjectID: 70, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+
+	// Replay claimed issue without closeEv on a full-size page (no WithFederationBaselineComplete),
+	// then complete via a quiet held poll (RecordFederationHeldPullSuccess).
+	hub, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &claimed.UID, createdEv.Type, createdEv.Actor, hub, 900, jsontext.Value(createdEv.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(ctx, project.ID, 901))
+
+	// Still pending after an exact-limit page; quiet held poll must finish replay.
+	require.NoError(t, store.RecordFederationHeldPullSuccess(ctx, project.ID, time.Now().UTC()))
+
+	for row, err := range store.ExportMeta(ctx) {
+		require.NoError(t, err)
+		require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMetadataPrefix+project.UID+"."), "quiet held poll must clear purged mapping: %s", row.Key)
+		require.NotEqual(t, db.FederationImportMappingPendingPrefix+project.UID, row.Key)
+	}
+	var gotPending sql.NullString
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT pending_event_uid FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&gotPending))
+	require.False(t, gotPending.Valid, "claim-retained mapping must have stale pending_event_uid cleared")
+
+	// Overlapping import is now unblocked.
+	base := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	res, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
+		ProjectID: project.ID, Source: "beads", Actor: "importer",
+		Items: []db.ImportItem{{ExternalID: "after-held", Title: "After held poll", Author: "alice", Status: "open", CreatedAt: base, UpdatedAt: base}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Created)
 }

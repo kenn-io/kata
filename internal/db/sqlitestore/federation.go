@@ -160,12 +160,33 @@ func (d *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 // RecordFederationHeldPullSuccess records an idle poll without hiding an unfinished pull.
 func (d *Store) RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
 	return d.RetryTransient(ctx, func() error {
-		_, err := d.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id, last_pull_success_at)
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id, last_pull_success_at)
 			SELECT ?, ? WHERE EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = ?)
 			ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at = excluded.last_pull_success_at
 			WHERE (last_pull_started_at IS NULL OR (last_pull_success_at IS NOT NULL AND last_pull_started_at <= last_pull_success_at))
-			AND (last_pull_success_at IS NULL OR last_pull_success_at < excluded.last_pull_success_at)`, projectID, at.UTC().Format(sqliteTimeFormat), projectID)
-		return err
+			AND (last_pull_success_at IS NULL OR last_pull_success_at < excluded.last_pull_success_at)`, projectID, at.UTC().Format(sqliteTimeFormat), projectID); err != nil {
+			return err
+		}
+		var interrupted bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM federation_sync_status
+			 WHERE project_id = ?
+			   AND last_pull_started_at IS NOT NULL
+			   AND (last_pull_success_at IS NULL OR last_pull_started_at > last_pull_success_at)
+		)`, projectID).Scan(&interrupted); err != nil {
+			return err
+		}
+		if !interrupted {
+			if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
 	})
 }
 
@@ -857,7 +878,7 @@ func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 		if n == 0 {
 			return db.ErrNotFound
 		}
-		if err := feddb.ClearFederationImportMappings(ctx, tx, projectID); err != nil {
+		if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
 			return err
 		}
 		return tx.Commit()

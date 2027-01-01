@@ -93,7 +93,7 @@ func (b relayResetBackend) MaterializeFederatedProject(ctx context.Context, proj
 	if err := b.d.materializeFederatedProjectTx(ctx, b.tx, projectID, true, nil, nil); err != nil {
 		return err
 	}
-	return feddb.ClearFederationImportMappings(ctx, b.tx, projectID)
+	return feddb.CompleteFederationImportMappings(ctx, b.tx, projectID)
 }
 
 func (b relayResetBackend) DeleteOrphanRelayArtifacts(ctx context.Context, projectUID string) error {

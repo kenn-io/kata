@@ -286,7 +286,7 @@ func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 		if err := updateFederationCursor(ctx, tx, projectID, nextCursor, false); err != nil {
 			return mapSQLError(err, nil)
 		}
-		return feddb.ClearFederationImportMappings(ctx, tx, projectID)
+		return feddb.CompleteFederationImportMappings(ctx, tx, projectID)
 	})
 }
 
@@ -644,12 +644,30 @@ func (s *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 
 // RecordFederationHeldPullSuccess records an idle poll without hiding an unfinished pull.
 func (s *Store) RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
-	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at)
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at)
 SELECT $1,$2 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
 ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=EXCLUDED.last_pull_success_at
 WHERE (federation_sync_status.last_pull_started_at IS NULL OR (federation_sync_status.last_pull_success_at IS NOT NULL AND federation_sync_status.last_pull_started_at <= federation_sync_status.last_pull_success_at))
-AND (federation_sync_status.last_pull_success_at IS NULL OR federation_sync_status.last_pull_success_at < EXCLUDED.last_pull_success_at)`, projectID, storedTime(at))
-	return mapSQLError(err, nil)
+AND (federation_sync_status.last_pull_success_at IS NULL OR federation_sync_status.last_pull_success_at < EXCLUDED.last_pull_success_at)`, projectID, storedTime(at)); err != nil {
+			return mapSQLError(err, nil)
+		}
+		var interrupted bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM federation_sync_status
+			 WHERE project_id = $1
+			   AND last_pull_started_at IS NOT NULL
+			   AND (last_pull_success_at IS NULL OR last_pull_started_at > last_pull_success_at)
+		)`, projectID).Scan(&interrupted); err != nil {
+			return mapSQLError(err, nil)
+		}
+		if !interrupted {
+			if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
+				return mapSQLError(err, nil)
+			}
+		}
+		return nil
+	})
 }
 
 // RecordFederationSyncPushStarted records the start of a push attempt.
