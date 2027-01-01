@@ -839,7 +839,7 @@ func reconcilePendingLeave(
 			}
 		}
 		enrollment, err := recoverPendingLeaveEnrollment(
-			ctx, store, hub, mapping, pending.Credential,
+			ctx, store, hub, mapping, pending,
 		)
 		enrollmentID := int64(0)
 		if err == nil {
@@ -883,8 +883,9 @@ func recoverPendingLeaveEnrollment(
 	store db.Storage,
 	hub Hub,
 	mapping config.FederationProjectConfig,
-	credential config.FederationCredential,
+	pending config.FederationManagedCredentialReservation,
 ) (Enrollment, error) {
+	credential := pending.Credential
 	if credential.HubProjectID <= 0 || strings.TrimSpace(credential.Token) == "" {
 		return Enrollment{}, reconcileError(
 			ErrConfigurationConflict,
@@ -918,7 +919,7 @@ func recoverPendingLeaveEnrollment(
 		Token:                        credential.Token,
 		Capabilities:                 capabilities.API,
 		Actor:                        mapping.Actor,
-		AllowAdoptionSnapshotAuthors: true,
+		AllowAdoptionSnapshotAuthors: project.UID != pending.ProjectUID,
 	}
 	var enrollment Enrollment
 	if bindingErr == nil {
@@ -1250,7 +1251,7 @@ func ensureMappingEnrollment(
 		Token:                        credential.Token,
 		Capabilities:                 preflight.capabilities.API,
 		Actor:                        mapping.Actor,
-		AllowAdoptionSnapshotAuthors: true,
+		AllowAdoptionSnapshotAuthors: preflight.localProject.UID != preflight.hubProject.UID,
 	}
 	var enrollment Enrollment
 	var err error
@@ -1295,6 +1296,21 @@ func convergeLocalMapping(
 		return false, nil
 	}
 
+	// When the local active project already shares the hub project's UID (the
+	// normal state after `kata federation leave`), rejoin it instead of
+	// re-adopting so local history stays intact and the hub is not sent a
+	// second adoption baseline. Retained placeholders (including restored ones
+	// that still carry the retained marker) still go through adoptExistingReplica,
+	// which renames/restores and binds them without running AdoptProjectIntoFederation.
+	adoptExisting := preflight.localProject.UID != preflight.hubProject.UID ||
+		preflight.localProject.DeletedAt != nil
+	if !adoptExisting {
+		retained, err := store.IsFederationRetainedProject(ctx, preflight.localProject.UID)
+		if err != nil {
+			return false, reconcileError(ErrLocalStorage, "check retained federation project")
+		}
+		adoptExisting = retained
+	}
 	params := replica.EnsureFederationReplicaParams{
 		HubClientFactory:     CredentialHTTPClient,
 		HubURL:               preflight.hubBaseURL,
@@ -1304,7 +1320,7 @@ func convergeLocalMapping(
 		ReplayHorizonEventID: preflight.hubProject.ReplayHorizonEventID,
 		Credential:           credential,
 		PushEnabled:          true,
-		AdoptExisting:        true,
+		AdoptExisting:        adoptExisting,
 		ProjectEventSink:     projectEventSink,
 		ProjectResetSink:     projectResetSink,
 	}
