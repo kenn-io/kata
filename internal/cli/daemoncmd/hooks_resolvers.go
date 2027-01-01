@@ -25,16 +25,23 @@ func makeProjectResolver(store db.Storage) func(context.Context, int64) (hooks.P
 
 // makeIssueResolver returns a hook IssueResolver. Owner is *string in
 // the DB row; the snapshot exposes "" for the unassigned case so the
-// payload assembler can emit the empty string consistently.
-func makeIssueResolver(store db.Storage) func(context.Context, int64) (hooks.IssueSnapshot, error) {
-	return func(ctx context.Context, id int64) (hooks.IssueSnapshot, error) {
-		issue, err := store.IssueByID(ctx, id)
+// payload assembler can emit the empty string consistently. Lookup is by
+// UID because events synced from another computer have no local issue ID.
+// An issue that has since moved to another project is an error, so a hook
+// never receives it under the event's project.
+func makeIssueResolver(store db.Storage) func(context.Context, db.Event) (hooks.IssueSnapshot, error) {
+	return func(ctx context.Context, evt db.Event) (hooks.IssueSnapshot, error) {
+		uid := db.EventIssueUID(evt.IssueUID)
+		issue, err := store.IssueByUID(ctx, uid, db.IncludeDeletedYes)
 		if err != nil {
-			return hooks.IssueSnapshot{}, fmt.Errorf("issue %d: %w", id, err)
+			return hooks.IssueSnapshot{}, fmt.Errorf("issue %s: %w", uid, err)
 		}
-		labels, err := store.LabelsForIssue(ctx, id)
+		if issue.ProjectID != evt.ProjectID {
+			return hooks.IssueSnapshot{}, fmt.Errorf("issue %s: no longer in project %d", uid, evt.ProjectID)
+		}
+		labels, err := store.LabelsForIssue(ctx, issue.ID)
 		if err != nil {
-			return hooks.IssueSnapshot{}, fmt.Errorf("labels for issue %d: %w", id, err)
+			return hooks.IssueSnapshot{}, fmt.Errorf("labels for issue %s: %w", uid, err)
 		}
 		owner := ""
 		if issue.Owner != nil {

@@ -366,6 +366,10 @@ and cron events. They are deliberately constrained:
 - They are invoked with `exec.Command(cmd, args...)`: **no shell**, and no
   environment-variable expansion of arguments. Event data reaches a hook as JSON
   on stdin and a small set of `KATA_*` scalar environment variables.
+- The JSON describes the issue as it is when the hook runs, also for events
+  synced from another computer. It has no `issue` field if the issue was purged
+  or has since moved out of the event's project. `KATA_ISSUE_UID` is still set.
+  `KATA_PROJECT_NAME` is the project's current name on this computer.
 - This avoids the obvious shell-injection surface, but a hook is **not a
   sandbox**. It runs with the daemon's OS user and inherits no kata internals
   beyond the documented variables. Operators who need OS-level isolation should

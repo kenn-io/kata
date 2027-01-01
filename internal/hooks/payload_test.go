@@ -29,7 +29,7 @@ func sampleEvent(t string) db.Event {
 	}
 }
 
-func okIssue(_ context.Context, _ int64) (IssueSnapshot, error) {
+func okIssue(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 	return IssueSnapshot{
 		UID:     "01HZNQ7VFPK1XGD8R5MABCD4EX",
 		ShortID: "abc4", Title: "fix login crash on Safari", Status: "open",
@@ -52,7 +52,6 @@ func okAlias(_ context.Context, _ db.Event) (AliasSnapshot, bool, error) {
 // buildOpts captures the resolver/logger inputs to buildStdinJSON; tests
 // override only the fields they care about via withXxx options.
 type buildOpts struct {
-	rp  projectResolver
 	ri  issueResolver
 	rc  commentResolver
 	ra  aliasResolver
@@ -61,7 +60,6 @@ type buildOpts struct {
 
 type buildOption func(*buildOpts)
 
-func withProject(r projectResolver) buildOption { return func(o *buildOpts) { o.rp = r } }
 func withIssue(r issueResolver) buildOption     { return func(o *buildOpts) { o.ri = r } }
 func withComment(r commentResolver) buildOption { return func(o *buildOpts) { o.rc = r } }
 func withAlias(r aliasResolver) buildOption     { return func(o *buildOpts) { o.ra = r } }
@@ -72,11 +70,11 @@ func withLog(l logfn) buildOption               { return func(o *buildOpts) { o.
 // truncated flag.
 func runBuild(t *testing.T, evt db.Event, opts ...buildOption) ([]byte, map[string]any, bool) {
 	t.Helper()
-	o := buildOpts{rp: okProject, ri: okIssue, rc: okComment, ra: okAlias, log: nopLog()}
+	o := buildOpts{ri: okIssue, rc: okComment, ra: okAlias, log: nopLog()}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	out, truncated := buildStdinJSON(t.Context(), evt, o.rp, o.ri, o.rc, o.ra, o.log)
+	out, truncated := buildStdinJSON(t.Context(), evt, o.ri, o.rc, o.ra, o.log)
 	var got map[string]any
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -96,7 +94,7 @@ func TestBuildStdin_HappyPath(t *testing.T) {
 		t.Fatalf("type: %v", got["type"])
 	}
 	proj := got["project"].(map[string]any)
-	if proj["name"] != "kata" {
+	if proj["name"] != "github.com/wesm/kata" {
 		t.Fatalf("project.name: %v", proj["name"])
 	}
 	issue := got["issue"].(map[string]any)
@@ -157,24 +155,12 @@ func TestBuildStdin_AliasError_OmitsBlockLogs(t *testing.T) {
 }
 
 func TestBuildStdin_IssueResolverError_OmitsIssueBlock(t *testing.T) {
-	bad := func(_ context.Context, _ int64) (IssueSnapshot, error) { return IssueSnapshot{}, errors.New("db down") }
+	bad := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
+		return IssueSnapshot{}, errors.New("db down")
+	}
 	_, got, _ := runBuild(t, sampleEvent("issue.created"), withIssue(bad))
 	if _, ok := got["issue"]; ok {
 		t.Fatal("issue block should be omitted when IssueResolver errors")
-	}
-}
-
-func TestBuildStdin_ProjectResolverError_KeepsIDAndName(t *testing.T) {
-	bad := func(_ context.Context, _ int64) (ProjectSnapshot, error) {
-		return ProjectSnapshot{}, errors.New("db down")
-	}
-	_, got, _ := runBuild(t, sampleEvent("issue.created"), withProject(bad))
-	proj := got["project"].(map[string]any)
-	if proj["id"].(float64) != 3 {
-		t.Fatalf("project.id should still be present: %v", proj["id"])
-	}
-	if proj["name"] != "github.com/wesm/kata" {
-		t.Fatalf("project.name should still be present: %v", proj["name"])
 	}
 }
 
@@ -192,7 +178,7 @@ func TestBuildStdin_NonCommentEvent_SkipsCommentResolver(t *testing.T) {
 
 func TestBuildStdin_TitleTruncated(t *testing.T) {
 	bigTitle := strings.Repeat("A", 2*1024)
-	bigIssue := func(_ context.Context, _ int64) (IssueSnapshot, error) {
+	bigIssue := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 		return IssueSnapshot{ShortID: "abc4", Title: bigTitle, Status: "open"}, nil
 	}
 	_, got, _ := runBuild(t, sampleEvent("issue.created"), withIssue(bigIssue))
@@ -209,7 +195,7 @@ func TestBuildStdin_TitleTruncation_CharacterBoundary(t *testing.T) {
 	// "é" written as a letter and a combining accent is 3 bytes, so the 1KB
 	// title cap lands inside the 342nd one, between the letter and the accent.
 	bigTitle := strings.Repeat("e\u0301", 400)
-	bigIssue := func(_ context.Context, _ int64) (IssueSnapshot, error) {
+	bigIssue := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 		return IssueSnapshot{ShortID: "abc4", Title: bigTitle, Status: "open"}, nil
 	}
 	_, got, _ := runBuild(t, sampleEvent("issue.created"), withIssue(bigIssue))
@@ -222,7 +208,7 @@ func TestBuildStdin_TitleTruncation_CharacterBoundary(t *testing.T) {
 func TestBuildStdin_TopLevelTruncation_DropsOptionalFields(t *testing.T) {
 	evt := sampleEvent("issue.commented")
 	bigBody := strings.Repeat("X", 16*1024)
-	bigIssue := func(_ context.Context, _ int64) (IssueSnapshot, error) {
+	bigIssue := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 		return IssueSnapshot{ShortID: "abc4", Title: strings.Repeat("T", 600), Status: "open"}, nil
 	}
 	bigComment := func(_ context.Context, _ int64) (CommentSnapshot, error) {
