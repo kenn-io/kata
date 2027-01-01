@@ -614,9 +614,10 @@ func pushDirectSpoke(
 				var part pushPart
 				var adoptionBaseline string
 				var adoptionBaselineEndEventID int64
-				splitting := len(parts) > 0
-				if splitting {
-					part, parts = nextPushPart(parts)
+				splitting := false
+				if len(parts) > 0 {
+					splitting = true
+					part, parts = nextPushPart(parts[0], parts[1:])
 					if batch = part.events(submittable); len(batch) == 0 {
 						continue
 					}
@@ -680,12 +681,13 @@ func pushDirectSpoke(
 							}
 						}
 					}
-					if isPoisonedFederationPushError(err) {
+					if statusErr != nil && isPoisonedFederationPushError(err) {
 						aboutContent := isFederationContentRefusal(statusErr.Body) && !hasFederationSnapshot(batch)
 						if aboutContent {
 							if groups := groupFederationPushEvents(batch); len(groups) > 1 {
 								flight.deliverOutOfOrder()
-								parts = append(splitPushGroups(groups), parts...)
+								first, second := splitPushGroups(groups)
+								parts = append([]pushPart{first, second}, parts...)
 								continue
 							}
 						}
@@ -715,7 +717,7 @@ func pushDirectSpoke(
 				}
 				baselineOpen = adoptionBaseline == api.FederationAdoptionBaselineOpen
 				lastSubmittedEventID := batch[len(batch)-1].ID
-				if part.first {
+				if part.first && len(parts) > 0 {
 					parts[0].refused = true
 				}
 				if len(ack.RefusedEvents) > 0 || hasRefused || splitting || holds.active() {

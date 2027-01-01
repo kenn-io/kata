@@ -38,16 +38,17 @@ var federationLinkListKeys = []string{
 	"related_added_uids", "related_removed_uids",
 }
 
-// federationPushSubjects names what an event is about. Events that share a
+// federationPushSubjects names what an event is about, and the other subjects it
+// joins to that one. Events that share a
 // subject are sent, held and released together, because the hub can read one
 // without the other as a different change: a close without its reopen starts
 // the next occurrence of a repeating task.
 //
 // Links inside a creation, a snapshot or a move do not join their peers. The
 // hub accepts those while the peer is missing.
-func federationPushSubjects(ev db.Event) []string {
+func federationPushSubjects(ev db.Event) (subject string, joined []string) {
 	if strings.HasPrefix(ev.Type, "cron.") {
-		return []string{federationCronSubject}
+		return federationCronSubject, nil
 	}
 	payload := db.PayloadMap([]byte(ev.Payload))
 	if ev.IssueUID == nil || *ev.IssueUID == "" {
@@ -55,37 +56,37 @@ func federationPushSubjects(ev db.Event) []string {
 		if json.Unmarshal(payload["diff"], &diff) == nil {
 			for key := range diff {
 				if db.CronControlKey(key) {
-					return []string{federationCronSubject}
+					return federationCronSubject, nil
 				}
 			}
 		}
-		return []string{federationProjectSubject}
+		return federationProjectSubject, nil
 	}
-	subjects := []string{*ev.IssueUID}
+	subject = *ev.IssueUID
 	// Kata creates recurring tasks for a cron job, and their number grows with
 	// every interval, so a hub that refuses them refuses them as one group.
 	if recurring, err := db.PayloadHasNativeRecurringState(ev.Type, string(ev.Payload)); err == nil && recurring {
-		subjects = append(subjects, federationCronSubject)
+		joined = append(joined, federationCronSubject)
 	}
 	switch ev.Type {
 	case "issue.created", "issue.snapshot", "issue.moved":
-		return subjects
+		return subject, joined
 	}
 	if ev.RelatedIssueUID != nil && *ev.RelatedIssueUID != "" {
-		subjects = append(subjects, *ev.RelatedIssueUID)
+		joined = append(joined, *ev.RelatedIssueUID)
 	}
 	for _, key := range []string{"from_uid", "from_issue_uid", "to_uid", "to_issue_uid", "parent_set_uid", "parent_removed_uid"} {
 		if uid, ok := db.StringValue(payload[key]); ok && uid != "" {
-			subjects = append(subjects, uid)
+			joined = append(joined, uid)
 		}
 	}
 	for _, key := range federationLinkListKeys {
 		var uids []string
 		if json.Unmarshal(payload[key], &uids) == nil {
-			subjects = append(subjects, uids...)
+			joined = append(joined, uids...)
 		}
 	}
-	return subjects
+	return subject, joined
 }
 
 // pushGroup is a set of events that share subjects, directly or through each
@@ -101,20 +102,21 @@ func groupFederationPushEvents(events []db.Event) []*pushGroup {
 	bySubject := map[string]*pushGroup{}
 	var groups []*pushGroup
 	for _, ev := range events {
-		var into *pushGroup
-		for _, subject := range federationPushSubjects(ev) {
+		subject, joined := federationPushSubjects(ev)
+		into := bySubject[subject]
+		if into == nil {
+			into = &pushGroup{subjects: []string{subject}}
+			groups = append(groups, into)
+			bySubject[subject] = into
+		}
+		for _, subject := range joined {
 			known := bySubject[subject]
-			switch {
-			case known == nil && into == nil:
-				into = &pushGroup{subjects: []string{subject}}
-				groups = append(groups, into)
-				bySubject[subject] = into
-			case known == nil:
+			switch known {
+			case into:
+			case nil:
 				into.subjects = append(into.subjects, subject)
 				bySubject[subject] = into
-			case into == nil:
-				into = known
-			case known != into:
+			default:
 				into.subjects = append(into.subjects, known.subjects...)
 				into.events = append(into.events, known.events...)
 				for _, moved := range known.subjects {
@@ -156,18 +158,19 @@ type pushPart struct {
 	refused bool
 }
 
-func splitPushGroups(groups []*pushGroup) []pushPart {
+func splitPushGroups(groups []*pushGroup) (first, second pushPart) {
 	mid := len(groups) / 2
-	return []pushPart{{groups: groups[:mid], first: true}, {groups: groups[mid:]}}
+	return pushPart{groups: groups[:mid], first: true}, pushPart{groups: groups[mid:]}
 }
 
 // nextPushPart takes the next request from the queue. A part known to hold the
 // refused change is divided without being sent.
-func nextPushPart(parts []pushPart) (pushPart, []pushPart) {
-	for parts[0].refused && len(parts[0].groups) > 1 {
-		parts = append(splitPushGroups(parts[0].groups), parts[1:]...)
+func nextPushPart(next pushPart, rest []pushPart) (pushPart, []pushPart) {
+	for next.refused && len(next.groups) > 1 {
+		first, second := splitPushGroups(next.groups)
+		next, rest = first, append([]pushPart{second}, rest...)
 	}
-	return parts[0], parts[1:]
+	return next, rest
 }
 
 func (p pushPart) events(pending []db.Event) []db.Event {
@@ -232,8 +235,10 @@ func (h *pushHolds) add(events []db.Event, refusal string) {
 	h.projectWide = h.projectWide || !isFederationContentRefusal(refusal)
 	h.baseline = h.baseline || hasFederationSnapshot(events)
 	for _, ev := range events {
-		for _, subject := range federationPushSubjects(ev) {
-			h.subjects[subject] = true
+		subject, joined := federationPushSubjects(ev)
+		h.subjects[subject] = true
+		for _, other := range joined {
+			h.subjects[other] = true
 		}
 	}
 }

@@ -428,7 +428,8 @@ func TestFederationPushSubjects(t *testing.T) {
 			if tc.related {
 				tc.event.RelatedIssueUID = &peer
 			}
-			got := federationPushSubjects(tc.event)
+			subject, joined := federationPushSubjects(tc.event)
+			got := append([]string{subject}, joined...)
 			slices.Sort(got)
 			slices.Sort(tc.want)
 			require.Equal(t, tc.want, slices.Compact(got))
