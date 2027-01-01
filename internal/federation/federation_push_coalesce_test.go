@@ -100,6 +100,32 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 		})
 	})
 
+	t.Run("waiter-learns-that-earlier-work-is-held", func(t *testing.T) {
+		store, _, binding, _, event := openDirectPushCoalesceFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "unused", http.StatusInternalServerError)
+		})
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			leaderBinding := binding
+			flight, finishLeader, acquired, err := acquireDirectPushFlight(ctx, store, &leaderBinding, 0)
+			require.NoError(t, err)
+			require.True(t, acquired)
+			waiterDone := make(chan error, 1)
+			go func() {
+				waiterBinding := binding
+				_, _, _, waiterErr := acquireDirectPushFlight(ctx, store, &waiterBinding, event.ID)
+				waiterDone <- waiterErr
+			}()
+			synctest.Wait()
+
+			// The hub has the awaited event, but the cursor stays behind it.
+			flight.deliverOutOfOrder()
+			flight.notifyAcked(0, []int64{event.ID})
+			require.ErrorIs(t, <-waiterDone, ErrFederationPushQuarantined)
+			finishLeader(nil)
+		})
+	})
+
 	t.Run("waiter-cancels-while-parked-without-disrupting-leader", func(t *testing.T) {
 		store, _, binding, _, event := openDirectPushCoalesceFixture(t, func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "unused", http.StatusInternalServerError)

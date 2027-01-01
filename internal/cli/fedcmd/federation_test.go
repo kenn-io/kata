@@ -523,7 +523,15 @@ func TestFederationStatusIncludesRecentClaimViolations(t *testing.T) {
 func TestFederationQuarantineSkipCLI(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
 	ctx := t.Context()
-	q, err := env.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
+	other, err := env.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
+	require.NoError(t, err)
+	pending, err := env.DB.PendingFederationPushEvents(ctx, project.ID, env.DB.InstanceUID(), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	q, err := env.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
+		ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush,
+		FirstEventID: pending[0].ID, LastEventID: pending[0].ID, EventUIDs: []string{pending[0].UID}, Error: "refused",
+	})
 	require.NoError(t, err)
 
 	out := realdaemon.RequireCmdOutput(t, env, "federation", "quarantine", "skip", strconv.FormatInt(q.ID, 10),
@@ -534,8 +542,10 @@ func TestFederationQuarantineSkipCLI(t *testing.T) {
 	binding, err := env.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, q.LastEventID, binding.PushCursorEventID)
-	_, err = env.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	active, err := env.DB.ActiveFederationQuarantinesByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	assert.Equal(t, other.ID, active[0].ID)
 }
 
 func TestFederationQuarantineSkipCLIAgentMode(t *testing.T) {
