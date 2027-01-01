@@ -65,16 +65,16 @@ func (s *Store) RecordRelayCheckpointOmissions(ctx context.Context, projectID in
 	return ready, err
 }
 
-// RelayCheckpointMetadata returns the installed checkpoint's root manifest epoch
-// and any recorded root-rollback epoch.
-func (s *Store) RelayCheckpointMetadata(ctx context.Context, projectUID string) (int64, int64, error) {
-	var installed, rollback int64
+// RelayCheckpointMetadata returns the installed checkpoint's root manifest
+// epoch and snapshot digest and any recorded root-rollback epoch.
+func (s *Store) RelayCheckpointMetadata(ctx context.Context, projectUID string) (db.RelayCheckpointMeta, error) {
+	var meta db.RelayCheckpointMeta
 	err := s.withRepeatableReadTx(ctx, func(tx *sql.Tx) error {
 		var txErr error
-		installed, rollback, txErr = feddb.RelayCheckpointMetadataTx(ctx, tx, projectUID)
+		meta, txErr = feddb.RelayCheckpointMetadataTx(ctx, tx, projectUID)
 		return mapSQLError(txErr, nil)
 	})
-	return installed, rollback, err
+	return meta, err
 }
 
 // RecordRelayPendingReplacementRootEpoch durably records that projectUID still

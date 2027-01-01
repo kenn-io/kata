@@ -90,16 +90,24 @@ type RelayRootRollbackInfo struct {
 	RootOnlyCount       int
 }
 
+// RelayCheckpointMeta summarizes the currently installed root reset checkpoint
+// and any active root-rollback marker for a project.
+type RelayCheckpointMeta struct {
+	InstalledRootEpoch      int64
+	InstalledSnapshotDigest string
+	RollbackRootEpoch       int64
+}
+
 // RelayCursorStore exposes read-only relay stream cursor, digest, and rollback
 // inspection for backup-restore recovery.
 type RelayCursorStore interface {
 	RelayBindingCursorState(ctx context.Context, bindingUID string, epoch int64) (RelayCursorState, error)
 	RelayOutboxDigestAt(ctx context.Context, bindingUID, stream string, epoch, sequence int64) (string, bool, error)
 	RelayRootRollbackState(ctx context.Context, q RelayRootRollbackQuery) (RelayRootRollbackInfo, error)
-	// RelayCheckpointMetadata returns the root manifest epoch of the currently
-	// installed checkpoint and, if that checkpoint reconciled a root rollback,
-	// its recorded rollback root epoch.
-	RelayCheckpointMetadata(ctx context.Context, projectUID string) (installedRootEpoch int64, rollbackRootEpoch int64, err error)
+	// RelayCheckpointMetadata returns the root manifest epoch and snapshot
+	// digest of the currently installed checkpoint and, if that checkpoint
+	// reconciled a root rollback, its recorded rollback root epoch.
+	RelayCheckpointMetadata(ctx context.Context, projectUID string) (RelayCheckpointMeta, error)
 	// RecordRelayCheckpointOmissions compares a restored root's re-created
 	// recovery checkpoint provenance against local live root receipts, records
 	// displaced receipt witnesses for any non-local omissions, and reports

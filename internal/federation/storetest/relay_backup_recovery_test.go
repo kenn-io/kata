@@ -901,9 +901,9 @@ func TestRelayInterruptedLeafActivationAfterFailedFirstPush(t *testing.T) {
 			require.NoError(t, err, "leaf must immediately install manifest 3 on its first reconnect after a failed first push")
 			require.Equal(t, "Retained after failed-push rollback", got.Title)
 
-			installedRootEpoch, _, err := cursorStore.RelayCheckpointMetadata(ctx, leaf.Project.UID)
+			cpMeta, err := cursorStore.RelayCheckpointMetadata(ctx, leaf.Project.UID)
 			require.NoError(t, err)
-			require.Equal(t, int64(3), installedRootEpoch, "leaf must install root manifest 3 on its very first reconnect")
+			require.Equal(t, int64(3), cpMeta.InstalledRootEpoch, "leaf must install root manifest 3 on its very first reconnect")
 
 			for range 2 {
 				federationtest.SyncRelayMatrixNode(t, leaf)
@@ -1314,5 +1314,114 @@ func TestRelayRestoreForwardsReissuedReceiptAcrossCheckpointActivation(t *testin
 			require.NoError(t, err)
 			require.NoError(t, db.VerifyRootReceipt(pin, proof))
 		})
+	}
+}
+
+func TestRelayHubRestoreReusedEpochDifferentSnapshotReplacesSpokeAndLeaveCleansPendingMeta(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend+"/reused_epoch_different_snapshot", func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spokeA := federationtest.NewRelayMatrixNode(t, backend, "spoke-a")
+			spokeB := federationtest.NewRelayMatrixNode(t, backend, "spoke-b")
+			federationtest.EnrollRelayMatrixReplica(t, root, spokeA, "spoke-a-project", false)
+			federationtest.EnrollRelayMatrixReplica(t, root, spokeB, "spoke-b-project", false)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			purgedBeforeBackup, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purge before backup", Author: root.Account,
+			})
+			require.NoError(t, err)
+			purgedAfterRestore, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purge after restore reusing epoch 2", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+			_, err = root.Store.PurgeIssue(ctx, purgedBeforeBackup.ID, root.Account, new("trigger epoch 2"))
+			require.NoError(t, err)
+			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// BOTH Spoke B and Spoke A install pre-restore epoch 2 (containing purgedAfterRestore).
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			spokeATask, _, err := spokeA.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spokeA.Project.ID, Title: "Spoke A epoch-2 task", Author: spokeA.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+
+			// Restore hub and purge purgedAfterRestore BEFORE reconnecting Spoke B.
+			// The restored hub mints a NEW epoch-2 checkpoint with a DIFFERENT
+			// snapshot digest excluding purgedAfterRestore.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+			restoredPurged, err := root.Store.IssueByUID(ctx, purgedAfterRestore.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.Store.PurgeIssue(ctx, restoredPurged.ID, root.Account, new("purge after restore"))
+			require.NoError(t, err)
+
+			// Spoke B reconnects FIRST: despite matching epoch 2 == 2, the snapshot
+			// digest differs, so Spoke B must record pending replacement epoch 3,
+			// install epoch 3, and drop purgedAfterRestore immediately.
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+			_, err = spokeB.Store.IssueByUID(ctx, purgedAfterRestore.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "Spoke B must drop task purged in a reused epoch-2 snapshot")
+
+			// Spoke A reconnects next, replays its acknowledged task, and also drops purgedAfterRestore.
+			bindingA, err := spokeA.Store.FederationBindingByProject(ctx, spokeA.Project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, spokeA.Store, bindingA, spokeA.Credential), "root hub lost")
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, spokeA)
+				federationtest.SyncRelayMatrixNode(t, spokeB)
+			}
+			for _, node := range []*federationtest.RelayMatrixNode{root, spokeA, spokeB} {
+				_, gotErr := node.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
+				require.NoError(t, gotErr, "node %s must have Spoke A's task", node.Account)
+				_, purgedErr := node.Store.IssueByUID(ctx, purgedAfterRestore.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, purgedErr, db.ErrNotFound, "node %s must drop task purged after restore", node.Account)
+			}
+		})
+
+		for _, localDetach := range []bool{false, true} {
+			mode := "ordinary_leave"
+			if localDetach {
+				mode = "local_detach"
+			}
+			t.Run(backend+"/"+mode+"_clears_pending_replacement_meta", func(t *testing.T) {
+				ctx := t.Context()
+				root := federationtest.NewRecoveryRoot(t, backend)
+				spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-leave")
+				federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-leave-project", false)
+				federationtest.SyncRelayMatrixNode(t, spoke)
+
+				cursorStore := spoke.Store.(db.RelayCursorStore)
+				require.NoError(t, cursorStore.RecordRelayPendingReplacementRootEpoch(ctx, spoke.Project.UID, 3))
+				pending, err := cursorStore.RelayPendingReplacementRootEpoch(ctx, spoke.Project.UID)
+				require.NoError(t, err)
+				require.Equal(t, int64(3), pending)
+
+				if localDetach {
+					_, err = spoke.Store.(db.RelayLocalDetacher).DetachRelayReplicaLocally(ctx, spoke.Project.ID)
+				} else {
+					_, err = spoke.Store.LeaveFederationReplica(ctx, spoke.Project.ID)
+				}
+				require.NoError(t, err)
+
+				pending, err = cursorStore.RelayPendingReplacementRootEpoch(ctx, spoke.Project.UID)
+				require.NoError(t, err)
+				require.Zero(t, pending)
+				wantKey := db.RelayPendingReplacementRootEpochKey(spoke.Project.UID)
+				for rec, metaErr := range spoke.Store.ExportMeta(ctx) {
+					require.NoError(t, metaErr)
+					require.NotEqual(t, wantKey, rec.Key, "%s must remove pending replacement root epoch meta key", mode)
+				}
+			})
+		}
 	}
 }

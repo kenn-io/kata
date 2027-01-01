@@ -381,11 +381,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				handshake.ReceiptHeadDigest = state.ReceiptHeadDigest
 				handshake.AcceptedEventThrough = state.EventAccepted
 				handshake.AcceptedEventDigest = state.EventAcceptedDigest
-				installedEpoch, rollbackEpoch, metaErr := cursorStore.RelayCheckpointMetadata(ctx, body.ProjectUID)
+				cpMeta, metaErr := cursorStore.RelayCheckpointMetadata(ctx, body.ProjectUID)
 				if metaErr != nil {
 					return nil, relayTransportError(metaErr)
 				}
-				handshake.RootRollback = rollbackEpoch > 0 && rollbackEpoch == installedEpoch
+				handshake.RootRollback = cpMeta.RollbackRootEpoch > 0 && cpMeta.RollbackRootEpoch == cpMeta.InstalledRootEpoch
 			}
 			body.Relay = handshake
 			return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures}, nil

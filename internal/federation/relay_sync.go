@@ -323,7 +323,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 				return err
 			}
 			if pendingRootEpoch > 0 {
-				installedRootEpoch, _, err := cursorStore.RelayCheckpointMetadata(ctx, project.UID)
+				cpMeta, err := cursorStore.RelayCheckpointMetadata(ctx, project.UID)
 				if err != nil {
 					return err
 				}
@@ -331,7 +331,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 				if err != nil {
 					return err
 				}
-				if pendingRootEpoch > installedRootEpoch && len(quarantines) == 0 {
+				if pendingRootEpoch > cpMeta.InstalledRootEpoch && len(quarantines) == 0 {
 					if err := syncRelayPushBeforeReset(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 						return err
 					}
@@ -380,8 +380,8 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		}
 		if handshake.ResetRequired || requestedEpoch > 0 {
 			if cursorStore, ok := store.(db.RelayCursorStore); ok {
-				if installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); metaErr == nil && installedRootEpoch > 0 {
-					minRootEpoch = installedRootEpoch + 1
+				if cpMeta, metaErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); metaErr == nil && cpMeta.InstalledRootEpoch > 0 {
+					minRootEpoch = cpMeta.InstalledRootEpoch + 1
 				}
 				if pendingRootEpoch, pendErr := cursorStore.RelayPendingReplacementRootEpoch(ctx, project.UID); pendErr == nil && pendingRootEpoch > minRootEpoch {
 					minRootEpoch = pendingRootEpoch
@@ -469,8 +469,8 @@ func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding 
 	nextEpoch := c.ResetEpoch + 1
 	var minRootEpoch int64
 	if cursorStore, ok := store.(db.RelayCursorStore); ok {
-		if installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, binding.HubProjectUID); metaErr == nil && installedRootEpoch > 0 {
-			minRootEpoch = installedRootEpoch + 1
+		if cpMeta, metaErr := cursorStore.RelayCheckpointMetadata(ctx, binding.HubProjectUID); metaErr == nil && cpMeta.InstalledRootEpoch > 0 {
+			minRootEpoch = cpMeta.InstalledRootEpoch + 1
 		}
 		if pendingRootEpoch, pendErr := cursorStore.RelayPendingReplacementRootEpoch(ctx, binding.HubProjectUID); pendErr == nil && pendingRootEpoch > minRootEpoch {
 			minRootEpoch = pendingRootEpoch
@@ -551,10 +551,11 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	rootOmitted := false
 	if epoch == c.ResetEpoch {
 		if cursorStore, ok := store.(db.RelayCursorStore); ok {
-			installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, binding.HubProjectUID)
+			cpMeta, metaErr := cursorStore.RelayCheckpointMetadata(ctx, binding.HubProjectUID)
 			if metaErr != nil {
 				return n, false, metaErr
 			}
+			installedRootEpoch := cpMeta.InstalledRootEpoch
 			superseded := false
 			supersededBlocked := false
 			if unactivated && installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch > installedRootEpoch {
@@ -603,7 +604,15 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				if err != nil {
 					return n, false, err
 				}
-				if supersededBlocked || checkpoint.Manifest.ResetEpoch > installedRootEpoch {
+				// A restored hub can also reuse the same root manifest epoch
+				// with a different snapshot (e.g. a post-restore purge minted
+				// a new epoch-2 checkpoint after this spoke already installed
+				// the pre-restore epoch-2 checkpoint). Require a strictly newer
+				// replacement manifest whenever the epoch or snapshot differs.
+				manifestDiffers := checkpoint.Manifest.ResetEpoch > installedRootEpoch ||
+					(installedRootEpoch > 0 && (checkpoint.Manifest.ResetEpoch != installedRootEpoch ||
+						(cpMeta.InstalledSnapshotDigest != "" && checkpoint.Manifest.SnapshotDigest != cpMeta.InstalledSnapshotDigest)))
+				if supersededBlocked || manifestDiffers {
 					rootOmitted = true
 				}
 				// Persist the replacement requirement BEFORE activating epoch on

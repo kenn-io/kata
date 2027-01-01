@@ -155,29 +155,32 @@ func RelayPendingReplacementRootEpochTx(ctx context.Context, tx db.Transaction, 
 	return parsed, nil
 }
 
-// RelayCheckpointMetadataTx reads the root manifest epoch of the installed
-// checkpoint and any recorded root-rollback epoch using exact PK lookups.
-func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUID string) (installedRootEpoch, rollbackRootEpoch int64, err error) {
+// RelayCheckpointMetadataTx reads the root manifest epoch and snapshot digest
+// of the installed checkpoint and any recorded root-rollback epoch using exact
+// PK lookups.
+func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUID string) (db.RelayCheckpointMeta, error) {
+	var meta db.RelayCheckpointMeta
 	var raw string
-	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayResetMetadataPrefix+projectUID).Scan(&raw)
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayResetMetadataPrefix+projectUID).Scan(&raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, err
+		return db.RelayCheckpointMeta{}, err
 	}
 	if err == nil {
 		var cp db.RelayResetCheckpoint
 		if json.Unmarshal([]byte(raw), &cp) == nil {
-			installedRootEpoch = cp.Manifest.ResetEpoch
+			meta.InstalledRootEpoch = cp.Manifest.ResetEpoch
+			meta.InstalledSnapshotDigest = cp.Manifest.SnapshotDigest
 		}
 	}
 	var rawRollback string
 	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayRootRollbackKey(projectUID)).Scan(&rawRollback)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return installedRootEpoch, 0, err
+		return meta, err
 	}
 	if err == nil {
-		rollbackRootEpoch, _ = strconv.ParseInt(rawRollback, 10, 64)
+		meta.RollbackRootEpoch, _ = strconv.ParseInt(rawRollback, 10, 64)
 	}
-	return installedRootEpoch, rollbackRootEpoch, nil
+	return meta, nil
 }
 
 // RelayBindingCursorStateTx reads durable outbox and inbox stream positions and

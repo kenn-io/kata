@@ -742,8 +742,14 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	if err := db.RetainFederationHeldCursor(ctx, tx, projectID, uid, d.InstanceUID()); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("retain held federation cursor: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, db.FederationLeaveFencePrefix+uid); err != nil {
-		return db.LeaveFederationResult{}, err
+	for _, key := range []string{
+		db.FederationLeaveFencePrefix + uid,
+		db.RelayRootRollbackKey(uid),
+		db.RelayPendingReplacementRootEpochKey(uid),
+	} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, key); err != nil {
+			return db.LeaveFederationResult{}, err
+		}
 	}
 	for _, stmt := range []string{
 		`DELETE FROM federation_quarantine WHERE project_id = ?`,

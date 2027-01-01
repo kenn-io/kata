@@ -70,12 +70,12 @@ func (d *Store) RecordRelayCheckpointOmissions(ctx context.Context, projectID in
 	})
 }
 
-// RelayCheckpointMetadata returns the installed checkpoint's root manifest epoch
-// and any recorded root-rollback epoch.
-func (d *Store) RelayCheckpointMetadata(ctx context.Context, projectUID string) (int64, int64, error) {
+// RelayCheckpointMetadata returns the installed checkpoint's root manifest
+// epoch and snapshot digest and any recorded root-rollback epoch.
+func (d *Store) RelayCheckpointMetadata(ctx context.Context, projectUID string) (db.RelayCheckpointMeta, error) {
 	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return 0, 0, err
+		return db.RelayCheckpointMeta{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	return feddb.RelayCheckpointMetadataTx(ctx, tx, projectUID)

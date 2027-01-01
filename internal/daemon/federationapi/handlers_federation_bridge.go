@@ -114,8 +114,8 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 			fetchMinRoot := in.MinRootEpoch
 			if cursorStore, ok := cfg.DB.(db.RelayCursorStore); ok {
 				if project, pErr := cfg.DB.ProjectByID(ctx, in.ProjectID); pErr == nil {
-					if installedRoot, _, mErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); mErr == nil && installedRoot > 0 {
-						fetchMinRoot = max(fetchMinRoot, installedRoot+1)
+					if cpMeta, mErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); mErr == nil && cpMeta.InstalledRootEpoch > 0 {
+						fetchMinRoot = max(fetchMinRoot, cpMeta.InstalledRootEpoch+1)
 					}
 				}
 			}
