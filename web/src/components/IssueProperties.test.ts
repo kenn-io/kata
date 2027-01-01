@@ -85,6 +85,7 @@ function renderProperties(
 describe('IssueProperties', () => {
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
   })
 
   it('links the PR on a closed issue even when actions are disabled', () => {
@@ -463,6 +464,7 @@ describe('IssueProperties', () => {
   })
 
   it('clears date properties and closes date editors on Escape', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 4, 31, 12) })
     const onPatchMetadata = vi.fn(async () => true)
     renderProperties({ onPatchMetadata })
 

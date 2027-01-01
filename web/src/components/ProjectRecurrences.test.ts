@@ -26,6 +26,7 @@ const recurrence = {
 vi.mock('../lib/api/generated/default/default', () => ({ listRecurrences: vi.fn() }))
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.resetAllMocks()
 })
 
@@ -68,6 +69,7 @@ it('offers a retry instead of the count when the list is unavailable', async () 
 })
 
 it('lists a rule, opens its stop dialog, and responds to authority changes', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 23, 12) })
   vi.mocked(listRecurrences).mockResolvedValue({
     status: 200,
     headers: new Headers(),
