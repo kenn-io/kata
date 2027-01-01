@@ -83,6 +83,7 @@ func CheckWithBackend(name string, run func(*testing.T, db.Storage, Backend) err
 var storageScenarios = []Scenario{
 	{name: "live claims by issues", methods: []string{"CreateProject", "CreateIssue", "AcquireClaim", "ReleaseClaim", "LiveClaimsByIssues"}, run: checkLiveClaimsByIssues},
 	{name: "effective close messages", methods: []string{"CreateProject", "CreateIssue", "CloseIssue", "ReopenIssue", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping", "ClaimIssueSyncBinding", "InsertRemoteEvent", "EffectiveCloseMessages"}, run: checkEffectiveCloseMessages},
+	{name: "issue status history", methods: []string{"CreateProject", "CreateIssue", "EditIssue", "PatchIssueMetadata", "CloseIssue", "ReopenIssue", "MoveIssueProject", "InsertRemoteEvent", "EventsAfter"}, run: checkIssueStatusHistory},
 	{name: "comment display", run: checkCommentDisplay},
 	{name: "comment display moved export", runWithBackend: checkCommentDisplayMovedExport},
 	{name: "event transcript", runWithBackend: CheckEventTranscript},

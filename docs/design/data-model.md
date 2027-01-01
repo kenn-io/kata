@@ -309,7 +309,11 @@ for board search and task pickers while keeping its `unaccent` full-text search.
 Schema 75 adds the first event to the unique index on active federation
 quarantines, so a direct spoke can hold several refused groups at once.
 
-Schema 76 changes only PostgreSQL's search function, which now indexes the
+Schema 76 adds the partial index `idx_events_issue_status` to both backends. It
+covers only the events that can change an issue's status, so showing a closed
+issue doesn't read its other edits.
+
+Schema 77 changes only PostgreSQL's search function, which now indexes the
 beginning of a text that exceeds PostgreSQL's limit on search data. SQLite
 records the new version.
 

@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep using the Docbank vault you approved. `kata docbank setup` now saves the
+  vault's folder as `home` in `[docbank]`. Before, a daemon that started without
+  `DOCBANK_HOME` could share files from `~/.docbank` instead. If you already use
+  another vault, add its folder as `home`. Older Kata versions refuse to start
+  with that line; see
+  [Connect from the terminal](guide/attachments.md#connect-from-the-terminal).
 - Start the daemon even when the scheduled backup folder is unavailable, such
   as an external drive that is not connected. Kata shows the error in Settings,
   logs it, and retries at the next backup interval, creating the storage
@@ -495,6 +501,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   later full exports don't contain them. Records from earlier purges keep their
   titles. See
   [Project commands](guide/workspaces-projects.md#project-commands) for what stays.
+- Open a closed issue quickly however often it has been edited. Showing a closed
+  issue used to load its whole history, so one with 217,000 metadata changes
+  took about 50 seconds and 6 GB of memory, enough to crash the daemon on a small
+  server. It now takes a few milliseconds. SQLite adds the schema 76 index at
+  startup. On PostgreSQL, run `kata storage postgres migrate` before starting the
+  new binary. See
+  [schema 76](development/postgres-migrations.md#schema-76-issue-status-history-index).
 
 ## 0.28.0
 <small>2026-12-23</small>

@@ -13,10 +13,10 @@ import (
 	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
-// Contract: schema 75 upgrades to 76 without rebuilding search data. The stored
+// Contract: schema 76 upgrades to 77 without rebuilding search data. The stored
 // data equals what the new function returns, and a text that was refused before
 // can be saved.
-func TestSearchVectorSizeMigrationUpgradesVersion75(t *testing.T) {
+func TestSearchVectorSizeMigrationUpgradesVersion76(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -32,7 +32,7 @@ func TestSearchVectorSizeMigrationUpgradesVersion75(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	stampSchemaVersion(ctx, t, admin, config.Schema, "75")
+	stampSchemaVersion(ctx, t, admin, config.Schema, "76")
 	save := func(body string) error {
 		_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "links", Body: body, Author: "tester"})
 		return err
