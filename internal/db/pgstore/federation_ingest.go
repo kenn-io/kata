@@ -447,6 +447,11 @@ func (s *Store) IngestFederationEvents(
 				}
 				addScope(winner.event.Type, &winner.issue.UID)
 				for _, delta := range winner.deltas {
+					stored := winner.event
+					stored.Payload = delta.Payload
+					if err := rejectNULEventText(stored); err != nil {
+						return err
+					}
 					insert := eventInsert{
 						ProjectID: params.ProjectID, ProjectUID: projectUID, ProjectName: projectName,
 						IssueID: &winner.issue.ID, IssueUID: &winner.issue.UID,
@@ -574,6 +579,9 @@ func (s *Store) insertFederationEventTx(
 	event db.RemoteEvent,
 	validator *crondb.CronReplayValidator,
 ) (bool, error) {
+	if err := rejectNULEventText(event); err != nil {
+		return false, err
+	}
 	if err := validator.Validate(ctx, projectID, event); err != nil {
 		return false, err
 	}

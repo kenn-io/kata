@@ -10,6 +10,9 @@ import (
 	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 )
 
 // apiSchemaSource generates each API schema once per process. Building a schema
@@ -177,6 +180,14 @@ func unmarshalAPIJSON(data []byte, value any) error {
 	}
 	if target.Kind() == reflect.Interface {
 		return nil
+	}
+
+	// A push from a spoke carries history that is already saved there, so the
+	// hub's store decides what it can take.
+	if _, pushed := value.(*api.FederationIngestEventsRequestBody); !pushed {
+		if location, found := db.NULTextLocation(data); found {
+			return fmt.Errorf("%q contains a NUL character (U+0000); remove it and try again", location)
+		}
 	}
 
 	var decoded any

@@ -3139,6 +3139,20 @@ without giving any up, so the next sync sends them again with the rest of your
 pending work. Retrying a legacy pull quarantine returns
 `federation_quarantine_retry_unsupported`.
 
+#### Text with a NUL character
+
+Older Kata versions saved a NUL character (U+0000) in comments and descriptions
+on SQLite. SQLite hubs accept that text, but PostgreSQL can't store it, so a
+PostgreSQL hub refuses the change with `contains a NUL character (U+0000)`. A
+retry can't succeed, because the saved change can't be edited. For a comment,
+add a new one without the character, then skip the quarantine. If the error
+names `issue.created`, the hub never gets that task, so create a new one without
+the character before you skip.
+
+The other direction has no quarantine: when a PostgreSQL spoke pulls such a
+change from a SQLite hub, `kata federation status` shows the same error and the
+project stops pulling. It still sends its own changes.
+
 #### Direct-spoke history after an actor change
 
 A direct spoke can reoffer events that the hub accepted under an earlier

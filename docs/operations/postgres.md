@@ -596,6 +596,7 @@ For the portable JSONL workflow, see [Backup and restore](backup-restore.md).
 | `schema_version ... does not match` | Validation found an older or newer schema. | Run the correct new migrator for an older schema; use a matching newer binary for a newer schema. |
 | `runtime role lacks ... privilege` | The serving credential is missing a required schema, table, sequence, or adoption-function grant. | Re-run the runtime-role grants from [Prepare the schema](#prepare-the-schema), then retry `status`. |
 | `Kata needs a UTF8 database` | The database uses another encoding, such as `LATIN1`. The refused upgrade changed nothing. | [Convert the database to UTF-8](#convert-a-database-to-utf-8). |
+| `contains a NUL character (U+0000)` during `kata import` | A comment, task, or event saved on SQLite by an older version holds a character PostgreSQL can't store. The import changed nothing. | The saved history can't be edited. Keep this data on SQLite, or run `kata purge` on the named task in the source and export again. A purge can't be undone. |
 | `permission denied` during `migrate` | The schema-owner role lacks database, schema, extension, or object ownership. | Repair ownership/privileges as an administrator, then retry. |
 | `permission denied` during daemon startup or use | Runtime grants are incomplete. | Reapply the schema, table, sequence, and default grants. |
 

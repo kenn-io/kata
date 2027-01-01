@@ -86,7 +86,7 @@ func (s *Store) importReplayTx(
 	for _, record := range records {
 		skip, err := s.importReplayRecord(ctx, tx, record, opts, skippedLinkIDs, sequenceFloors)
 		if err != nil {
-			return err
+			return nameNULRecord(err, record, records)
 		}
 		switch skip {
 		case replayLinkMissingPeer:
