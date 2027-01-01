@@ -313,7 +313,7 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		if opts.ProjectID != 0 && (omitFederationLocalMeta(rec.Key, selectedProjectUID) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
-		if opts.ProjectID != 0 && rec.Key == "project_access_revision" {
+		if opts.ProjectID != 0 && (rec.Key == "project_access_revision" || rec.Key == db.MetaKeyInboxProjectUID) {
 			continue
 		}
 		// The key check travels with the subscription rows: full backups only.
@@ -389,6 +389,13 @@ func exportProjects(ctx context.Context, d exportQuerier, enc *Encoder, opts Exp
 		}
 		if !jsontext.Value([]byte(metadata)).IsValid() {
 			return rec, fmt.Errorf("project %d metadata is invalid JSON", rec.ID)
+		}
+		if opts.ProjectID > 0 {
+			cleaned, err := db.FederatedProjectMetadata(db.JSONBlob(metadata))
+			if err != nil {
+				return rec, err
+			}
+			metadata = string(cleaned)
 		}
 		rec.Metadata = jsontext.Value(metadata)
 		return rec, nil

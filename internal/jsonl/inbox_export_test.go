@@ -44,4 +44,21 @@ func TestProjectScopedExportAndMergeImportStripLegacyInboxRole(t *testing.T) {
 	gotImported, err := recipient.ProjectByName(ctx, "legacy-inbox")
 	require.NoError(t, err)
 	require.JSONEq(t, `{}`, string(gotImported.Metadata))
+
+	// Legacy pre-current-schema SQLite exporter must also strip role:"inbox"
+	// and inbox_project_uid on project-scoped exports, including fresh restores.
+	_, err = source.ExecContext(ctx, `UPDATE meta SET value = ? WHERE key = 'schema_version'`, db.CurrentSchemaVersion()-1)
+	require.NoError(t, err)
+	_, err = source.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, db.MetaKeyInboxProjectUID, legacy.UID)
+	require.NoError(t, err)
+	var legacyScopedBuf bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, source, &legacyScopedBuf, jsonl.ExportOptions{ProjectID: legacy.ID}))
+	require.NotContains(t, legacyScopedBuf.String(), db.MetaKeyInboxProjectUID)
+	require.NotContains(t, legacyScopedBuf.String(), `"inbox"`)
+
+	fresh := openExportTestDB(t)
+	require.NoError(t, jsonl.Import(ctx, strings.NewReader(legacyScopedBuf.String()), fresh))
+	gotFresh, err := fresh.ProjectByName(ctx, "legacy-inbox")
+	require.NoError(t, err)
+	require.JSONEq(t, `{}`, string(gotFresh.Metadata))
 }
