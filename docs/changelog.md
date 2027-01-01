@@ -35,6 +35,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   sync stops until you retry or skip one. The hub doesn't need an update. On
   PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
   up. See [Quarantine](operations/federation.md#quarantine).
+- Restore a backup of a disconnected shared project with `--new-instance` on
+  PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
   command. Repeat `--meta key=value` and `--unset key` to apply all changes
   together. If any key fails validation, the issue stays unchanged.
@@ -320,6 +322,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
+- Keep the edits you made on an offline spoke when someone purges another issue
+  on the hub. A close, title, body, or metadata change made after the hub's last
+  change to that issue now reaches the hub when the spoke syncs. The hub used to
+  undo it on both sides. Upgrade the hub to get this. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - Close a repeating issue as done on a federated spoke and get the next one.
   The hub now creates the next occurrence of its own recurrence when the close
   arrives. A spoke that joined with `--adopt-existing` can again close its
