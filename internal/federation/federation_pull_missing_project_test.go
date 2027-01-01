@@ -187,9 +187,17 @@ func TestPullBackfilledLocalOriginHistoryAfterLocalSourcePurge(t *testing.T) {
 				ProjectID: spokeSrc.ID, Title: "authored before purge", Author: "spoke-actor",
 			})
 			require.NoError(t, err)
+			secondTask, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spokeSrc.ID, Title: "moved on second pull", Author: "spoke-actor",
+			})
+			require.NoError(t, err)
+			_, _, err = spoke.env.DB.CreateComment(ctx, db.CreateCommentParams{
+				IssueID: secondTask.ID, Author: "spoke-actor", Body: "comment before purge",
+			})
+			require.NoError(t, err)
 			require.NoError(t, spoke.sync(t, 0))
 
-			// Move on hub, leave and purge local source project, then join dest-proj.
+			// Move first task on hub, leave and purge local source project, then join dest-proj.
 			hubTask, err := hub.DB.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
@@ -257,6 +265,35 @@ func TestPullBackfilledLocalOriginHistoryAfterLocalSourcePurge(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, rep.Project.ID, got.ProjectID)
 			assert.Equal(t, "authored before purge", got.Title)
+
+			// A later move from the same purged source project must also suppress
+			// historical local-origin notifications now that the retained
+			// placeholder already exists.
+			hubSecond, err := hub.DB.IssueByUID(ctx, secondTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+				IssueID: hubSecond.ID, FromProjectID: hubSrc.ID, ToProjectID: hubDst.ID,
+				IfMatchRev: hubSecond.Revision, Actor: "hub-actor",
+			})
+			require.NoError(t, err)
+			delivered = nil
+			b, err = spoke.env.DB.FederationBindingByProject(ctx, rep.Project.ID)
+			require.NoError(t, err)
+			require.NoError(t, SyncFederationOnceWithPulledEvents(ctx, spoke.env.DB, b, cred, client.Opts{}, collect))
+
+			movedDelivered = 0
+			for _, ev := range delivered {
+				assert.NotEqual(t, spoke.env.DB.InstanceUID(), ev.OriginInstanceUID,
+					"second-pull historical local-origin event %s (%s) must not re-fire hooks/SSE", ev.UID, ev.Type)
+				if ev.Type == "issue.moved" {
+					movedDelivered++
+				}
+			}
+			assert.Equal(t, 1, movedDelivered)
+			gotSecond, err := spoke.env.DB.IssueByUID(ctx, secondTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			assert.Equal(t, rep.Project.ID, gotSecond.ProjectID)
+			assert.Equal(t, "moved on second pull", gotSecond.Title)
 		})
 	}
 }

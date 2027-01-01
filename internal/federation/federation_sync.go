@@ -1126,6 +1126,7 @@ func pullDirectSpoke(
 		historicalLocalEcho := make([]bool, len(body.Events))
 		pending := make([]int, 0, len(body.Events))
 		projectsByUID := map[string]int64{binding.HubProjectUID: binding.ProjectID}
+		retainedByUID := map[string]bool{binding.HubProjectUID: false}
 		projectID := func(ev api.EventEnvelope) (int64, error) {
 			if id := projectsByUID[ev.ProjectUID]; id != 0 {
 				return id, nil
@@ -1136,6 +1137,17 @@ func pullDirectSpoke(
 			}
 			projectsByUID[ev.ProjectUID] = project.ID
 			return project.ID, nil
+		}
+		isRetainedPlaceholder := func(projectUID string) (bool, error) {
+			if retained, ok := retainedByUID[projectUID]; ok {
+				return retained, nil
+			}
+			retained, err := store.IsFederationRetainedProject(ctx, projectUID)
+			if err != nil {
+				return false, err
+			}
+			retainedByUID[projectUID] = retained
+			return retained, nil
 		}
 		for i, ev := range body.Events {
 			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
@@ -1171,6 +1183,18 @@ func pullDirectSpoke(
 							ev.IssueUID == nil || *ev.IssueUID == ""
 					}
 					continue
+				}
+				if ev.ProjectUID != binding.HubProjectUID {
+					// A later pull can backfill additional local-origin events
+					// for a retired source project whose retained placeholder
+					// was already created on an earlier pull.
+					retained, err := isRetainedPlaceholder(ev.ProjectUID)
+					if err != nil {
+						return err
+					}
+					if retained {
+						historicalLocalEcho[i] = true
+					}
 				}
 			}
 			pending = append(pending, i)
