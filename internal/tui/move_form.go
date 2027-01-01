@@ -246,16 +246,18 @@ func moveDestinationContexts(projects []tuiclient.ProjectSummary) map[string]str
 	return nameContext
 }
 
-// choices are the projects whose name or context contains the filter text,
-// in any case.
+// choices matches every filter word against the project name or its displayed context, in any order and case.
 func (s moveState) choices() []moveChoice {
-	query := strings.ToLower(strings.TrimSpace(s.filter.Value()))
+	words := strings.Fields(strings.ToLower(s.filter.Value()))
 	var out []moveChoice
+projects:
 	for _, p := range s.projects {
 		extra := s.nameContext[p.UID]
-		if query != "" && !strings.Contains(strings.ToLower(p.Name), query) &&
-			!strings.Contains(strings.ToLower(extra), query) {
-			continue
+		name, detail := strings.ToLower(p.Name), strings.ToLower(extra)
+		for _, word := range words {
+			if !strings.Contains(name, word) && !strings.Contains(detail, word) {
+				continue projects
+			}
 		}
 		label := p.Name
 		if extra != "" {

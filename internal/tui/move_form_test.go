@@ -168,6 +168,8 @@ func TestMovePickerShowsAreaToTellSameNamedProjectsApart(t *testing.T) {
 
 	m = typeString(m, "WORK")
 	require.Equal(t, []string{"docs · work"}, moveLabels(m), "the filter matches the area shown beside a name, case-insensitively")
+	m = typeString(m, " docs")
+	require.Equal(t, []string{"docs · work"}, moveLabels(m), "words can match the area and name in either order")
 
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
 	m = typeString(m, "so")
