@@ -2924,7 +2924,7 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	if err != nil {
 		return db.Event{}, fmt.Errorf("read event: %w", err)
 	}
-	if in.Type != db.ProjectScopeResetEventType {
+	if in.Type != db.ProjectScopeResetEventType && (!in.SkipRelay || in.Type != "issue.close_history") {
 		if in.ContentHash == "" {
 			if err := d.recordNativeRootAttributionTx(ctx, tx, e); err != nil {
 				return db.Event{}, err

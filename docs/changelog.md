@@ -20,6 +20,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   logs it, and retries at the next backup interval, creating the storage
   subdirectory once the folder returns. See
   [Scheduled backups](operations/backup-restore.md#scheduled-backups).
+- Keep the current close message, evidence, author, timestamp, and successor of
+  closed tasks on directly joined spokes after a hub purge or a fresh join. Hub
+  baselines now carry each closed issue's effective close record so
+  `kata audit closes`, close-message `kata search`, and `kata show` stay
+  complete on upgraded spokes without disrupting older spokes. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See

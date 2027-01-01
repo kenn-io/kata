@@ -929,6 +929,18 @@ func (d *Store) insertRemoteEventTx(
 		return false, err
 	}
 
+	skipRelay := false
+	if ev.Type == "issue.close_history" {
+		unwrapped, err := db.AdoptionCloseEvent(ev)
+		if err != nil {
+			return false, err
+		}
+		ev = unwrapped
+		payload = unwrapped.Payload
+		createdAt = unwrapped.CreatedAt.UTC().Format(sqliteTimeFormat)
+		skipRelay = true
+	}
+
 	if strings.HasPrefix(ev.Type, "cron.") {
 		if err := crondb.ValidateAcceptedCronEvent(ev); err != nil {
 			return false, err
@@ -975,6 +987,7 @@ func (d *Store) insertRemoteEventTx(
 		HLC:               &clock,
 		CreatedAt:         createdAt,
 		ContentHash:       ev.ContentHash,
+		SkipRelay:         skipRelay,
 	}); err != nil {
 		return false, err
 	}
@@ -1288,6 +1301,33 @@ func (d *Store) insertFederationBaselineEventsTx(
 			CreatedAt:   baselineCreatedAt,
 		}); err != nil {
 			return db.Event{}, err
+		}
+	}
+	if !feddb.RelayStateCapture(ctx) {
+		closes, err := db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, false)
+		if err != nil {
+			return db.Event{}, err
+		}
+		for _, closeEvent := range closes {
+			payload, err := closeEvent.HistoryPayload()
+			if err != nil {
+				return db.Event{}, err
+			}
+			if _, err := d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID:   project.ID,
+				ProjectUID:  project.UID,
+				ProjectName: project.Name,
+				IssueID:     &closeEvent.IssueID,
+				IssueUID:    &closeEvent.IssueUID,
+				Type:        "issue.close_history",
+				Actor:       actor,
+				Payload:     payload,
+				HLC:         &boundary,
+				CreatedAt:   baselineCreatedAt,
+				SkipRelay:   true,
+			}); err != nil {
+				return db.Event{}, err
+			}
 		}
 	}
 	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)

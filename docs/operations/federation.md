@@ -2234,9 +2234,11 @@ soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
 also keeps each issue's closing records: the message, evidence, who closed it,
 and when. They stay on the spoke, including after it leaves and rejoins, and the
 hub receives them when the project syncs. If someone later purges an issue on the
-hub, the resulting [reset](#purge-and-reset) deletes the project's closing
-records from the spoke, including those of other issues. Servers connected to
-that hub as relays do not receive the restored old closing records live.
+hub, the resulting [reset](#purge-and-reset) reloads the current close record for
+each remaining closed issue (message, evidence, author, timestamp, and
+successor); earlier closes of issues that were later reopened are not part of the
+baseline. Servers connected to that hub as relays do not receive the restored old
+closing records live.
 
 Kata removes the rest of the old local event history, queues fresh snapshots for
 the hub with each issue's links embedded in the snapshot payloads, and reports
@@ -3313,10 +3315,13 @@ that downstream hubs follow; deleting one would let a later receipt reuse a
 sequence number that a downstream hub already holds.
 
 When a hub purge removes replay history, it records a reset boundary and writes
-a fresh federation baseline for the remaining project state. A spoke whose pull
-cursor is below that boundary receives `reset_required` and re-bootstraps from
-the current federation horizon. Relays recover from that boundary through a
-signed checkpoint. Purging issues also removes their history from that
+a fresh federation baseline for the remaining project state, including each
+remaining closed issue's current close message, evidence, author, timestamp, and
+successor. A spoke whose pull cursor is below that boundary receives
+`reset_required` and re-bootstraps from the current federation horizon. Direct
+spokes need `baseline_closes_v1` support to restore those baseline close records
+(older spokes continue syncing without them). Relays recover from that boundary
+through a signed checkpoint. Purging issues also removes their history from that
 checkpoint, which is how a root hub brings a project back under the
 [relay checkpoint capacity](#relay-checkpoint-capacity). The purged events'
 receipts remain in the checkpoint.

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -102,6 +103,148 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// BaselineEffectiveCloses returns the current effective close event (recorded
+// in projectID) for each currently-closed issue in issues, preserving issues
+// order so hub baselines carry close messages, evidence, author, time, and
+// successors across resets and late joins without leaking closes recorded in
+// other projects before a move.
+func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, issues []Issue, postgres bool) ([]AdoptionClose, error) {
+	closedUIDs := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		if issue.Status == "closed" {
+			closedUIDs = append(closedUIDs, issue.UID)
+		}
+	}
+	if len(closedUIDs) == 0 {
+		return nil, nil
+	}
+	eventTypes := FoldStatusEventTypes()
+	var (
+		query string
+		args  []any
+	)
+	if postgres {
+		query = `SELECT e.uid, e.origin_instance_uid, e.project_id, p.uid, e.issue_uid,
+ COALESCE(e.related_issue_uid, ''), e.type, e.actor, e.payload, e.hlc_physical_ms,
+ e.hlc_counter, CAST(e.created_at AS TEXT)
+ FROM events e JOIN projects p ON p.id=e.project_id
+ WHERE e.issue_uid = ANY($1::text[]) AND e.type = ANY($2::text[])
+ ORDER BY e.id ASC`
+		args = []any{closedUIDs, eventTypes}
+	} else {
+		encoded, err := json.Marshal(closedUIDs)
+		if err != nil {
+			return nil, err
+		}
+		placeholders := make([]string, len(eventTypes))
+		args = make([]any, 0, 1+len(eventTypes))
+		args = append(args, string(encoded))
+		for i, eventType := range eventTypes {
+			placeholders[i] = fmt.Sprintf("$%d", i+2)
+			args = append(args, eventType)
+		}
+		query = `SELECT e.uid, e.origin_instance_uid, e.project_id, p.uid, e.issue_uid,
+ COALESCE(e.related_issue_uid, ''), e.type, e.actor, e.payload, e.hlc_physical_ms,
+ e.hlc_counter, CAST(e.created_at AS TEXT)
+ FROM events e JOIN projects p ON p.id=e.project_id
+ WHERE e.issue_uid IN (SELECT value FROM json_each($1))
+   AND e.type IN (` + strings.Join(placeholders, ",") + `)
+ ORDER BY e.id ASC`
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read baseline effective closes: %w", err)
+	}
+	type storedClose struct {
+		uid        string
+		actor      string
+		createdAt  string
+		physicalMS int64
+		counter    int64
+		payload    string
+	}
+	var foldEvents []FoldEvent
+	closesByUID := make(map[string]storedClose)
+	for rows.Next() {
+		var (
+			evUID, originUID, projUID, issueUID, relatedUID, kind, actor, payload, createdAt string
+			evProjectID, physicalMS, counter                                                 int64
+			issueUIDNull                                                                     sql.NullString
+		)
+		if err := rows.Scan(&evUID, &originUID, &evProjectID, &projUID, &issueUIDNull, &relatedUID, &kind, &actor, &payload, &physicalMS, &counter, &createdAt); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("scan baseline effective close: %w", err)
+		}
+		if issueUIDNull.Valid {
+			issueUID = issueUIDNull.String
+		}
+		foldEvents = append(foldEvents, FoldEvent{
+			UID:               evUID,
+			OriginInstanceUID: originUID,
+			ProjectUID:        projUID,
+			IssueUID:          issueUID,
+			RelatedIssueUID:   relatedUID,
+			Type:              kind,
+			Actor:             actor,
+			Payload:           jsontext.Value(payload),
+			HLCPhysicalMS:     physicalMS,
+			HLCCounter:        counter,
+			CreatedAt:         createdAt,
+		})
+		if kind == "issue.closed" && evProjectID == projectID {
+			closesByUID[evUID] = storedClose{
+				uid:        evUID,
+				actor:      actor,
+				createdAt:  createdAt,
+				physicalMS: physicalMS,
+				counter:    counter,
+				payload:    payload,
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("iterate baseline effective closes: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close baseline effective closes: %w", err)
+	}
+	folded := FoldEvents(foldEvents).Issues
+	out := make([]AdoptionClose, 0, len(closedUIDs))
+	for _, issue := range issues {
+		if issue.Status != "closed" {
+			continue
+		}
+		state := folded[issue.UID]
+		if state.Status != "closed" || state.StatusIntentUID == "" {
+			continue
+		}
+		raw, ok := closesByUID[state.StatusIntentUID]
+		if !ok || !uid.Valid(raw.uid) || strings.TrimSpace(raw.actor) == "" || raw.physicalMS <= 0 || raw.counter < 0 {
+			continue
+		}
+		createdAt, err := ParseFederatedTimestamp(raw.createdAt)
+		if err != nil {
+			return nil, err
+		}
+		var payloadMap map[string]jsontext.Value
+		if err := json.Unmarshal([]byte(raw.payload), &payloadMap); err != nil {
+			return nil, err
+		}
+		out = append(out, AdoptionClose{
+			IssueID:    issue.ID,
+			IssueUID:   issue.UID,
+			UID:        raw.uid,
+			Author:     raw.actor,
+			CreatedAt:  createdAt,
+			PhysicalMS: raw.physicalMS,
+			Counter:    raw.counter,
+			Payload:    payloadMap,
+		})
 	}
 	return out, nil
 }

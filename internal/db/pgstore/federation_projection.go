@@ -298,6 +298,26 @@ func (s *Store) insertFederationBaselineEventsTx(
 			return db.Event{}, err
 		}
 	}
+	if !feddb.RelayStateCapture(ctx) {
+		closes, err := db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, true)
+		if err != nil {
+			return db.Event{}, err
+		}
+		for _, closeEvent := range closes {
+			payload, err := closeEvent.HistoryPayload()
+			if err != nil {
+				return db.Event{}, err
+			}
+			if _, err := s.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+				IssueID: &closeEvent.IssueID, IssueUID: &closeEvent.IssueUID,
+				Type: "issue.close_history", Actor: actor, Payload: payload,
+				HLC: &boundary, CreatedAt: createdAt, SkipRelay: true,
+			}); err != nil {
+				return db.Event{}, err
+			}
+		}
+	}
 	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)
 	if err != nil {
 		return db.Event{}, err

@@ -182,6 +182,18 @@ func (s *Store) insertRemoteEventTx(
 		return false, err
 	}
 
+	skipRelay := false
+	if remote.Type == "issue.close_history" {
+		unwrapped, err := db.AdoptionCloseEvent(remote)
+		if err != nil {
+			return false, err
+		}
+		remote = unwrapped
+		payload = unwrapped.Payload
+		createdAt = formatStoredTime(unwrapped.CreatedAt)
+		skipRelay = true
+	}
+
 	if strings.HasPrefix(remote.Type, "cron.") {
 		if err := crondb.ValidateAcceptedCronEvent(remote); err != nil {
 			return false, err
@@ -218,7 +230,7 @@ func (s *Store) insertRemoteEventTx(
 		IssueUID: remote.IssueUID, RelatedIssueUID: remote.RelatedIssueUID,
 		Type: remote.Type, Actor: remote.Actor, Payload: string(payload),
 		UID: remote.EventUID, OriginInstanceUID: remote.OriginInstanceUID,
-		HLC: &clock, CreatedAt: createdAt, ContentHash: remote.ContentHash,
+		HLC: &clock, CreatedAt: createdAt, ContentHash: remote.ContentHash, SkipRelay: skipRelay,
 	})
 	if err != nil {
 		return false, err

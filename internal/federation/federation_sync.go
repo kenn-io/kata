@@ -1150,7 +1150,7 @@ func pullDirectSpoke(
 			return retained, nil
 		}
 		for i, ev := range body.Events {
-			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) && ev.Type != "issue.close_history" {
 				id, err := projectID(ev)
 				if errors.Is(err, db.ErrNotFound) {
 					// Backfilled move history can include events this spoke
@@ -1224,7 +1224,7 @@ func pullDirectSpoke(
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
 		for i, ev := range body.Events {
-			if db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+			if db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) || ev.Type == "issue.close_history" {
 				deliver[i] = false
 				continue
 			}
