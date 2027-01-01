@@ -839,7 +839,7 @@ func reconcilePendingLeave(
 			}
 		}
 		enrollment, err := recoverPendingLeaveEnrollment(
-			ctx, store, hub, mapping, pending,
+			ctx, store, hub, mapping, pending.Credential,
 		)
 		enrollmentID := int64(0)
 		if err == nil {
@@ -883,9 +883,8 @@ func recoverPendingLeaveEnrollment(
 	store db.Storage,
 	hub Hub,
 	mapping config.FederationProjectConfig,
-	pending config.FederationManagedCredentialReservation,
+	credential config.FederationCredential,
 ) (Enrollment, error) {
-	credential := pending.Credential
 	if credential.HubProjectID <= 0 || strings.TrimSpace(credential.Token) == "" {
 		return Enrollment{}, reconcileError(
 			ErrConfigurationConflict,
@@ -919,7 +918,7 @@ func recoverPendingLeaveEnrollment(
 		Token:                        credential.Token,
 		Capabilities:                 capabilities.API,
 		Actor:                        mapping.Actor,
-		AllowAdoptionSnapshotAuthors: project.UID != pending.ProjectUID,
+		AllowAdoptionSnapshotAuthors: true,
 	}
 	var enrollment Enrollment
 	if bindingErr == nil {
@@ -1251,7 +1250,7 @@ func ensureMappingEnrollment(
 		Token:                        credential.Token,
 		Capabilities:                 preflight.capabilities.API,
 		Actor:                        mapping.Actor,
-		AllowAdoptionSnapshotAuthors: preflight.localProject.UID != preflight.hubProject.UID,
+		AllowAdoptionSnapshotAuthors: true,
 	}
 	var enrollment Enrollment
 	var err error
@@ -1296,13 +1295,15 @@ func convergeLocalMapping(
 		return false, nil
 	}
 
-	// When the local active project already shares the hub project's UID (the
-	// normal state after `kata federation leave`), rejoin it instead of
+	// When an unbound active local project already shares the hub project's UID
+	// (the normal state after `kata federation leave`), rejoin it instead of
 	// re-adopting so local history stays intact and the hub is not sent a
-	// second adoption baseline. Retained placeholders (including restored ones
-	// that still carry the retained marker) still go through adoptExistingReplica,
-	// which renames/restores and binds them without running AdoptProjectIntoFederation.
-	adoptExisting := preflight.localProject.UID != preflight.hubProject.UID ||
+	// second adoption baseline. Existing bindings (which still need the
+	// binding-name check in adoptExistingReplica) and retained placeholders
+	// (including restored ones carrying the retained marker) keep AdoptExisting
+	// true without re-running AdoptProjectIntoFederation.
+	adoptExisting := preflight.hasBinding ||
+		preflight.localProject.UID != preflight.hubProject.UID ||
 		preflight.localProject.DeletedAt != nil
 	if !adoptExisting {
 		retained, err := store.IsFederationRetainedProject(ctx, preflight.localProject.UID)

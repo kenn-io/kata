@@ -66,12 +66,14 @@ func TestReconcileMappingRejoinsAfterLeaveWithoutReadopting(t *testing.T) {
 	_, err = hubEnv.DB.IssueByUID(ctx, initial.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 
-	// Leave the hub while keeping the [[federation.project]] entry.
-	prep, err := replica.PrepareFederationReplicaLeave(ctx, spokeEnv.DB, credStore, localProj.ID, "")
+	// Leave the hub while keeping the [[federation.project]] entry, including
+	// revoking the active hub enrollment just as `kata federation leave` does.
+	_, err = replica.PrepareFederationReplicaLeave(ctx, spokeEnv.DB, credStore, localProj.ID, "")
 	require.NoError(t, err)
-	if prep.ManagedReservationFound && prep.ManagedReservation.Credential.PendingEnrollmentID > 0 {
-		require.NoError(t, hubClient.RevokeEnrollment(ctx, prep.ManagedReservation.Credential.PendingEnrollmentID))
-	}
+	enrollments, err := hubEnv.DB.ListFederationEnrollments(ctx)
+	require.NoError(t, err)
+	require.Len(t, enrollments, 1)
+	require.NoError(t, hubClient.RevokeEnrollment(ctx, enrollments[0].ID))
 	_, err = replica.LeaveFederationReplica(ctx, spokeEnv.DB, credStore, nil, localProj.ID)
 	require.NoError(t, err)
 
@@ -120,4 +122,67 @@ func TestReconcileMappingRejoinsAfterLeaveWithoutReadopting(t *testing.T) {
 	syncOnce()
 	_, err = hubEnv.DB.IssueByUID(ctx, afterRejoin.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
+}
+
+// Leaving and rejoining via config.toml before the initial adoption baseline
+// ever synced must still deliver those original adoption snapshots cleanly
+// (including historical authors) without quarantining them.
+func TestReconcileMappingRejoinBeforeFirstSyncDeliversAdoptionBaseline(t *testing.T) {
+	ctx := t.Context()
+	hubEnv := testenv.New(t, testenv.WithAuthToken("hub-admin-token"))
+	spokeEnv := testenv.New(t)
+	t.Setenv("KATA_TEST_RECONCILE_HUB_TOKEN_EARLY", "hub-admin-token")
+
+	credStore := newFakeCredentialStore()
+	catalog := config.CatalogDaemonConfig{
+		Name:     "primary",
+		URL:      hubEnv.URL,
+		TokenEnv: "KATA_TEST_RECONCILE_HUB_TOKEN_EARLY",
+	}
+	mapping := config.FederationProjectConfig{
+		Hub:          "primary",
+		HubProject:   "hub-project",
+		SpokeProject: "spoke-project",
+		Actor:        "user-a",
+	}
+	hubClient, err := federation.NewHubClient(ctx, catalog)
+	require.NoError(t, err)
+
+	localProj, err := spokeEnv.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	initial, _, err := spokeEnv.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: localProj.ID, Title: "historical author task", Author: "historical-author",
+	})
+	require.NoError(t, err)
+
+	// Reconcile once (adopts locally) but leave BEFORE the first sync runs.
+	require.NoError(t, federation.ReconcileMapping(ctx, spokeEnv.DB, credStore, hubClient, catalog, mapping, nil))
+	localProj, err = spokeEnv.DB.ProjectByName(ctx, "spoke-project")
+	require.NoError(t, err)
+
+	_, err = replica.PrepareFederationReplicaLeave(ctx, spokeEnv.DB, credStore, localProj.ID, "")
+	require.NoError(t, err)
+	enrollments, err := hubEnv.DB.ListFederationEnrollments(ctx)
+	require.NoError(t, err)
+	require.Len(t, enrollments, 1)
+	require.NoError(t, hubClient.RevokeEnrollment(ctx, enrollments[0].ID))
+	_, err = replica.LeaveFederationReplica(ctx, spokeEnv.DB, credStore, nil, localProj.ID)
+	require.NoError(t, err)
+
+	// Restart and rejoin before the initial adoption snapshots ever reached the hub.
+	replica.FederationReplicaTransitions.ClearLeave(
+		replica.FederationReplicaTransitionKey(spokeEnv.DB, mapping.SpokeProject),
+	)
+	require.NoError(t, federation.ReconcileMapping(ctx, spokeEnv.DB, credStore, hubClient, catalog, mapping, nil))
+
+	binding, err := spokeEnv.DB.FederationBindingByProject(ctx, localProj.ID)
+	require.NoError(t, err)
+	cred, found, err := credStore.FederationCredential(ctx, localProj.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NoError(t, federation.SyncFederationOnce(ctx, spokeEnv.DB, binding, cred, credStore))
+
+	got, err := hubEnv.DB.IssueByUID(ctx, initial.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, "historical-author", got.Author)
 }
