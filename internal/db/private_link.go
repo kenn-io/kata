@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 )
@@ -13,11 +14,11 @@ import (
 // accepts links to any local issue, and the user has to remove them before the
 // project can connect, but its history still names the other issues.
 //
-// The creation of an issue loses those links, because the hub must get it
-// before any later edit. It reports true when it rewrote the event. Link
-// events stay on this computer: the hub never saw the link, and the bridge's
-// own peers must not be asked to accept it. Events that the hub already has
-// stay as they are.
+// The event loses those links when something else is left of it: the hub must
+// get an issue's creation before any later edit, and one edit can change several
+// links. It then reports true. An event about nothing but such a link stays on
+// this computer: the hub never saw the link, and the bridge's own peers must not
+// be asked to accept it. Events that the hub already has stay as they are.
 func WithholdPrivateLinks(ctx context.Context, tx *sql.Tx, event Event, rehash func(eventIDs []int64) error) (bool, error) {
 	var unpublished bool
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
@@ -28,19 +29,6 @@ func WithholdPrivateLinks(ctx context.Context, tx *sql.Tx, event Event, rehash f
 	if !unpublished {
 		return false, nil
 	}
-	switch event.Type {
-	case "issue.created":
-		return stripStoredCreationLinks(ctx, tx, event, rehash)
-	case "issue.linked", "issue.unlinked", "issue.links_changed":
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1 || uid || $2,'`+federationPrivateMark+`' FROM projects WHERE id=$3
- ON CONFLICT(key) DO NOTHING`, FederationAcknowledgedEventPrefix, "."+event.UID, event.ProjectID); err != nil {
-			return false, fmt.Errorf("keep link event %s local: %w", event.UID, err)
-		}
-	}
-	return false, nil
-}
-
-func stripStoredCreationLinks(ctx context.Context, tx *sql.Tx, event Event, rehash func(eventIDs []int64) error) (bool, error) {
 	var lookupErr error
 	removed := false
 	outside := func(issueUID string) bool {
@@ -50,12 +38,78 @@ func stripStoredCreationLinks(ctx context.Context, tx *sql.Tx, event Event, reha
 		removed = removed || !own
 		return !own
 	}
-	stripped, _, err := StripCrossProjectLinkAdditions(FoldEvent{UID: event.UID, Type: event.Type, Payload: jsontext.Value(event.Payload)}, outside)
-	if err := errors.Join(lookupErr, err); err != nil || !removed {
+	var payload jsontext.Value
+	var err error
+	switch event.Type {
+	case "issue.created":
+		var stripped FoldEvent
+		stripped, _, err = StripCrossProjectLinkAdditions(FoldEvent{UID: event.UID, Type: event.Type, Payload: jsontext.Value(event.Payload)}, outside)
+		payload = stripped.Payload
+	case "issue.links_changed":
+		payload, err = stripLinksChanged(event, outside)
+	case "issue.linked", "issue.unlinked":
+	default:
+		return false, nil
+	}
+	if err := errors.Join(lookupErr, err); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, string(stripped.Payload), event.ID); err != nil {
+	if payload == nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1 || uid || $2,'`+federationPrivateMark+`' FROM projects WHERE id=$3
+ ON CONFLICT(key) DO NOTHING`, FederationAcknowledgedEventPrefix, "."+event.UID, event.ProjectID); err != nil {
+			return false, fmt.Errorf("keep link event %s local: %w", event.UID, err)
+		}
+		return false, nil
+	}
+	if !removed {
+		return false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, string(payload), event.ID); err != nil {
 		return false, fmt.Errorf("remove private links from event %s: %w", event.UID, err)
 	}
 	return true, rehash([]int64{event.ID})
+}
+
+// stripLinksChanged removes every change that names an outside issue, with the
+// short ID shown for it. It returns nil when no change is left.
+func stripLinksChanged(event Event, outside func(issueUID string) bool) (jsontext.Value, error) {
+	var changes linksChangedWirePayload
+	if err := json.Unmarshal([]byte(event.Payload), &changes); err != nil {
+		return nil, fmt.Errorf("decode link changes of event %s: %w", event.UID, err)
+	}
+	left := false
+	for _, parent := range []struct{ shortID, uid **string }{
+		{&changes.ParentSet, &changes.ParentSetUID},
+		{&changes.ParentRemoved, &changes.ParentRemovedUID},
+	} {
+		if *parent.uid != nil && outside(**parent.uid) {
+			*parent.shortID, *parent.uid = nil, nil
+		}
+		left = left || *parent.uid != nil
+	}
+	for _, peers := range []struct{ shortIDs, uids *[]string }{
+		{&changes.BlocksAdded, &changes.BlocksAddedUIDs},
+		{&changes.BlocksRemoved, &changes.BlocksRemovedUIDs},
+		{&changes.BlockedByAdded, &changes.BlockedByAddedUIDs},
+		{&changes.BlockedByRemoved, &changes.BlockedByRemovedUIDs},
+		{&changes.RelatedAdded, &changes.RelatedAddedUIDs},
+		{&changes.RelatedRemoved, &changes.RelatedRemovedUIDs},
+	} {
+		var shortIDs, uids []string
+		for i, peer := range *peers.uids {
+			if outside(peer) {
+				continue
+			}
+			uids = append(uids, peer)
+			if len(*peers.shortIDs) == len(*peers.uids) {
+				shortIDs = append(shortIDs, (*peers.shortIDs)[i])
+			}
+		}
+		*peers.shortIDs, *peers.uids = shortIDs, uids
+		left = left || len(uids) > 0
+	}
+	if !left {
+		return nil, nil
+	}
+	return json.Marshal(changes)
 }

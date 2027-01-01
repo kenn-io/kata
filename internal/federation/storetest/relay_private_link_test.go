@@ -55,6 +55,15 @@ func TestRelayPublishesIssuesWhosePrivateLinkWasRemoved(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}
+			// One edit drops a private link and changes two shared ones.
+			mixed, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: relay.Project.ID, Title: "Mixed edit", Author: relay.Account,
+				Links: []db.InitialLink{{Type: "blocks", ToNumber: private.ID}, {Type: "blocks", ToNumber: known.ID}},
+			})
+			require.NoError(t, err)
+			_, err = relay.Store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: mixed.ID, Actor: relay.Account,
+				RemoveBlocks: []int64{private.ID, known.ID}, AddBlocks: []int64{offline.ID}})
+			require.NoError(t, err)
 			edited := "edited text"
 			_, _, _, err = relay.Store.EditIssue(ctx, db.EditIssueParams{IssueID: offline.ID, Body: &edited, Actor: relay.Account})
 			require.NoError(t, err)
@@ -73,11 +82,21 @@ func TestRelayPublishesIssuesWhosePrivateLinkWasRemoved(t *testing.T) {
 				require.Equal(t, edited, got.Body, name)
 				links, err := node.LinksByIssue(ctx, got.ID)
 				require.NoError(t, err, name)
-				require.Len(t, links, 1, name)
-				require.Equal(t, "blocks", links[0].Type, name)
+				require.Len(t, links, 2, name)
+				for _, link := range links {
+					require.Equal(t, "blocks", link.Type, name)
+				}
 				comments, err := node.CommentsByIssue(ctx, got.ID)
 				require.NoError(t, err, name)
 				require.Len(t, comments, 1, name)
+				got, err = node.IssueByUID(ctx, mixed.UID, db.IncludeDeletedNo)
+				require.NoError(t, err, name)
+				links, err = node.LinksByIssue(ctx, got.ID)
+				require.NoError(t, err, name)
+				require.Len(t, links, 1, name)
+				peer, err := node.IssueByID(ctx, links[0].ToIssueID)
+				require.NoError(t, err, name)
+				require.Equal(t, offline.UID, peer.UID, name)
 				if name == "relay" {
 					continue
 				}
@@ -85,6 +104,7 @@ func TestRelayPublishesIssuesWhosePrivateLinkWasRemoved(t *testing.T) {
 				require.NoError(t, jsonl.Export(ctx, node, &history, jsonl.ExportOptions{IncludeDeleted: true}), name)
 				require.Contains(t, history.String(), offline.UID, name)
 				require.NotContains(t, history.String(), private.UID, name)
+				require.NotContains(t, history.String(), `"`+private.ShortID+`"`, name)
 			}
 		})
 	}
