@@ -53,6 +53,16 @@ func (l *RepeatedSnapshotLookups) SetParent(childUID, parentUID string) {
 	}
 }
 
+// SetLink records a link the same push already establishes through a fresh
+// snapshot so a winning repeated snapshot for its peer does not emit a
+// redundant issue.linked event that would drop the original link timestamp.
+func (l *RepeatedSnapshotLookups) SetLink(key FoldLinkKey) {
+	if l.links == nil {
+		l.links = map[FoldLinkKey]bool{}
+	}
+	l.links[key] = true
+}
+
 func (l *RepeatedSnapshotLookups) parentOf(childUID string) (string, error) {
 	if parent, ok := l.Parents[childUID]; ok {
 		return parent, nil

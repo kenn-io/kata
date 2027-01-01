@@ -82,6 +82,21 @@ func doDigest(
 		return nil, err
 	}
 
+	// Events keep the project name from when they were written.
+	projects, err := cfg.DB.ListProjectsIncludingArchived(ctx)
+	if err != nil {
+		return nil, httpd.InternalAPIError(err)
+	}
+	names := make(map[int64]string, len(projects))
+	for _, project := range projects {
+		names[project.ID] = project.Name
+	}
+	for i := range rows {
+		if name, ok := names[rows[i].ProjectID]; ok {
+			rows[i].ProjectName = name
+		}
+	}
+
 	out := &api.DigestResponse{}
 	out.Body.Since = since.UTC()
 	out.Body.Until = until.UTC()

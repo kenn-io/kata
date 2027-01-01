@@ -365,7 +365,7 @@ func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen boo
 		return issue, time.Time{}, err
 	}
 	var reopenedAt time.Time
-	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_id = ? AND type = 'issue.reopened' ORDER BY created_at DESC LIMIT 1`, issueID).Scan(&reopenedAt)
+	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_uid = ? AND type = 'issue.reopened' ORDER BY created_at DESC LIMIT 1`, issue.UID).Scan(&reopenedAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return db.Issue{}, time.Time{}, fmt.Errorf("load last reopen: %w", err)
 	}

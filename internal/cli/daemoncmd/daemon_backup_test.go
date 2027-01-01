@@ -151,3 +151,50 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		require.True(t, workers.Wait(t.Context()))
 	})
 }
+
+// A disconnected backup drive at startup does not stop the daemon from
+// starting; the error is reported on the first backup attempt and clears once
+// the drive is connected and the next interval succeeds.
+func TestDaemonBackupsStartWithUnavailableDirAndRecover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		home := clitest.DeploymentHome(t)
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source.db"))
+		defer func() { _ = store.Close() }()
+		project, err := store.CreateProject(t.Context(), "example-project")
+		require.NoError(t, err)
+		_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "available while drive disconnected", Author: "tester"})
+		require.NoError(t, err)
+
+		// Simulate an unmounted volume path whose parent cannot be created.
+		mount := filepath.Join(home, "Volumes")
+		backupDir := filepath.Join(mount, "Backup")
+		require.NoError(t, os.WriteFile(mount, []byte("unmounted"), 0o600))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		workers := &DaemonWorkerGroup{}
+		backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
+
+		require.NoError(t, backups.Start(config.BackupConfig{Dir: backupDir, Interval: "1h", Retain: "5"}))
+		synctest.Wait()
+		require.Empty(t, backups.Error(), "initial backup is staggered after startup")
+
+		time.Sleep(daemonBackupInitialDelay)
+		synctest.Wait()
+		require.Contains(t, backups.Error(), "backup directory:")
+
+		// Connect the drive and wait for the next scheduled interval.
+		require.NoError(t, os.Remove(mount))
+		require.NoError(t, os.MkdirAll(backupDir, 0o700))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		require.Empty(t, backups.Error())
+
+		files, err := filepath.Glob(filepath.Join(backupDir, "012345abcdef", "*.jsonl"))
+		require.NoError(t, err)
+		require.Len(t, files, 1)
+
+		cancel()
+		require.True(t, workers.Wait(t.Context()))
+	})
+}
