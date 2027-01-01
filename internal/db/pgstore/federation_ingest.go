@@ -447,11 +447,6 @@ func (s *Store) IngestFederationEvents(
 				}
 				addScope(winner.event.Type, &winner.issue.UID)
 				for _, delta := range winner.deltas {
-					stored := winner.event
-					stored.Payload = delta.Payload
-					if err := rejectNULEventText(stored); err != nil {
-						return err
-					}
 					insert := eventInsert{
 						ProjectID: params.ProjectID, ProjectUID: projectUID, ProjectName: projectName,
 						IssueID: &winner.issue.ID, IssueUID: &winner.issue.UID,
@@ -472,7 +467,7 @@ func (s *Store) IngestFederationEvents(
 					// The change replays the pushing home's copy, not the request teammate's work.
 					event, err := s.insertEventTx(db.WithoutEventTeammate(ctx), tx, insert)
 					if err != nil {
-						return err
+						return nulEventError(err, winner.event, insert)
 					}
 					if feddb.FederationEventAffectsLinks(delta.Type) {
 						linksAffected = true
@@ -579,9 +574,6 @@ func (s *Store) insertFederationEventTx(
 	event db.RemoteEvent,
 	validator *crondb.CronReplayValidator,
 ) (bool, error) {
-	if err := rejectNULEventText(event); err != nil {
-		return false, err
-	}
 	if err := validator.Validate(ctx, projectID, event); err != nil {
 		return false, err
 	}
@@ -590,18 +582,18 @@ func (s *Store) insertFederationEventTx(
 		storedProjectName = projectName
 	}
 	clock := db.EventHLCTimestamp{PhysicalMS: event.HLCPhysicalMS, Counter: event.HLCCounter}
-	_, err := s.insertEventTx(ctx, tx, eventInsert{
+	insert := eventInsert{
 		ProjectID: projectID, ProjectUID: event.ProjectUID, ProjectName: storedProjectName,
 		IssueUID: event.IssueUID, RelatedIssueUID: event.RelatedIssueUID,
 		Type: event.Type, Actor: event.Actor, Payload: string(event.Payload),
 		UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID, HLC: &clock,
 		CreatedAt: formatStoredTime(event.CreatedAt), ContentHash: event.ContentHash,
 		SkipRelay: db.IsImportedClose(event.Type, event.HLCPhysicalMS),
-	})
-	if err == nil {
-		return true, nil
 	}
-	return false, err
+	if _, err := s.insertEventTx(ctx, tx, insert); err != nil {
+		return false, nulEventError(err, event, insert)
+	}
+	return true, nil
 }
 
 // negotiateEmptyFederationIngest answers a push that carries no events. It

@@ -186,7 +186,7 @@ func unmarshalAPIJSON(data []byte, value any) error {
 	// hub's store decides what it can take.
 	if _, pushed := value.(*api.FederationIngestEventsRequestBody); !pushed {
 		if location, found := db.NULTextLocation(data); found {
-			return fmt.Errorf("%q contains a NUL character (U+0000); remove it and try again", location)
+			return fmt.Errorf("%.200q contains a NUL character (U+0000); remove it and try again", location)
 		}
 	}
 

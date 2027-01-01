@@ -9,32 +9,39 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// rejectNULEventText refuses an event from another daemon that holds a NUL
-// character. SQLite daemons may have saved one before Kata refused it in new
-// text and still exchange it, but PostgreSQL can't store it. Call it only where
-// the event is stored: a hub acknowledges some events without storing them, and
-// refusing those would stop a spoke that syncs today.
-func rejectNULEventText(event db.RemoteEvent) error {
-	location, found := db.NULTextLocation(event.Payload)
-	if !found && strings.ContainsRune(event.Actor, 0) {
-		location, found = "/actor", true
+// isNULRefusal reports whether PostgreSQL refused a value that can hold a NUL
+// character: 22021 for text and 22P05 for jsonb.
+func isNULRefusal(err error) bool {
+	var state interface{ SQLState() string }
+	return errors.As(err, &state) && (state.SQLState() == "22021" || state.SQLState() == "22P05")
+}
+
+// nulEventError turns PostgreSQL's refusal to store a received event into a
+// validation error, so the sender holds back that task and sends the rest. A
+// SQLite daemon may have saved a NUL character before Kata refused it in new
+// text. stored is what the insert used, which a hub can derive from event.
+//
+// The message leaves out where the character is: a metadata key is free text,
+// and the sender reads the message to decide how much to hold back.
+func nulEventError(err error, event db.RemoteEvent, stored eventInsert) error {
+	if !isNULRefusal(err) {
+		return err
 	}
-	if !found {
-		return nil
+	if _, found := db.NULTextLocation([]byte(stored.Payload)); !found && !strings.ContainsRune(stored.Actor, 0) {
+		return err
 	}
 	subject := "event " + event.EventUID
 	if event.IssueUID != nil {
 		subject += " of issue " + *event.IssueUID
 	}
-	return fmt.Errorf("%w: %s (%s) contains a NUL character (U+0000) in %q, which PostgreSQL can't store",
-		db.ErrFederationIngestValidation, subject, event.Type, location)
+	return fmt.Errorf("%w: %s (%s) contains a NUL character (U+0000), which PostgreSQL can't store",
+		db.ErrFederationIngestValidation, subject, event.Type)
 }
 
 // nameNULRecord replaces PostgreSQL's bare refusal of a NUL character with the
 // record that holds it. Other errors stay as they are.
 func nameNULRecord(err error, record db.ImportRecord, records []db.ImportRecord) error {
-	var state interface{ SQLState() string }
-	if !errors.As(err, &state) || (state.SQLState() != "22021" && state.SQLState() != "22P05") {
+	if !isNULRefusal(err) {
 		return err
 	}
 	raw, marshalErr := json.Marshal(record)
@@ -63,7 +70,7 @@ func nameNULRecord(err error, record db.ImportRecord, records []db.ImportRecord)
 	default:
 		subject = record.ImportKind() + " record"
 	}
-	return fmt.Errorf("import %s: %q contains a NUL character (U+0000), which PostgreSQL can't store", subject, location)
+	return fmt.Errorf("import %s: %.200q contains a NUL character (U+0000), which PostgreSQL can't store", subject, location)
 }
 
 // replayIssueName names an issue the way people refer to it, as project#abc4.

@@ -212,19 +212,16 @@ func (s *Store) insertRemoteEventTx(
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, mapSQLError(err, nil)
 	}
-	if err := rejectNULEventText(remote); err != nil {
-		return false, err
-	}
 	clock := db.EventHLCTimestamp{PhysicalMS: remote.HLCPhysicalMS, Counter: remote.HLCCounter}
-	_, err = s.insertEventTx(ctx, tx, eventInsert{
+	insert := eventInsert{
 		ProjectID: projectID, ProjectUID: remote.ProjectUID, ProjectName: remote.ProjectName,
 		IssueUID: remote.IssueUID, RelatedIssueUID: remote.RelatedIssueUID,
 		Type: remote.Type, Actor: remote.Actor, Payload: string(payload),
 		UID: remote.EventUID, OriginInstanceUID: remote.OriginInstanceUID,
 		HLC: &clock, CreatedAt: createdAt, ContentHash: remote.ContentHash,
-	})
-	if err != nil {
-		return false, err
+	}
+	if _, err := s.insertEventTx(ctx, tx, insert); err != nil {
+		return false, nulEventError(err, remote, insert)
 	}
 	return true, nil
 }
