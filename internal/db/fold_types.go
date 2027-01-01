@@ -84,8 +84,11 @@ type FoldIssue struct {
 	StatusClock FoldClock `json:"-"`
 	// baselineCloseUID carries an explicit effective close identity named by a
 	// baseline issue.snapshot so same-status updates that shift closed_at still
-	// resolve the restored historical close. Cleared on any later status change.
-	baselineCloseUID string
+	// resolve the restored historical close. Cleared on any later status change;
+	// baselineCloseSuperseded prevents falling back to timestamp matching once a
+	// baseline close has been superseded by a reopen or newer close.
+	baselineCloseUID        string
+	baselineCloseSuperseded bool
 }
 
 // FoldComment is the replayed comment state keyed by stable comment UID.

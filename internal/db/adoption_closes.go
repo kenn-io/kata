@@ -82,6 +82,7 @@ func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64)
 
 // AdoptionCloses includes earlier closes even if the issue was reopened.
 func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, hubFeatures string) ([]AdoptionClose, error) {
+	includeOrigin := RequireEventFeatures(hubFeatures, BaselineClosesEventFeature) == nil
 	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,origin_instance_uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, projectID)
 	if err != nil {
 		return nil, err
@@ -93,6 +94,9 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 		var c AdoptionClose
 		if err := rows.Scan(&c.IssueID, &c.IssueUID, &c.UID, &c.OriginInstanceUID, &c.Author, &created, &c.PhysicalMS, &c.Counter, &payload); err != nil {
 			return nil, err
+		}
+		if !includeOrigin {
+			c.OriginInstanceUID = ""
 		}
 		c.CreatedAt, err = ParseFederatedTimestamp(created)
 		if err != nil {
@@ -108,6 +112,7 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 		if err := json.Unmarshal([]byte(payload), &c.Payload); err != nil {
 			return nil, err
 		}
+		delete(c.Payload, "origin_instance_uid")
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
@@ -246,6 +251,7 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 		if err := json.Unmarshal([]byte(raw.payload), &payloadMap); err != nil {
 			return nil, err
 		}
+		delete(payloadMap, "origin_instance_uid")
 		out = append(out, AdoptionClose{
 			IssueID:           issue.ID,
 			IssueUID:          issue.UID,

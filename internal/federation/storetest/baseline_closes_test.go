@@ -500,14 +500,15 @@ func TestDirectSpokeBaselineKeepsEffectiveCloseAfterClosedAtShift(t *testing.T) 
 			require.Contains(t, effective.Payload, "Verified shift fix")
 			require.Contains(t, effective.Payload, "deadbeef1234")
 
-			// Reopening and then closing via a non-explicit issue.updated clears the effective close.
+			// Reopening and then closing via a non-explicit issue.updated using the
+			// ORIGINAL close timestamp must still NOT resurrect the baseline close.
 			hubTask, err := hub.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			_, reopenEv, _, err := hub.ReopenIssue(ctx, hubTask.ID, "alice")
 			require.NoError(t, err)
 			evUID2, err := uid.New()
 			require.NoError(t, err)
-			reclosedAt := reopenEv.CreatedAt.Add(time.Second).UTC().Format(db.EventTimestampFormat)
+			originalClosedAt := closeEv.CreatedAt.UTC().Format(db.EventTimestampFormat)
 			remote2 := db.RemoteEvent{
 				EventUID:          evUID2,
 				OriginInstanceUID: originUID,
@@ -516,7 +517,7 @@ func TestDirectSpokeBaselineKeepsEffectiveCloseAfterClosedAtShift(t *testing.T) 
 				IssueUID:          &task.UID,
 				Type:              "issue.updated",
 				Actor:             "sync",
-				Payload:           jsontext.Value(`{"status":"closed","closed_at":"` + reclosedAt + `"}`),
+				Payload:           jsontext.Value(`{"status":"closed","closed_at":"` + originalClosedAt + `"}`),
 				HLCPhysicalMS:     reopenEv.HLCPhysicalMS + 1000,
 				HLCCounter:        0,
 				CreatedAt:         reopenEv.CreatedAt.Add(time.Second),
