@@ -34,9 +34,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Keep syncing with a PostgreSQL hub when an old comment or description holds a
   NUL character, which cut-off logs sometimes contain. PostgreSQL can't store it,
   so one such comment used to stop everything you sent after it. Now only that
-  task waits in the quarantine. Update the hub to get this. Kata refuses the
-  character in new text, and importing an export into PostgreSQL names the
-  comment or task that holds it. See
+  task waits in the quarantine. Update the hub and the computers that send to
+  it. Kata refuses the character in new text, and importing an export into
+  PostgreSQL names the comment or task that holds it. See
   [Text with a NUL character](operations/federation.md#text-with-a-nul-character).
 - Restore a backup of a disconnected shared project with `--new-instance` on
   PostgreSQL. The restore used to fail with `not found`.

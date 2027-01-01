@@ -3143,15 +3143,37 @@ pending work. Retrying a legacy pull quarantine returns
 
 Older Kata versions saved a NUL character (U+0000) in comments and descriptions
 on SQLite. SQLite hubs accept that text, but PostgreSQL can't store it, so a
-PostgreSQL hub refuses the change with `contains a NUL character (U+0000)`. A
-retry can't succeed, because the saved change can't be edited. For a comment,
-add a new one without the character, then skip the quarantine. If the error
-names `issue.created`, the hub never gets that task, so create a new one without
-the character before you skip.
+PostgreSQL hub refuses the change with `contains a NUL character (U+0000)`.
 
-The other direction has no quarantine: when a PostgreSQL spoke pulls such a
-change from a SQLite hub, `kata federation status` shows the same error and the
-project stops pulling. It still sends its own changes.
+Update the hub and the computers that send to it. A computer on version 0.28.0
+or older quarantines the whole batch and stops sending. After the update,
+[retry that quarantine](#quarantine) once before you skip anything. Kata then
+sends the rest and holds only the tasks with the character.
+
+Retrying such a task can't succeed, because its saved change can't be edited.
+First find out whether the quarantine also holds the task's creation. The error
+names only one change, so look at all of them. For `events: 6-7`, start after 5
+and read two:
+
+```sh
+kata federation quarantine list
+kata events --after 5 --limit 2 --agent
+```
+
+- If `issue.created` is in the list, the hub doesn't have the task. Create a new
+  task without the character, then skip the quarantine. Use the new task from
+  then on: the hub never gets the old one and refuses later changes to it.
+- Otherwise, add a new comment without the character, or edit the description,
+  then skip the quarantine. The waiting changes to the task are then sent.
+
+When you join a hub with an existing project that holds such text, nothing from
+that project is sent. To fix this, [leave](#leaving-a-federation), replace the
+text with `kata comment edit` or `kata edit`, and join again. If you clean the
+text before you join, you avoid this.
+
+There is no quarantine in the other direction. When a PostgreSQL spoke pulls
+such a change from a SQLite hub, `kata federation status` shows the same error
+and the project stops pulling. It still sends its own changes.
 
 #### Direct-spoke history after an actor change
 
