@@ -224,10 +224,11 @@ func (d *Store) ClearFederationSyncError(ctx context.Context, projectID int64) e
 	})
 }
 
-// RecordFederationQuarantine creates or returns the active quarantine for one
-// project/direction. A second failure while a quarantine is active preserves
-// the original poisoned batch so status and skip stay stable. Like the
-// sync-status writers, it no-ops (zero quarantine, nil error) when the
+// RecordFederationQuarantine creates or returns the active quarantine that
+// starts at one event. A direct spoke can hold several refused groups at once.
+// A relay delivers in order, so its first active quarantine in a direction
+// stands for everything after it, and a second failure returns that one. Like
+// the sync-status writers, it no-ops (zero quarantine, nil error) when the
 // project has no federation binding: an in-flight sync pass that loaded the
 // binding before a leave must not recreate quarantine state for a standalone
 // or archived project.
@@ -267,6 +268,10 @@ func (d *Store) recordFederationQuarantine(
 		if grant.ProjectID == nil || *grant.ProjectID != p.ProjectID || grant.RelayResetEpoch != p.RelayResetEpoch {
 			return db.FederationQuarantine{}, db.ErrNotFound
 		}
+		active, err := activeFederationQuarantine(ctx, tx, p.ProjectID, p.Direction)
+		if !errors.Is(err, db.ErrNotFound) {
+			return active, err
+		}
 	}
 
 	_, err = tx.ExecContext(ctx, `
@@ -275,13 +280,15 @@ func (d *Store) recordFederationQuarantine(
 		)
 		SELECT ?, ?, ?, ?, ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = ?)
-		ON CONFLICT(project_id, direction) WHERE skipped_at IS NULL DO NOTHING`,
+		ON CONFLICT(project_id, direction, first_event_id) WHERE skipped_at IS NULL DO NOTHING`,
 		p.ProjectID, string(p.Direction), p.FirstEventID, p.LastEventID, string(eventUIDs),
 		p.Error, p.CreatedAt.UTC().Format(sqliteTimeFormat), p.ProjectID)
 	if err != nil {
 		return db.FederationQuarantine{}, fmt.Errorf("record federation quarantine: %w", err)
 	}
-	quarantine, err := activeFederationQuarantine(ctx, tx, p.ProjectID, p.Direction)
+	quarantine, err := scanFederationQuarantine(tx.QueryRowContext(ctx,
+		federationQuarantineSelect+` WHERE project_id = ? AND direction = ? AND first_event_id = ? AND skipped_at IS NULL`,
+		p.ProjectID, string(p.Direction), p.FirstEventID))
 	if errors.Is(err, db.ErrNotFound) {
 		// The guarded insert no-opped: no binding row, so leave already tore
 		// this project down (or it was never federated). Surface the no-op,
@@ -300,7 +307,7 @@ func (d *Store) recordFederationQuarantine(
 	return quarantine, nil
 }
 
-// ActiveFederationQuarantine returns the unresolved quarantine for one
+// ActiveFederationQuarantine returns the oldest unresolved quarantine for one
 // project/direction.
 func (d *Store) ActiveFederationQuarantine(
 	ctx context.Context,
@@ -317,7 +324,7 @@ func activeFederationQuarantine(
 	direction db.FederationQuarantineDirection,
 ) (db.FederationQuarantine, error) {
 	return scanFederationQuarantine(q.QueryRowContext(ctx,
-		federationQuarantineSelect+` WHERE project_id = ? AND direction = ? AND skipped_at IS NULL`,
+		federationQuarantineSelect+` WHERE project_id = ? AND direction = ? AND skipped_at IS NULL ORDER BY id ASC LIMIT 1`,
 		projectID, string(direction)))
 }
 
@@ -351,9 +358,10 @@ func (d *Store) CountActiveFederationEnrollments(ctx context.Context, projectID 
 	return count, nil
 }
 
-// SkipFederationQuarantine marks a quarantine skipped and advances the matching
-// cursor. Push quarantine skip never deletes local events; it only records that
-// the operator intentionally moved the outbound cursor past them.
+// SkipFederationQuarantine marks a quarantine skipped and resolves exactly the
+// events it lists. Push quarantine skip never deletes local events; it only
+// records that the operator gave up sending them. The cursor then passes the
+// resolved prefix, so an earlier event that still waits is not passed over.
 func (d *Store) SkipFederationQuarantine(ctx context.Context, p db.SkipFederationQuarantineParams) (db.FederationQuarantine, error) {
 	return retryWrite1(ctx, d, func() (db.FederationQuarantine, error) {
 		return d.skipFederationQuarantine(ctx, p)
@@ -389,14 +397,10 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 	}
 	switch q.Direction {
 	case db.FederationQuarantineDirectionPush:
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE federation_bindings
-			   SET push_cursor_event_id = CASE
-			         WHEN push_cursor_event_id < ? THEN ?
-			         ELSE push_cursor_event_id
-			       END
-			 WHERE project_id = ?`,
-			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
+			return db.FederationQuarantine{}, fmt.Errorf("resolve skipped quarantine events: %w", err)
+		}
+		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, q.ProjectID, d.InstanceUID()); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)
 		}
 	default:
@@ -1253,13 +1257,17 @@ func (d *Store) insertFederationBaselineEventsTx(
 		return db.Event{}, err
 	}
 	var omitted feddb.RelayOmittedIssueClocks
+	var issueClocks map[string]db.EventHLCTimestamp
 	if feddb.RelayStateCapture(ctx) {
-		if omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID); err != nil {
-			return db.Event{}, err
-		}
+		omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID)
+	} else {
+		issueClocks, err = feddb.BaselineIssueClocks(ctx, tx, project.ID, d.instanceUID, issues)
+	}
+	if err != nil {
+		return db.Event{}, err
 	}
 	for _, issue := range issues {
-		issueClock := boundary
+		issueClock := issueClocks[issue.UID]
 		if feddb.RelayStateCapture(ctx) {
 			if issueClock, err = feddb.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
 				return db.Event{}, err

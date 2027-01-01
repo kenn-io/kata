@@ -1998,7 +1998,7 @@ func TestFederationQuarantineSkipRequiresConfirmAndAdvancesCursor(t *testing.T) 
 	assert.Equal(t, q.ID, out.ID)
 	binding, err := env.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), binding.PushCursorEventID)
+	assert.Equal(t, q.LastEventID, binding.PushCursorEventID)
 }
 
 func TestFederationQuarantineRetryRequiresConfirmAndLeavesCursor(t *testing.T) {
@@ -3568,12 +3568,14 @@ func createPushQuarantineFixture(t *testing.T, env *testenv.Env) (db.Project, db
 		Enabled:              true,
 	})
 	require.NoError(t, err)
+	_, event, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "refused", Author: "tester"})
+	require.NoError(t, err)
 	q, err := env.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID:    project.ID,
 		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 7,
-		LastEventID:  9,
-		EventUIDs:    []string{"evt-7"},
+		FirstEventID: event.ID,
+		LastEventID:  event.ID,
+		EventUIDs:    []string{event.UID},
 		Error:        "hub rejected batch",
 		CreatedAt:    time.Now().UTC(),
 	})

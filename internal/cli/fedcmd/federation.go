@@ -2305,9 +2305,8 @@ func federationQuarantineRetryCmd() *cobra.Command {
 }
 
 // runFederationQuarantineAction applies one of the two operator decisions for
-// an active push quarantine. Skip advances past the rejected batch; retry
-// releases the batch without advancing the cursor so the events can be sent
-// again on the next sync.
+// an active push quarantine. Skip gives up exactly the listed events; retry
+// releases them so they are sent again on the next sync.
 func runFederationQuarantineAction(ctx context.Context, cmd *cobra.Command, id int64, action, confirm, reason string) error {
 	a, err := cli.DialDaemon(ctx)
 	if err != nil {

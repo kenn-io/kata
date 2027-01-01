@@ -922,8 +922,8 @@ type RecordFederationQuarantineParams struct {
 	RelayResetEpoch int64
 }
 
-// SkipFederationQuarantineParams resolves an active quarantine by advancing the
-// relevant cursor past the quarantined batch.
+// SkipFederationQuarantineParams resolves an active quarantine by giving up
+// exactly the events it lists.
 type SkipFederationQuarantineParams struct {
 	ID        int64
 	ProjectID int64
@@ -933,7 +933,7 @@ type SkipFederationQuarantineParams struct {
 }
 
 // RetryFederationQuarantineParams resolves an active supported quarantine without
-// advancing the cursor, so the quarantined batch is retried on the next sync.
+// resolving its events, so they are sent again on the next sync.
 type RetryFederationQuarantineParams struct {
 	ID        int64
 	ProjectID int64

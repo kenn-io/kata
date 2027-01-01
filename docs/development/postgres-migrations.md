@@ -832,3 +832,18 @@ pre-upgrade backup and matching older binary.
 
 SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 75: several quarantines in one project
+
+The 74→75 migration replaces the unique index
+`uniq_federation_quarantine_active`. It now covers the project, the direction,
+and the first event, so a direct spoke can hold each task the hub refused in its
+own [quarantine](../operations/federation.md#quarantine). Existing rows satisfy
+the new index, because earlier schemas allowed one active quarantine for each
+project and direction. The migration changes no data.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
