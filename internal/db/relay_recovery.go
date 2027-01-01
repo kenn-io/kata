@@ -5,16 +5,6 @@ import (
 	"errors"
 )
 
-// RelayHeldOutboxMetadataPrefix stores durable immutable relay outbox envelopes
-// held aside by per-task push quarantine so unrelated tasks can advance while
-// retry, lifecycle checks, pending stats, and compaction keep the exact body.
-const RelayHeldOutboxMetadataPrefix = "federation_relay_held_outbox."
-
-// RelayHeldOutboxKey returns the metadata key for one held outbound relay event.
-func RelayHeldOutboxKey(projectUID, sourceUID string) string {
-	return RelayHeldOutboxMetadataPrefix + projectUID + "." + sourceUID
-}
-
 // RelayRootRollbackMetadataPrefix records the installed root manifest epoch
 // when a relay installed a root-only backup rollback checkpoint so downstream
 // children receiving that forwarded checkpoint reconcile rolled-back root edits.
@@ -23,18 +13,6 @@ const RelayRootRollbackMetadataPrefix = "federation_relay_root_rollback."
 // RelayRootRollbackKey returns the metadata key recording a root-rollback epoch.
 func RelayRootRollbackKey(projectUID string) string {
 	return RelayRootRollbackMetadataPrefix + projectUID
-}
-
-// RelayHeldOutboxRecord is the durable immutable outbox payload kept while a
-// task's push edits are isolated in quarantine.
-type RelayHeldOutboxRecord struct {
-	BindingUID   string        `json:"binding_uid"`
-	Stream       string        `json:"stream"`
-	ResetEpoch   int64         `json:"reset_epoch"`
-	SourceUID    string        `json:"source_uid"`
-	SourceHash   string        `json:"source_hash"`
-	Envelope     RelayEnvelope `json:"envelope"`
-	QuarantineID int64         `json:"quarantine_id,omitempty"`
 }
 
 // ErrRelayResetNeedsUpstream reports that an intermediate relay has no
@@ -95,28 +73,6 @@ type RelayCursorStore interface {
 	// whether only root-authored events were omitted and no local reset blocker
 	// is active.
 	RecordRelayCheckpointOmissions(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, checkpointReceiptUIDs map[string]struct{}) (bool, error)
-}
-
-// RelayQuarantineStore supports isolating a refused relay push subject group
-// without blocking unrelated tasks in the outbox.
-type RelayQuarantineStore interface {
-	// HoldRelayPushQuarantine atomically persists a push quarantine (merging into
-	// an existing active push quarantine when mergeQuarantineID > 0 or on conflict
-	// for first_event_id), saves each event's immutable outbox envelope in
-	// durable hold metadata, and removes those unaccepted rows from the active
-	// outbox so unrelated tasks can advance.
-	HoldRelayPushQuarantine(ctx context.Context, p RecordFederationQuarantineParams, mergeQuarantineID int64) (FederationQuarantine, error)
-	// HeldRelayPushEvents decodes durable held-outbox source events for
-	// eventUIDs when the local events table no longer holds them (for example
-	// after an unrelated root reset checkpoint replaced local history).
-	HeldRelayPushEvents(ctx context.Context, projectUID string, eventUIDs []string) ([]RemoteEvent, bool, error)
-	// DeferRelayOutboxEvents atomically moves specified unacknowledged outbox
-	// events to fresh tail sequence IDs (preserving exact immutable bodies) so
-	// interleaved subject groups can be tested atomically without splitting a task.
-	DeferRelayOutboxEvents(ctx context.Context, bindingUID string, epoch int64, sourceUIDs []string) error
-	// CountPendingRelayOutboxEvents returns the count of unacknowledged outbound
-	// event rows at (bindingUID, epoch) without marking rows emitted.
-	CountPendingRelayOutboxEvents(ctx context.Context, bindingUID string, epoch int64) (int, error)
 }
 
 type relaySpokeRestorePreserveLocalKey struct{}

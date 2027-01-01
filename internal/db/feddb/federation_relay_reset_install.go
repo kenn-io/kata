@@ -103,15 +103,6 @@ type RelaySpokeRestoreLocalBackend interface {
 	RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error
 }
 
-// RelayHeldOutboxBackend is an optional RelayResetBackend capability that lets
-// per-task held push quarantines remain visible to lifecycle checks while
-// surviving unrelated root checkpoints.
-type RelayHeldOutboxBackend interface {
-	HasRelayHeldOutbox(ctx context.Context, projectUID string) (bool, error)
-	HasNonHeldRelayQuarantine(ctx context.Context, projectID int64, projectUID string) (bool, error)
-	AdvanceRelayHeldOutboxEpoch(ctx context.Context, projectUID, bindingUID string, newEpoch int64) error
-}
-
 // InstallReset verifies the pinned root and current upstream authority inside
 // the same transaction that replaces the projection and stream baselines.
 // Work the root has not accepted blocks replacement before any mutation;
@@ -273,17 +264,11 @@ validatedUpstreamWork:
 	return p.applyReset(ctx, install)
 }
 
-// installBlockers refuses an installation while the project holds non-held
+// installBlockers refuses an installation while the project holds
 // quarantined deliveries or an external root binding; neither state survives a
 // projection replacement.
-func (p RelayResetProtocol) installBlockers(ctx context.Context, projectID int64, projectUID string) error {
-	var quarantined bool
-	var err error
-	if heldBackend, ok := p.Backend.(RelayHeldOutboxBackend); ok {
-		quarantined, err = heldBackend.HasNonHeldRelayQuarantine(ctx, projectID, projectUID)
-	} else {
-		quarantined, err = p.Backend.RelayQuarantineOpen(ctx, projectID)
-	}
+func (p RelayResetProtocol) installBlockers(ctx context.Context, projectID int64, _ string) error {
+	quarantined, err := p.Backend.RelayQuarantineOpen(ctx, projectID)
 	if err != nil {
 		return err
 	}
@@ -392,11 +377,6 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 		}
 	} else {
 		if err := p.Backend.DeleteMeta(ctx, db.RelayRootRollbackKey(install.projectUID)); err != nil {
-			return err
-		}
-	}
-	if heldBackend, ok := p.Backend.(RelayHeldOutboxBackend); ok {
-		if err := heldBackend.AdvanceRelayHeldOutboxEpoch(ctx, install.projectUID, install.bindingUID, install.config.ResetEpoch); err != nil {
 			return err
 		}
 	}

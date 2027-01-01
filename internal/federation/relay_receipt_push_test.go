@@ -49,7 +49,7 @@ func TestRelayReceiptPushDoesNotRequireEventPrefix(t *testing.T) {
 	require.NoError(t, err)
 	store := &receiptPushStore{pending: true}
 	binding := db.FederationBinding{RelayConfig: &db.RelayBindingConfig{BindingUID: "binding", ResetEpoch: 1}}
-	err = syncRelayPushEvents(t.Context(), store, db.Project{Name: "example-project"}, binding, 42, client, nil, nil, &relaySyncTurn{})
+	err = syncRelayPushEvents(t.Context(), store, binding, 42, client, nil, &relaySyncTurn{})
 	require.NoError(t, err)
 	require.False(t, store.pending)
 }

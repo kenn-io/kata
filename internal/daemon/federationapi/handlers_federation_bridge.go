@@ -523,8 +523,7 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 		return err
 	}
 	opts := clientpkg.Opts{
-		AllowInsecure:     binding.AllowInsecure,
-		FederationSigning: cred.Signing,
+		AllowInsecure: binding.AllowInsecure,
 	}
 	var hc *http.Client
 	if cred.Certificate != "" {
@@ -538,6 +537,11 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 	}
 	if err != nil {
 		return err
+	}
+	if cred.Signing != nil {
+		if err := federationsigning.ConfigureClient(hc, baseURL, cred.Token, *cred.Signing); err != nil {
+			return err
+		}
 	}
 	nextEpoch := binding.RelayConfig.ResetEpoch + 1
 	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/reset?epoch=%d", baseURL, binding.HubProjectID, nextEpoch)

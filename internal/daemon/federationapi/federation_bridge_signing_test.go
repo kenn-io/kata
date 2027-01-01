@@ -3,6 +3,7 @@ package federationapi_test
 import (
 	"crypto/ed25519"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -72,7 +73,7 @@ func newSigningBridgeFixture(t *testing.T) signingBridgeFixture {
 	t.Cleanup(func() { httpurl.RemoteTransport = previous })
 	catalog := []config.CatalogDaemonConfig{{Name: "selected-hub", URL: bridgeSigningHubBase, InstanceUID: hubStore.InstanceUID(), Token: "member-test-token"}}
 	localStore := daemontest.OpenReplicaServiceStore(t)
-	localServer := testenv.NewServer(httpd.Config{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})
+	localServer := testenv.NewServer(httpd.Config{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: true}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})
 	t.Cleanup(func() { require.NoError(t, localServer.Close()) })
 	localHTTP := httptest.NewTestServer(t, localServer.Handler())
 	// The in-memory test server has no address; its client reaches it by any name.
@@ -169,5 +170,54 @@ func TestFederationBridgeSignedRelayAndSignatureRejection(t *testing.T) {
 		mirrored, err := f.hubStore.IssueByUID(t.Context(), local.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)
 		require.Equal(t, "Signed relay delivery", mirrored.Title)
+	})
+}
+
+// An intermediate relay connected to a signing-required hub signs its upstream
+// checkpoint fetch when a downstream leaf asks for a fresh recovery epoch.
+func TestFederationBridgeSignedUpstreamCheckpointFetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSigningBridgeFixture(t)
+		body := bridgeConnectBody(f.hubProject.Name, false)
+		body["serve_downstream"] = true
+		keyHome := t.TempDir()
+		require.NoError(t, os.Chmod(keyHome, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+		t.Setenv("HOME", keyHome)
+		t.Setenv("USERPROFILE", keyHome)
+		require.NoError(t, atomicfile.WriteFile(filepath.Join(keyHome, "bridge.key"), []byte(strings.Repeat("b", 64)), atomicfile.WithPrivate()))
+		body["signing_key_id"] = f.source.KeyID
+		body["signing_key_file"] = "~/bridge.key"
+		code, _, raw := f.local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
+		require.Equal(t, http.StatusOK, code, string(raw))
+
+		project, err := f.localStore.ProjectByUID(t.Context(), f.hubProject.UID)
+		require.NoError(t, err)
+		_, _, err = f.localStore.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+			PlaintextToken: "local-member-token", Actor: "local-member", AdminActor: "admin",
+		})
+		require.NoError(t, err)
+		const leafToken = "leaf-signed-reset-token"
+		enrollReq := map[string]any{
+			"spoke_instance_uid": "01JZZZZZZZZZZZZZZZZZZZZZZZ",
+			"project_id":         project.ID,
+			"capabilities":       "claim,pull,push",
+			"token":              leafToken,
+			"relay":              map[string]any{"protocol_version": db.RelayProtocolVersion, "serve_downstream": false},
+		}
+		code, _, raw = f.local.Request(t, http.MethodPost, "/api/v1/federation/enrollments", "", enrollReq, map[string]string{
+			"Authorization": "Bearer local-member-token",
+		})
+		require.Equal(t, http.StatusOK, code, string(raw))
+
+		time.Sleep(federationsigning.Quarantine)
+		path := fmt.Sprintf("/api/v1/projects/%d/federation/relay/reset?epoch=2", project.ID)
+		code, _, raw = f.local.Request(t, http.MethodGet, path, "", nil, map[string]string{
+			"Authorization":         "Bearer " + leafToken,
+			"X-Kata-Event-Features": db.SupportedEventFeatures,
+		})
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var checkpoint db.RelayResetCheckpoint
+		require.NoError(t, json.Unmarshal(raw, &checkpoint))
+		require.EqualValues(t, 2, checkpoint.Translation.Authority.Epoch)
 	})
 }

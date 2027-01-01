@@ -7,4 +7,8 @@ export type GetRelayResetParams = {
    * @minimum 0
    */
   epoch?: number
+  /**
+   * @minimum 0
+   */
+  min_root_epoch?: number
 }

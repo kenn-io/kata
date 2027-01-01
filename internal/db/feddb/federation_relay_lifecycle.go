@@ -21,15 +21,6 @@ func (p RelayResetProtocol) ValidateLifecycle(ctx context.Context, projectID int
 	if err := p.ValidateUpstreamWork(ctx, projectID, projectUID, config, nil); err != nil {
 		return err
 	}
-	if heldBackend, ok := p.Backend.(RelayHeldOutboxBackend); ok {
-		held, err := heldBackend.HasRelayHeldOutbox(ctx, projectUID)
-		if err != nil {
-			return err
-		}
-		if held {
-			return db.ErrFederationResetBlockedByPendingPush
-		}
-	}
 	owed, err := p.Backend.RelayDownstreamDeliveriesOwed(ctx, projectUID)
 	if err != nil {
 		return err

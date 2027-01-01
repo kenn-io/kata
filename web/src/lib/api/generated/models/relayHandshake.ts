@@ -6,17 +6,27 @@ import type { RootKeyPin } from './rootKeyPin.ts'
 import type { RootKeyTransition } from './rootKeyTransition.ts'
 
 export interface RelayHandshake {
+  accepted_event_digest?: string
+  accepted_event_through?: number
   binding_uid: string
   embedding_producer?: ProjectEmbeddingProducer
   enrollment_root?: RootKeyPin
+  event_acknowledged_through?: number
+  event_head?: number
+  event_head_digest?: string
+  has_cursors?: boolean
   hub_path: string[]
   /** Whether this hub holds artifact offers the presenting enrollment has not accepted yet. Set only on metadata reads by an enrolled relay. */
   pending_artifact_offers?: boolean
   protocol_version: number
+  receipt_acknowledged_through?: number
+  receipt_head?: number
+  receipt_head_digest?: string
   reset_epoch: number
   reset_required: boolean
   root: RootKeyPin
   root_key_transitions?: RootKeyTransition[]
+  root_rollback?: boolean
   upstream_instance_uid: string
   [key: string]: unknown
 }
