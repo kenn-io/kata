@@ -242,6 +242,9 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			if err != nil {
 				return err
 			}
+			hasPullQuarantine := slices.ContainsFunc(quarantines, func(q db.FederationQuarantine) bool {
+				return q.Direction == db.FederationQuarantineDirectionPull
+			})
 			if handshake.ResetRequired {
 				spokeBehindOnReset = spokeBehind
 				if !rootRollbackOnReset && len(quarantines) == 0 {
@@ -258,7 +261,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 						rootRollbackOnReset = true
 					}
 				}
-			} else if len(quarantines) == 0 {
+			} else if !hasPullQuarantine {
 				// 1. Hub restored behind this spoke's acknowledged outbound edits:
 				// rewind local outbox so our lost edits resend before any reset.
 				if handshake.AcceptedEventThrough < local.EventAcknowledged {
@@ -272,7 +275,9 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 				}
 				// 2. Spoke restored from its own backup behind the upstream hub:
 				// install a fresh checkpoint at epoch+1 while preserving any
-				// post-restore local edits on a leaf spoke.
+				// post-restore local edits on a leaf spoke. Held per-task push
+				// quarantines survive the catch-up checkpoint via durable hold
+				// metadata while healthy hub edits resume syncing immediately.
 				if spokeBehind {
 					updated, err := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease)
 					if err != nil {
@@ -280,35 +285,37 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 					}
 					return syncRelayStreams(ctx, store, project, updated, remoteProjectID, client, onPulledEvents, validateLease, turn)
 				}
-				// 3. Hub restored from backup and rolled back root-authored
-				// edits (no sibling-relay edits awaiting their author):
-				// drain any local pending writes, then install a fresh root
-				// checkpoint so hub and spoke become equal again.
-				rollback, err := cursorStore.RelayRootRollbackState(ctx, db.RelayRootRollbackQuery{
-					ProjectID:        binding.ProjectID,
-					ProjectUID:       project.UID,
-					BindingUID:       c.BindingUID,
-					Epoch:            c.ResetEpoch,
-					HubEventHead:     handshake.EventHead,
-					HubEventDigest:   handshake.EventHeadDigest,
-					HubReceiptHead:   handshake.ReceiptHead,
-					HubReceiptDigest: handshake.ReceiptHeadDigest,
-				})
-				if err != nil {
-					return err
-				}
-				if rollback.HasRootOnlyRollback {
-					if err := syncRelayPushBeforeReset(ctx, store, project, binding, remoteProjectID, client, validateLease, turn); err != nil {
-						return err
-					}
-					if turn.remaining {
-						return nil
-					}
-					updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, false, true, validateLease)
+				if len(quarantines) == 0 {
+					// 3. Hub restored from backup and rolled back root-authored
+					// edits (no sibling-relay edits awaiting their author):
+					// drain any local pending writes, then install a fresh root
+					// checkpoint so hub and spoke become equal again.
+					rollback, err := cursorStore.RelayRootRollbackState(ctx, db.RelayRootRollbackQuery{
+						ProjectID:        binding.ProjectID,
+						ProjectUID:       project.UID,
+						BindingUID:       c.BindingUID,
+						Epoch:            c.ResetEpoch,
+						HubEventHead:     handshake.EventHead,
+						HubEventDigest:   handshake.EventHeadDigest,
+						HubReceiptHead:   handshake.ReceiptHead,
+						HubReceiptDigest: handshake.ReceiptHeadDigest,
+					})
 					if err != nil {
 						return err
 					}
-					return syncRelayStreams(ctx, store, project, updated, remoteProjectID, client, onPulledEvents, validateLease, turn)
+					if rollback.HasRootOnlyRollback {
+						if err := syncRelayPushBeforeReset(ctx, store, project, binding, remoteProjectID, client, validateLease, turn); err != nil {
+							return err
+						}
+						if turn.remaining {
+							return nil
+						}
+						updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, false, true, validateLease)
+						if err != nil {
+							return err
+						}
+						return syncRelayStreams(ctx, store, project, updated, remoteProjectID, client, onPulledEvents, validateLease, turn)
+					}
 				}
 			}
 		}
@@ -466,14 +473,9 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return n, false, err
 	}
-	_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
-	if err == nil {
-		return n, false, nil
-	}
-	status, ok := errors.AsType[*HubStatusError](err)
-	if !ok || status.StatusCode != http.StatusBadRequest {
-		return n, false, err
-	}
+	// Fetch and verify the recovery checkpoint BEFORE activating epoch on the
+	// hub so a lost response on an earlier attempt still inspects the prepared
+	// checkpoint and records any omitted root-authored receipts.
 	checkpoint, err := client.RelayReset(ctx, remoteProjectID, epoch)
 	if err != nil {
 		return n, false, err
@@ -761,7 +763,7 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, project db.Proje
 				break
 			}
 			if stream == db.RelayStreamEvent && holds.active() {
-				groups, gErr := groupRelayPushEnvelopes(ctx, store, binding.ProjectID, pending)
+				groups, gErr := groupRelayPushEnvelopes(pending)
 				if gErr == nil {
 					var heldGroups, sendable []*relayPushGroup
 					hasNewFollowup := false

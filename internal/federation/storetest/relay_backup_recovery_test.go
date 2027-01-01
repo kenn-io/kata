@@ -479,6 +479,51 @@ func TestRelayPushQuarantineIsolatesMissingTaskAndContinuesOtherTasks(t *testing
 			require.NoError(t, err)
 			require.Len(t, pending, 2)
 			require.Equal(t, []string{commentEv.UID, followupCommentEv.UID}, []string{pending[0].SourceUID, pending[1].SourceUID})
+
+			// If the retried events are STILL refused after the unrelated purge
+			// removed their local events rows, re-isolation must decode their
+			// retained envelopes and deliver concurrent healthy edits without
+			// falling back to project-wide quarantine.
+			healthySixth, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spoke.Project.ID,
+				Title:     "Healthy task during unsuccessful retry after purge",
+				Author:    spoke.Account,
+			})
+			require.NoError(t, err)
+			binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, spoke.Store, binding, spoke.Credential)
+			require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
+			_, err = root.Store.IssueByUID(ctx, healthySixth.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Back up the spoke while it holds that active push quarantine, advance
+			// root with a healthy edit, restore the spoke backup, and confirm
+			// automatic catch-up delivers the missed root edit despite the held push quarantine.
+			quarantinedBackup := collectPreparedRelayBackupRecords(t, spoke.Store)
+			missedWhileHeld, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID,
+				Title:     "Root task missed by restored quarantined spoke",
+				Author:    root.Account,
+			})
+			require.NoError(t, err)
+			binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, spoke.Store, binding, spoke.Credential)
+			require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
+			_, err = spoke.Store.IssueByUID(ctx, missedWhileHeld.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			restoredQuarantined := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredQuarantined.ImportReplay(ctx, quarantinedBackup, db.ImportOptions{}))
+			spoke.Store = restoredQuarantined
+			spoke.Serve(t)
+			binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, spoke.Store, binding, spoke.Credential)
+			require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
+			_, err = spoke.Store.IssueByUID(ctx, missedWhileHeld.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "restored spoke with held push quarantine must catch up healthy hub edits")
 		})
 	}
 }

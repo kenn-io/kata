@@ -233,11 +233,30 @@ func TestRelayQuarantineRetryConverges(t *testing.T) {
 				active, err := personal.Store.ActiveFederationQuarantinesByProject(t.Context(), personal.Project.ID)
 				require.NoError(t, err)
 				require.Len(t, active, 1)
-				retained, err := source.Store.PendingRelayDeliveries(t.Context(), binding.RelayConfig.BindingUID, db.RelayStreamEvent, 100)
-				require.NoError(t, err)
-				require.Equal(t, original, retained)
+				if direction == db.FederationQuarantineDirectionPush {
+					// Per-task push quarantine holds the refused event aside in durable
+					// metadata so unrelated tasks and resets stay unblocked; retry
+					// restores it onto the active outbox with its intact body.
+					qStore := source.Store.(db.RelayQuarantineStore)
+					held, ok, err := qStore.HeldRelayPushEvents(t.Context(), source.Project.UID, active[0].EventUIDs)
+					require.NoError(t, err)
+					require.True(t, ok)
+					require.Len(t, held, len(original))
+					require.Equal(t, original[0].SourceUID, held[0].EventUID)
+				} else {
+					retained, err := source.Store.PendingRelayDeliveries(t.Context(), binding.RelayConfig.BindingUID, db.RelayStreamEvent, 100)
+					require.NoError(t, err)
+					require.Equal(t, original, retained)
+				}
 				_, err = personal.Store.RetryFederationQuarantine(t.Context(), db.RetryFederationQuarantineParams{ID: active[0].ID, ProjectID: personal.Project.ID, Actor: "local-owner", Reason: "recipient upgraded"})
 				require.NoError(t, err)
+				if direction == db.FederationQuarantineDirectionPush {
+					requeued, err := source.Store.PendingRelayDeliveries(t.Context(), binding.RelayConfig.BindingUID, db.RelayStreamEvent, 100)
+					require.NoError(t, err)
+					require.Len(t, requeued, len(original))
+					require.Equal(t, original[0].SourceUID, requeued[0].SourceUID)
+					require.Equal(t, original[0].Body, requeued[0].Body)
+				}
 				// Replace the incompatible recipient fixture with the complete native
 				// store, including its existing optional artifact-store capability.
 				local = personal.Store

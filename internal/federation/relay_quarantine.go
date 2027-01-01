@@ -252,16 +252,23 @@ type relayPushGroup struct {
 	envelopes []db.RelayEnvelope
 }
 
-func groupRelayPushEnvelopes(ctx context.Context, store db.Storage, projectID int64, envelopes []db.RelayEnvelope) ([]*relayPushGroup, error) {
-	uids := make([]string, len(envelopes))
+func groupRelayPushEnvelopes(envelopes []db.RelayEnvelope) ([]*relayPushGroup, error) {
 	envByUID := make(map[string]db.RelayEnvelope, len(envelopes))
-	for i, env := range envelopes {
-		uids[i] = env.SourceUID
+	events := make([]db.Event, 0, len(envelopes))
+	for _, env := range envelopes {
+		re, err := db.DecodeRelaySourceEvent(env.Body)
+		if err != nil {
+			return nil, err
+		}
 		envByUID[env.SourceUID] = env
-	}
-	events, err := store.EventsByUIDs(ctx, projectID, uids)
-	if err != nil {
-		return nil, err
+		events = append(events, db.Event{
+			ID:              env.Sequence,
+			UID:             re.EventUID,
+			IssueUID:        re.IssueUID,
+			RelatedIssueUID: re.RelatedIssueUID,
+			Type:            re.Type,
+			Payload:         string(re.Payload),
+		})
 	}
 	evGroups := groupFederationPushEvents(events)
 	groups := make([]*relayPushGroup, 0, len(evGroups))
@@ -414,7 +421,7 @@ func isolateRelayRefusedPushGroups(
 	if !ok {
 		return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, validateLease)
 	}
-	groups, err := groupRelayPushEnvelopes(ctx, store, binding.ProjectID, pending)
+	groups, err := groupRelayPushEnvelopes(pending)
 	if err != nil || len(groups) == 0 {
 		q, persistErr := persistRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, "", false, 0, validateLease)
 		if persistErr != nil {
