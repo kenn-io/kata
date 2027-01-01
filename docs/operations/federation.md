@@ -3179,7 +3179,8 @@ joined, don't skip the quarantine:
   without `--adopt-existing`, create the missing tasks again, and then skip each
   quarantine.
 
-**If a later change is held,** list what quarantine `3` holds, with `jq`:
+**If a later change is held,** list what quarantine `3` holds. Run this in the
+project's folder. It needs `jq`:
 
 ```sh
 held=$(kata federation quarantine show 3 --json)
@@ -3187,6 +3188,10 @@ first=$(printf '%s' "$held" | jq '.first_event_id - 1')
 kata events --after "$first" --limit 1000 --json | jq --argjson held "$held" \
   '.events[] | select(.event_uid | IN($held.event_uids[])) | {type, payload}'
 ```
+
+Count the results before you go on. `kata federation quarantine list` shows how
+many events the quarantine holds. If some are missing, add 1000 to `first` and
+run the last command again until you have seen them all.
 
 If `issue.created` is listed, create a new task without the character and use it
 from then on. Otherwise, add a clean comment or edit the description. Skipping
