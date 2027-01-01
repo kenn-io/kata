@@ -442,11 +442,11 @@ func TestSyncFederationRepeatedAdoptionKeepsIncomingBlockersAndRelatedLinks(t *t
 	// 3. Old task edited to be blocked by one unchanged old task and related to another.
 	newTitle := "Edited old task"
 	_, err = copyEnv.DB.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
-		IssueID:        localEditedOld.ID,
-		Actor:          "worker",
-		Title:          &newTitle,
-		AddBlockedBy:   []int64{localBlocker.ID},
-		AddRelated:     []int64{localOther.ID},
+		IssueID:      localEditedOld.ID,
+		Actor:        "worker",
+		Title:        &newTitle,
+		AddBlockedBy: []int64{localBlocker.ID},
+		AddRelated:   []int64{localOther.ID},
 	})
 	require.NoError(t, err)
 	// Ensure editedOld is strictly newer than the hub's copy at millisecond precision.
@@ -578,6 +578,9 @@ func TestSyncFederationRepeatedAdoptionKeepsIncomingBlockersAndRelatedLinks(t *t
 	}
 	secondHome.sync(t)
 
+	updatedEdited, err := hub.DB.IssueByUID(ctx, editedOld.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "Edited again", updatedEdited.Title, "second copy must win before checking for duplicate link events")
 	laterEvents, err := hub.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: hubProject.ID, AfterID: beforeSecond, Types: []string{"issue.linked"}, Limit: 20})
 	require.NoError(t, err)
 	require.Empty(t, laterEvents, "already-held incoming links must not emit duplicate issue.linked events")

@@ -665,6 +665,8 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 	require.NoError(t, err)
 	oldTask, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Old task", Author: "alice"})
 	require.NoError(t, err)
+	oldLinkOnly, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Link-only old task", Author: "alice"})
+	require.NoError(t, err)
 
 	// Edit oldBlocker on the hub so its copy on the joining home is strictly older.
 	hubBlockerTitle := "Hub-updated blocker"
@@ -684,7 +686,7 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 			ProjectID: localProjectID, HubURL: "https://hub.example",
 			HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID,
 			ReplayHorizonEventID: hubBinding.ReplayHorizonEventID,
-			Actor: "operator", HubEventFeatures: db.SupportedEventFeatures,
+			Actor:                "operator", HubEventFeatures: db.SupportedEventFeatures,
 		})
 		require.NoError(t, err)
 		stored, err := copyStore.PendingFederationPushEvents(ctx, localProjectID, copyStore.InstanceUID(), 0, 100)
@@ -719,6 +721,8 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 	require.NoError(t, err)
 	copyTask, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localProject.ID, UID: oldTask.UID, Title: oldTask.Title, Author: "alice"})
 	require.NoError(t, err)
+	copyLinkOnly, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localProject.ID, UID: oldLinkOnly.UID, Title: oldLinkOnly.Title, Author: "alice"})
+	require.NoError(t, err)
 
 	// Make oldBlocker older and oldPeer equal so neither wins repeated adoption.
 	setUpdatedAt(copyStore, copyBlocker.ID, oldBlocker.UpdatedAt.Add(-time.Hour))
@@ -745,7 +749,33 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 	require.NoError(t, err)
 	setUpdatedAt(copyStore, copyTask.ID, oldTask.UpdatedAt.Add(time.Hour))
 
-	adoptAndPush(copyStore, localProject.ID)
+	// Link-only edit (no title/body change) must also bump updated_at and carry
+	// its incoming blocker across repeated adoption.
+	_, err = copyStore.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+		IssueID:      copyLinkOnly.ID,
+		Actor:        "alice",
+		AddBlockedBy: []int64{copyBlocker.ID},
+	})
+	require.NoError(t, err)
+	setUpdatedAt(copyStore, copyLinkOnly.ID, oldLinkOnly.UpdatedAt.Add(time.Hour))
+
+	// A fresh task blocking a winning existing task in the same push must not
+	// emit a redundant issue.linked event or lose its original link date.
+	freshBlocker, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: localProject.ID, Title: "Fresh blocker", Author: "alice",
+		Links: []db.InitialLink{{Type: "blocks", ToNumber: copyTask.ID}},
+	})
+	require.NoError(t, err)
+	historicalLinkDate := "2025-01-15T10:00:00.000Z"
+	copySQLStore := copyStore.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = copySQLStore.ExecContext(ctx,
+		`UPDATE links SET created_at=$1 WHERE from_issue_id=$2 AND to_issue_id=$3 AND type='blocks'`,
+		historicalLinkDate, freshBlocker.ID, copyTask.ID)
+	require.NoError(t, err)
+
+	firstResult := adoptAndPush(copyStore, localProject.ID)
 
 	// oldBlocker lost repeated adoption and kept its hub title.
 	hubBlocker, err := hub.IssueByUID(ctx, oldBlocker.UID, db.IncludeDeletedNo)
@@ -760,17 +790,37 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 	hubEditedTask, err := hub.IssueByUID(ctx, oldTask.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, editedTitle, hubEditedTask.Title)
+	hubLinkOnly, err := hub.IssueByUID(ctx, oldLinkOnly.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	hubFreshBlocker, err := hub.IssueByUID(ctx, freshBlocker.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 
 	_, err = hub.LinkByEndpoints(ctx, hubBlocker.ID, hubNewBlocked.ID, "blocks")
 	require.NoError(t, err, "new task --blocked-by unchanged old task must survive")
 	_, err = hub.LinkByEndpoints(ctx, hubBlocker.ID, hubEditedTask.ID, "blocks")
 	require.NoError(t, err, "winning old task --blocked-by unchanged old task must survive")
+	_, err = hub.LinkByEndpoints(ctx, hubBlocker.ID, hubLinkOnly.ID, "blocks")
+	require.NoError(t, err, "link-only edited old task --blocked-by unchanged old task must survive")
 	relFrom, relTo := min(hubBlocker.ID, hubNewRelated.ID), max(hubBlocker.ID, hubNewRelated.ID)
 	_, err = hub.LinkByEndpoints(ctx, relFrom, relTo, "related")
 	require.NoError(t, err, "new task --related unchanged old task must survive")
 	relFrom, relTo = min(hubPeer.ID, hubEditedTask.ID), max(hubPeer.ID, hubEditedTask.ID)
 	_, err = hub.LinkByEndpoints(ctx, relFrom, relTo, "related")
 	require.NoError(t, err, "winning old task --related unchanged old task must survive")
+
+	freshLink, err := hub.LinkByEndpoints(ctx, hubFreshBlocker.ID, hubEditedTask.ID, "blocks")
+	require.NoError(t, err, "fresh blocker -> winning old task link must exist")
+	require.True(t, db.SameFederatedTimestamp(historicalLinkDate, freshLink.CreatedAt.UTC().Format(db.EventTimestampFormat)),
+		"fresh blocker link must keep its original created_at %s, got %s", historicalLinkDate, freshLink.CreatedAt.UTC().Format(db.EventTimestampFormat))
+	for _, event := range firstResult.Events {
+		if event.Type != "issue.linked" {
+			continue
+		}
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+		require.False(t, payload["from_uid"] == freshBlocker.UID && payload["to_uid"] == oldTask.UID,
+			"fresh blocker -> winning task must not emit a redundant issue.linked event")
+	}
 
 	ready, err := hub.ReadyIssues(ctx, hubProject.ID, 20, db.ReadyIssuesFilter{})
 	require.NoError(t, err)
@@ -780,9 +830,10 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 	}
 	require.NotContains(t, readyUIDs, newBlocked.UID)
 	require.NotContains(t, readyUIDs, oldTask.UID)
+	require.NotContains(t, readyUIDs, oldLinkOnly.UID)
 
 	// A later winning copy carrying the same already-held incoming links must
-	// not emit duplicate issue.linked events.
+	// win its content update without emitting duplicate issue.linked events.
 	secondStore := backend.Open(t)
 	t.Cleanup(func() { _ = secondStore.Close() })
 	secondProject, err := secondStore.CreateProject(ctx, "spoke-project-2")
@@ -805,8 +856,122 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 	setUpdatedAt(secondStore, secondTask.ID, oldTask.UpdatedAt.Add(2*time.Hour))
 
 	secondResult := adoptAndPush(secondStore, secondProject.ID)
+	afterSecond, err := hub.IssueByUID(ctx, oldTask.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "Edited twice", afterSecond.Title, "second copy must win before asserting no duplicate link events")
 	for _, event := range secondResult.Events {
 		require.NotEqual(t, "issue.linked", event.Type, "already-held incoming link must not emit a duplicate issue.linked event")
 	}
+	return nil
+}
+
+// Regression test: an offline move of X into Y's project after Alice created Y
+// with `--blocks X` and later removed that link on the hub must be accepted
+// without tripping unverified move snapshot link attribution.
+func checkFederatedMoveOfflineUnlinkedCrossProjectBlocker(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
+	ctx := t.Context()
+	sourceHub, err := hub.CreateProject(ctx, "source-hub")
+	require.NoError(t, err)
+	destHub, err := hub.CreateProject(ctx, "dest-hub")
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, sourceHub.ID, "alice")
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, destHub.ID, "alice")
+	require.NoError(t, err)
+
+	issueX, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: sourceHub.ID, Title: "Issue X", Author: "alice"})
+	require.NoError(t, err)
+	issueY, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: destHub.ID, Title: "Issue Y", Author: "alice",
+		Links: []db.InitialLink{{Type: "blocks", ToNumber: issueX.ID}},
+	})
+	require.NoError(t, err)
+
+	spoke := backend.Open(t)
+	t.Cleanup(func() { _ = spoke.Close() })
+	sourceSpoke, err := spoke.CreateProjectWithUID(ctx, "source-spoke", sourceHub.UID)
+	require.NoError(t, err)
+	destSpoke, err := spoke.CreateProjectWithUID(ctx, "dest-spoke", destHub.UID)
+	require.NoError(t, err)
+	for _, pair := range []struct {
+		local, remote db.Project
+	}{{sourceSpoke, sourceHub}, {destSpoke, destHub}} {
+		_, err = spoke.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: pair.local.ID, Role: db.FederationRoleSpoke,
+			HubURL: "https://hub.example", HubProjectID: pair.remote.ID, HubProjectUID: pair.remote.UID,
+			Actor: "bob", PushEnabled: true, Enabled: true,
+		})
+		require.NoError(t, err)
+		read, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: pair.remote.ID, Limit: 100, Features: db.SupportedEventFeatures})
+		require.NoError(t, err)
+		remoteEvents := make([]db.RemoteEvent, 0, len(read.Events))
+		for _, ev := range read.Events {
+			remoteEvents = append(remoteEvents, dbtest.PortableNativeEvent(ev))
+		}
+		_, err = spoke.InsertRemoteEvents(ctx, pair.local.ID, remoteEvents)
+		require.NoError(t, err)
+		require.NoError(t, spoke.MaterializeFederatedProject(ctx, pair.local.ID))
+	}
+
+	// Confirm the spoke materialized Alice's cross-project Y blocks X link
+	// before Bob goes offline and moves X into Y's project.
+	spokeX, err := spoke.IssueByUID(ctx, issueX.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	spokeY, err := spoke.IssueByUID(ctx, issueY.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = spoke.LinkByEndpoints(ctx, spokeY.ID, spokeX.ID, "blocks")
+	require.NoError(t, err)
+
+	// Bob enrolls on both hub projects.
+	var sourceEnrollmentID, destEnrollmentID int64
+	for _, remote := range []db.Project{sourceHub, destHub} {
+		created, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+			SpokeInstanceUID: spoke.InstanceUID(), ProjectID: &remote.ID,
+			Actor: "bob", Capabilities: "pull,push",
+		})
+		require.NoError(t, err)
+		if remote.ID == sourceHub.ID {
+			sourceEnrollmentID = created.Enrollment.ID
+		} else {
+			destEnrollmentID = created.Enrollment.ID
+		}
+	}
+
+	// Alice removes the cross-project blocker on the hub while Bob is offline.
+	_, err = hub.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+		IssueID:      issueY.ID,
+		Actor:        "alice",
+		RemoveBlocks: []int64{issueX.ID},
+	})
+	require.NoError(t, err)
+
+	// Offline, Bob moves X into Y's project. X's move snapshot must not embed
+	// Alice's stale incoming same-project link Y blocks X.
+	moved, err := spoke.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID:       spokeX.ID,
+		FromProjectID: sourceSpoke.ID,
+		ToProjectID:   destSpoke.ID,
+		IfMatchRev:    spokeX.Revision,
+		Actor:         "bob",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, moved.Event)
+
+	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
+		EventFeatures:           db.SupportedEventFeatures,
+		ProjectID:               destHub.ID,
+		FederationEnrollmentID:  destEnrollmentID,
+		MoveSourceEnrollmentIDs: map[string]int64{sourceHub.UID: sourceEnrollmentID},
+		SpokeInstanceUID:        spoke.InstanceUID(),
+		BoundActor:              "bob",
+		Events: []db.FederationIngestEvent{{
+			SourceEventID: moved.Event.ID,
+			Event:         dbtest.PortableNativeEvent(*moved.Event),
+		}},
+	})
+	require.NoError(t, err, "offline move into a project whose peer unlinked its blocker must be accepted")
+	hubX, err := hub.IssueByUID(ctx, issueX.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, destHub.ID, hubX.ProjectID)
 	return nil
 }
