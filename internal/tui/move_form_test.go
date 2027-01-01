@@ -168,10 +168,22 @@ func TestMovePickerShowsAreaToTellSameNamedProjectsApart(t *testing.T) {
 
 	m = typeString(m, "WORK")
 	require.Equal(t, []string{"docs · work"}, moveLabels(m), "the filter matches the area shown beside a name, case-insensitively")
+	m = typeString(m, " docs")
+	require.Equal(t, []string{"docs · work"}, moveLabels(m), "words can match the area and name in either order")
 
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
 	m = typeString(m, "so")
 	require.Equal(t, []string{"solo"}, moveLabels(m), "the filter matches names")
+}
+
+func TestMovePickerFoldsAccentsInNamesAreasAndQueries(t *testing.T) {
+	api := &moveTestAPI{projects: []tuiclient.ProjectSummary{
+		moveProject(2, "Café ops", "", "Montréal"),
+		moveProject(3, "Café ops", "", "Paris"),
+	}}
+	m := openMove(t, moveModel(t, api))
+	m = typeString(m, "montreal óps cafe")
+	require.Equal(t, []string{"Café ops · Montréal"}, moveLabels(m))
 }
 
 func TestMovePreviewNamesTheMoveAndListsDescendants(t *testing.T) {
