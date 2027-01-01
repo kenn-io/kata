@@ -1,6 +1,9 @@
 package storetest
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -775,6 +778,132 @@ func TestRelayInterruptedLeafActivationAcrossRepeatedRootRollbacks(t *testing.T)
 			gotLeafLocal, err := root.Store.IssueByUID(ctx, leafLocal.UID, db.IncludeDeletedNo)
 			require.NoError(t, err, "local task created during interrupted activation must reach root")
 			require.Equal(t, "Leaf local edit during interrupted activation", gotLeafLocal.Title)
+		})
+	}
+}
+
+func TestRelayInterruptedLeafActivationAfterFailedFirstPush(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// First rollback advances relay to root manifest 2 while leaf is offline.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolled1, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "First rolled-back task", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			_, err = leaf.Store.IssueByUID(ctx, rolled1.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			restoredRoot1 := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot1.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot1
+			root.Serve(t)
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+
+			// Back up relay BEFORE leaf activates epoch 2 so we can restore relay
+			// to the pre-activation state after leaf's first push emits and fails.
+			relayBackup := collectPreparedRelayBackupRecords(t, relay.Store)
+
+			// Leaf installs manifest 2 and activates epoch 2, creates a local task,
+			// then fails its very first /relay:accept push (setting EventEmitted > 0
+			// while EventAcknowledged == 0, EventAccepted == 0, ReceiptAccepted == 0).
+			failAccept := false
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if failAccept && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/relay:accept") {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"status":503,"error":{"code":"unavailable","message":"transient push failure"}}`))
+					return
+				}
+				relay.HTTP.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+
+			leafBinding, err := leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
+			require.NoError(t, err)
+			proxyCred := leaf.Credential
+			proxyCred.HubURL = proxy.URL
+			require.NoError(t, federation.SyncFederationOnce(ctx, leaf.Store, leafBinding, proxyCred))
+
+			leafLocal, _, err := leaf.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf.Project.ID, Title: "Local task after failed first push", Author: leaf.Account,
+			})
+			require.NoError(t, err)
+
+			failAccept = true
+			leafBinding, err = leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), leafBinding.RelayConfig.ResetEpoch)
+			require.Error(t, federation.SyncFederationOnce(ctx, leaf.Store, leafBinding, proxyCred))
+
+			cursorStore, ok := leaf.Store.(db.RelayCursorStore)
+			require.True(t, ok)
+			state, err := cursorStore.RelayBindingCursorState(ctx, leafBinding.RelayConfig.BindingUID, leafBinding.RelayConfig.ResetEpoch)
+			require.NoError(t, err)
+			require.Greater(t, state.EventEmitted, int64(0), "failed first push must have marked EventEmitted > 0")
+			require.Zero(t, state.EventAcknowledged)
+			require.Zero(t, state.EventAccepted)
+			require.Zero(t, state.ReceiptAccepted)
+
+			// Restore relay to its pre-activation backup (leaf hop still at epoch 1),
+			// then perform a second root rollback with a retained task so relay
+			// prepares root manifest 3 for leaf's epoch 2.
+			restoredRelay := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRelay.ImportReplay(ctx, relayBackup, db.ImportOptions{}))
+			relay.Store = restoredRelay
+			relay.Serve(t)
+
+			rootCtx2 := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolled2, _, err := root.Store.CreateIssue(rootCtx2, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Second rolled-back task after failed push", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			_, err = relay.Store.IssueByUID(ctx, rolled2.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			restoredRoot2 := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot2.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot2
+			root.Serve(t)
+			rootCtx3 := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			retainedTask, _, err := root.Store.CreateIssue(rootCtx3, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Retained after failed-push rollback", Author: root.Account,
+			})
+			require.NoError(t, err)
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+			_, err = relay.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Leaf reconnects: despite EventEmitted > 0 from the failed push, it must
+			// supersede stale manifest 2 with manifest 3, receive retainedTask, AND
+			// deliver leafLocal all the way to root.
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, leaf)
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+			got, err := leaf.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "leaf must supersede stale manifest 2 after failed first push")
+			require.Equal(t, "Retained after failed-push rollback", got.Title)
+			gotLeafLocal, err := root.Store.IssueByUID(ctx, leafLocal.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "local task from failed first push must reach root")
+			require.Equal(t, "Local task after failed first push", gotLeafLocal.Title)
 		})
 	}
 }
