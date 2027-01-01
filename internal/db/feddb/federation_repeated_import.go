@@ -163,14 +163,15 @@ func RepeatedImportClock(ctx context.Context, q federationHistoryQuery, issueUID
 // AcknowledgeSupersededFederationSnapshots. IssueUIDs holds the distinct
 // non-empty issue UIDs from the deleted rows unless FullScope is true (a
 // deleted row had no issue UID and requires a full project reconciliation).
-// LinkUIDs holds every distinct issue UID referenced by links inside the
-// deleted snapshots (including incoming parent children) so scoped link replay
-// can restore links that those snapshots previously displaced.
+// ParentChildUIDs holds distinct non-empty child UIDs from incoming parent
+// edges inside the deleted snapshots (where child != deleted subject) so scoped
+// link replay can restore those children's earlier parents without putting a
+// deleted child's parent target into FullScope and replaying unrelated siblings.
 type SupersededFederationSnapshotsResult struct {
-	Deleted   int64
-	IssueUIDs []string
-	LinkUIDs  []string
-	FullScope bool
+	Deleted         int64
+	IssueUIDs       []string
+	ParentChildUIDs []string
+	FullScope       bool
 }
 
 // AcknowledgeSupersededFederationSnapshots deletes a spoke's own adoption
@@ -208,7 +209,7 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 	}
 	var out SupersededFederationSnapshotsResult
 	seen := map[string]struct{}{}
-	seenLinks := map[string]struct{}{}
+	seenParentChildren := map[string]struct{}{}
 	for chunk := range slices.Chunk(eventUIDs, 500) {
 		slots, args := make([]string, len(chunk)), []any{projectID, originInstanceUID}
 		for i, uid := range chunk {
@@ -238,10 +239,13 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 				seen[uid] = struct{}{}
 				out.IssueUIDs = append(out.IssueUIDs, uid)
 			}
-			for _, linkUID := range db.EventLinkEndpointUIDs(eventType, uid, jsontext.Value(payload)) {
-				if _, ok := seenLinks[linkUID]; !ok {
-					seenLinks[linkUID] = struct{}{}
-					out.LinkUIDs = append(out.LinkUIDs, linkUID)
+			for _, edge := range db.EventLinkEdges(eventType, uid, jsontext.Value(payload)) {
+				if edge.Type != "parent" || edge.FromUID == "" || edge.FromUID == uid {
+					continue
+				}
+				if _, ok := seenParentChildren[edge.FromUID]; !ok {
+					seenParentChildren[edge.FromUID] = struct{}{}
+					out.ParentChildUIDs = append(out.ParentChildUIDs, edge.FromUID)
 				}
 			}
 		}
@@ -255,7 +259,7 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 	}
 	if out.FullScope {
 		out.IssueUIDs = nil
-		out.LinkUIDs = nil
+		out.ParentChildUIDs = nil
 	}
 	return out, nil
 }

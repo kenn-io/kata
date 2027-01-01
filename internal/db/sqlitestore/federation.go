@@ -1429,14 +1429,16 @@ type deferredScopedLinkDest struct {
 type federatedMaterializeOptions struct {
 	// issueScope limits reconciliation to the listed issue UIDs; empty runs a
 	// full project rebuild.
-	issueScope        []string
-	extraLinkScope    []string
-	batchEventUIDs    []string
-	reconcileLinks    bool
-	reconcileCron     bool
-	acceptedEventUIDs []string
-	validator         *crondb.CronReplayValidator
-	deferLinksTo      *[]deferredScopedLinkDest
+	issueScope          []string
+	extraLinkScope      []string
+	extraParentChildren []string
+	batchEventUIDs      []string
+	reconcileLinks      bool
+	reconcileCron       bool
+	acceptedEventUIDs   []string
+	validator           *crondb.CronReplayValidator
+	deferLinksTo        *[]deferredScopedLinkDest
+	bumped              map[int64]struct{}
 }
 
 // materializeFederatedIssuesAfter runs an issue-scoped materialization that
@@ -1572,6 +1574,10 @@ func (d *Store) materializeFederatedProjectScopedTx(
 	if err := d.rehomeFederatedMovedIssues(ctx, tx, moved, projection, decisions, opts.acceptedEventUIDs); err != nil {
 		return err
 	}
+	bumped := opts.bumped
+	if bumped == nil {
+		bumped = map[int64]struct{}{}
+	}
 	var deferredLinks []deferredScopedLinkDest
 	if !db.FollowingMovedProjects(ctx) {
 		for _, pid := range destinations {
@@ -1602,6 +1608,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 				acceptedEventUIDs: opts.acceptedEventUIDs,
 				validator:         opts.validator,
 				deferLinksTo:      &deferredLinks,
+				bumped:            bumped,
 			}); err != nil {
 				return err
 			}
@@ -1629,7 +1636,6 @@ func (d *Store) materializeFederatedProjectScopedTx(
 			return err
 		}
 	}
-	bumped := map[int64]struct{}{}
 	existingIssues, err := federatedIssueRowsByUID(ctx, tx, projectID, nil, opts.issueScope...)
 	if err != nil {
 		return err
@@ -1727,6 +1733,11 @@ func (d *Store) materializeFederatedProjectScopedTx(
 			}
 			if plan == nil {
 				plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, nil, false)
+			}
+			for _, uid := range opts.extraParentChildren {
+				if uid != "" {
+					plan.ParentChildren[uid] = struct{}{}
+				}
 			}
 			if err := reconcileFederatedLinksScopedPlan(ctx, tx, binding, projectID, issueIDs, opts.issueScope, plan, bumped); err != nil {
 				return err

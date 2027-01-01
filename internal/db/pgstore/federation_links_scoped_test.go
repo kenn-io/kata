@@ -638,63 +638,261 @@ func TestPGScopedLinkReplayEdgeCases(t *testing.T) {
 	})
 
 	t.Run("move and parent rotation in one pull page avoids false cycle", func(t *testing.T) {
-		store, _ := openConformanceStore(t)
-		t.Cleanup(func() { require.NoError(t, store.Close()) })
-		src, err := store.CreateProject(ctx, "rot-src")
-		require.NoError(t, err)
-		dest, err := store.CreateProject(ctx, "rot-dest")
-		require.NoError(t, err)
-		for _, proj := range []db.Project{src, dest} {
-			_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
-				ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
-				HubProjectID: proj.ID, HubProjectUID: proj.UID, Enabled: true, PushEnabled: true, Actor: "tester",
-			})
+		setupMoveRotation := func(t *testing.T, wUID, wShort string) (*pgstore.Store, db.Project, db.Project, db.Issue, db.Issue, db.Issue, []string) {
+			t.Helper()
+			store, _ := openConformanceStore(t)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			src, err := store.CreateProject(ctx, "rot-src")
 			require.NoError(t, err)
+			dest, err := store.CreateProject(ctx, "rot-dest")
+			require.NoError(t, err)
+			for _, proj := range []db.Project{src, dest} {
+				_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+					HubProjectID: proj.ID, HubProjectUID: proj.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+				})
+				require.NoError(t, err)
+			}
+			xIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "X", Author: "tester"})
+			require.NoError(t, err)
+			zIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "Z", Author: "tester"})
+			require.NoError(t, err)
+			yIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "Y", Author: "tester"})
+			require.NoError(t, err)
+			_, _, err = store.CreateLinkAndEvent(ctx,
+				db.CreateLinkParams{FromIssueID: xIssue.ID, ToIssueID: zIssue.ID, Type: "parent", Author: "tester"},
+				db.LinkEventParams{EventType: "issue.linked", EventIssueID: xIssue.ID, FromUID: xIssue.UID, FromShortID: xIssue.ShortID, ToUID: zIssue.UID, ToShortID: zIssue.ShortID, Actor: "tester"})
+			require.NoError(t, err)
+			_, _, err = store.CreateLinkAndEvent(ctx,
+				db.CreateLinkParams{FromIssueID: zIssue.ID, ToIssueID: yIssue.ID, Type: "parent", Author: "tester"},
+				db.LinkEventParams{EventType: "issue.linked", EventIssueID: zIssue.ID, FromUID: zIssue.UID, FromShortID: zIssue.ShortID, ToUID: yIssue.UID, ToShortID: yIssue.ShortID, Actor: "tester"})
+			require.NoError(t, err)
+
+			origin, err := katauid.New()
+			require.NoError(t, err)
+			unlinkXZ := pgScopedRemoteEvent(t, src, origin, xIssue.UID, "issue.unlinked",
+				fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"link_from_uid":%q,"link_to_uid":%q,"type":"parent"}`, xIssue.UID, xIssue.UID, zIssue.UID, xIssue.UID, zIssue.UID),
+				9_000_000_000_100)
+			linkYX := pgScopedRemoteEvent(t, src, origin, yIssue.UID, "issue.linked",
+				fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"parent"}`, yIssue.UID, yIssue.UID, xIssue.UID),
+				9_000_000_000_101)
+			moveY := pgScopedRemoteEvent(t, dest, origin, yIssue.UID, "issue.moved",
+				fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:00:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"Y-moved","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}}`,
+					yIssue.UID, src.UID, yIssue.ShortID, dest.UID, yIssue.ShortID, yIssue.UID, yIssue.ShortID),
+				9_000_000_000_102)
+			// Also create and move a brand-new linked issue W into dest in the same pull page.
+			createW := pgScopedRemoteEvent(t, src, origin, wUID, "issue.created",
+				fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"W","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:30:00.000Z","links":[]}`, wUID, wShort),
+				9_000_000_000_103)
+			linkWX := pgScopedRemoteEvent(t, src, origin, wUID, "issue.linked",
+				fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"blocks"}`, wUID, wUID, xIssue.UID),
+				9_000_000_000_104)
+			moveW := pgScopedRemoteEvent(t, dest, origin, wUID, "issue.moved",
+				fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:05:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"W","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:30:00.000Z"}}`,
+					wUID, src.UID, wShort, dest.UID, wShort, wUID, wShort),
+				9_000_000_000_105)
+			_, err = store.InsertRemoteEvents(ctx, src.ID, []db.RemoteEvent{unlinkXZ, linkYX, moveY, createW, linkWX, moveW})
+			require.NoError(t, err)
+			return store, src, dest, xIssue, zIssue, yIssue, []string{unlinkXZ.EventUID, linkYX.EventUID, moveY.EventUID, createW.EventUID, linkWX.EventUID, moveW.EventUID}
 		}
-		xIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "X", Author: "tester"})
+
+		wUID, err := katauid.New()
 		require.NoError(t, err)
-		zIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "Z", Author: "tester"})
-		require.NoError(t, err)
-		yIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "Y", Author: "tester"})
-		require.NoError(t, err)
-		_, _, err = store.CreateLinkAndEvent(ctx,
-			db.CreateLinkParams{FromIssueID: xIssue.ID, ToIssueID: zIssue.ID, Type: "parent", Author: "tester"},
-			db.LinkEventParams{EventType: "issue.linked", EventIssueID: xIssue.ID, FromUID: xIssue.UID, FromShortID: xIssue.ShortID, ToUID: zIssue.UID, ToShortID: zIssue.ShortID, Actor: "tester"})
-		require.NoError(t, err)
-		_, _, err = store.CreateLinkAndEvent(ctx,
-			db.CreateLinkParams{FromIssueID: zIssue.ID, ToIssueID: yIssue.ID, Type: "parent", Author: "tester"},
-			db.LinkEventParams{EventType: "issue.linked", EventIssueID: zIssue.ID, FromUID: zIssue.UID, FromShortID: zIssue.ShortID, ToUID: yIssue.UID, ToShortID: yIssue.ShortID, Actor: "tester"})
+		wShort, err := shortid.Derive(wUID, shortid.MinLength)
 		require.NoError(t, err)
 
-		origin, err := katauid.New()
-		require.NoError(t, err)
-		unlinkXZ := pgScopedRemoteEvent(t, src, origin, xIssue.UID, "issue.unlinked",
-			fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"link_from_uid":%q,"link_to_uid":%q,"type":"parent"}`, xIssue.UID, xIssue.UID, zIssue.UID, xIssue.UID, zIssue.UID),
-			9_000_000_000_100)
-		linkYX := pgScopedRemoteEvent(t, src, origin, yIssue.UID, "issue.linked",
-			fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"parent"}`, yIssue.UID, yIssue.UID, xIssue.UID),
-			9_000_000_000_101)
-		moveY := pgScopedRemoteEvent(t, dest, origin, yIssue.UID, "issue.moved",
-			fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:00:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"Y","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}}`,
-				yIssue.UID, src.UID, yIssue.ShortID, dest.UID, yIssue.ShortID, yIssue.UID, yIssue.ShortID),
-			9_000_000_000_102)
-		_, err = store.InsertRemoteEvents(ctx, src.ID, []db.RemoteEvent{unlinkXZ, linkYX, moveY})
-		require.NoError(t, err)
+		scopedStore, src, dest, xIssue, zIssue, yIssue, pulled := setupMoveRotation(t, wUID, wShort)
+		require.NoError(t, db.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(ctx, pulled), scopedStore, src.ID, pulled))
 
-		pulled := []string{unlinkXZ.EventUID, linkYX.EventUID, moveY.EventUID}
-		require.NoError(t, db.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(ctx, pulled), store, src.ID, pulled))
+		fullStore, fullSrc, _, fullX, fullZ, fullY, fullPulled := setupMoveRotation(t, wUID, wShort)
+		require.NoError(t, fullStore.MaterializeFederatedProject(db.WithFederationPulledEventUIDs(ctx, fullPulled), fullSrc.ID))
 
-		movedY, err := store.IssueByUID(ctx, yIssue.UID, db.IncludeDeletedYes)
+		movedY, err := scopedStore.IssueByUID(ctx, yIssue.UID, db.IncludeDeletedYes)
 		require.NoError(t, err)
 		require.Equal(t, dest.ID, movedY.ProjectID)
-		yParent, err := store.ParentOf(ctx, movedY.ID)
+		yParent, err := scopedStore.ParentOf(ctx, movedY.ID)
 		require.NoError(t, err)
 		require.Equal(t, xIssue.UID, yParent.ToIssueUID)
-		zParent, err := store.ParentOf(ctx, zIssue.ID)
+		zParent, err := scopedStore.ParentOf(ctx, zIssue.ID)
 		require.NoError(t, err)
 		require.Equal(t, yIssue.UID, zParent.ToIssueUID)
-		_, err = store.ParentOf(ctx, xIssue.ID)
+		_, err = scopedStore.ParentOf(ctx, xIssue.ID)
 		require.ErrorIs(t, err, db.ErrNotFound)
+
+		movedW, err := scopedStore.IssueByUID(ctx, wUID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.Equal(t, dest.ID, movedW.ProjectID)
+		require.Equal(t, int64(1), movedW.Revision, "newly created linked destination issue must start at revision 1")
+
+		// Compare revisions across all affected issues against full replay.
+		gotX, err := scopedStore.IssueByUID(ctx, xIssue.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		gotZ, err := scopedStore.IssueByUID(ctx, zIssue.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		wantX, err := fullStore.IssueByUID(ctx, fullX.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		wantZ, err := fullStore.IssueByUID(ctx, fullZ.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		wantY, err := fullStore.IssueByUID(ctx, fullY.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		wantW, err := fullStore.IssueByUID(ctx, wUID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.Equal(t, wantX.Revision, gotX.Revision, "X revision must match full replay")
+		require.Equal(t, wantZ.Revision, gotZ.Revision, "Z revision must match full replay")
+		require.Equal(t, wantY.Revision, movedY.Revision, "moved destination Y revision must match full replay")
+		require.Equal(t, wantW.Revision, movedW.Revision, "newly created destination W revision must match full replay")
+	})
+
+	t.Run("acknowledge superseded child snapshot excludes popular parent siblings and restores incoming parent", func(t *testing.T) {
+		store, dsn := openConformanceStore(t)
+		t.Cleanup(func() { require.NoError(t, store.Close()) })
+		project, err := store.CreateProject(ctx, "pg-ack-popular")
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+		})
+		require.NoError(t, err)
+
+		popularParent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "popular", Author: "tester"})
+		require.NoError(t, err)
+		child, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "child", Author: "tester"})
+		require.NoError(t, err)
+		oldParent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "old-parent", Author: "tester"})
+		require.NoError(t, err)
+		incomingChild, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "incoming-child", Author: "tester"})
+		require.NoError(t, err)
+		_, _, err = store.CreateLinkAndEvent(ctx,
+			db.CreateLinkParams{FromIssueID: incomingChild.ID, ToIssueID: oldParent.ID, Type: "parent", Author: "tester"},
+			db.LinkEventParams{EventType: "issue.linked", EventIssueID: incomingChild.ID, FromUID: incomingChild.UID, FromShortID: incomingChild.ShortID, ToUID: oldParent.UID, ToShortID: oldParent.ShortID, Actor: "tester"})
+		require.NoError(t, err)
+
+		siblingUIDs := make([]string, 30)
+		for i := range siblingUIDs {
+			sib, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("sib-%d", i), Author: "tester"})
+			require.NoError(t, err)
+			siblingUIDs[i] = sib.UID
+			_, _, err = store.CreateLinkAndEvent(ctx,
+				db.CreateLinkParams{FromIssueID: sib.ID, ToIssueID: popularParent.ID, Type: "parent", Author: "tester"},
+				db.LinkEventParams{EventType: "issue.linked", EventIssueID: sib.ID, FromUID: sib.UID, FromShortID: sib.ShortID, ToUID: popularParent.UID, ToShortID: popularParent.ShortID, Actor: "tester"})
+			require.NoError(t, err)
+		}
+
+		// Part A: acknowledging a child's superseded snapshot with child -> popularParent
+		// must NOT put popularParent into FullScope or query sibling histories.
+		snapChild := pgScopedRemoteEvent(t, project, store.InstanceUID(), child.UID, "issue.snapshot",
+			fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"child-snap","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z","links":[{"type":"parent","to_issue_uid":%q}]}`, child.UID, child.ShortID, popularParent.UID),
+			9_000_000_000_200)
+		_, err = store.InsertRemoteEvent(ctx, project.ID, snapChild)
+		require.NoError(t, err)
+		require.NoError(t, db.MaterializeFederatedEvents(ctx, store, project.ID, []string{snapChild.EventUID}))
+
+		recorder := pgstore.AttachQueryRecorderForTest(t, store, dsn, conformanceConfig())
+		require.NoError(t, store.AcknowledgeFederationPush(recorder.Context(ctx), project.ID, 1, []string{snapChild.EventUID}))
+		for _, q := range recorder.Queries() {
+			if !strings.Contains(q.SQL, "kata_event_link_uids") {
+				continue
+			}
+			for _, arg := range q.Args {
+				if uids, ok := arg.([]string); ok {
+					require.NotContains(t, uids, popularParent.UID, "acknowledging child snapshot must not query popularParent link history")
+					for _, sibUID := range siblingUIDs {
+						require.NotContains(t, uids, sibUID, "acknowledging child snapshot must not touch unrelated siblings")
+					}
+				}
+			}
+		}
+
+		// Part B: acknowledging a parent's superseded snapshot with an incoming parent link
+		// (incomingChild -> popularParent) must restore incomingChild -> oldParent.
+		snapParent := pgScopedRemoteEvent(t, project, store.InstanceUID(), popularParent.UID, "issue.snapshot",
+			fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"popular-snap","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z","links":[{"type":"parent","to_issue_uid":%q,"incoming":true}]}`, popularParent.UID, popularParent.ShortID, incomingChild.UID),
+			9_000_000_000_300)
+		_, err = store.InsertRemoteEvent(ctx, project.ID, snapParent)
+		require.NoError(t, err)
+		require.NoError(t, db.MaterializeFederatedEvents(ctx, store, project.ID, []string{snapParent.EventUID}))
+		displaced, err := store.ParentOf(ctx, incomingChild.ID)
+		require.NoError(t, err)
+		require.Equal(t, popularParent.UID, displaced.ToIssueUID)
+
+		require.NoError(t, store.AcknowledgeFederationPush(ctx, project.ID, 2, []string{snapParent.EventUID}))
+		restored, err := store.ParentOf(ctx, incomingChild.ID)
+		require.NoError(t, err)
+		require.Equal(t, oldParent.UID, restored.ToIssueUID, "deleting parent snapshot with incoming parent must restore child's earlier parent")
+	})
+
+	t.Run("relay root link peers deduplicates matched snapshot events before unnesting", func(t *testing.T) {
+		store, _ := openConformanceStore(t)
+		t.Cleanup(func() { require.NoError(t, store.Close()) })
+		project, err := store.CreateProject(ctx, "pg-relay-peers-plan")
+		require.NoError(t, err)
+		_, err = store.EnableProjectFederation(ctx, project.ID, "tester")
+		require.NoError(t, err)
+
+		subject, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "subject", Author: "tester"})
+		require.NoError(t, err)
+		const peerCount = 25
+		targetUIDs := make([]string, peerCount)
+		linksJSON := make([]string, peerCount)
+		for i := range peerCount {
+			uid, err := katauid.New()
+			require.NoError(t, err)
+			targetUIDs[i] = uid
+			linksJSON[i] = fmt.Sprintf(`{"type":"blocks","to_issue_uid":%q}`, uid)
+		}
+		snapEv := pgScopedRemoteEvent(t, project, store.InstanceUID(), subject.UID, "issue.snapshot",
+			fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"wide-snap","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z","links":[%s]}`,
+				subject.UID, subject.ShortID, strings.Join(linksJSON, ",")),
+			9_000_000_000_400)
+		_, err = store.InsertRemoteEvent(ctx, project.ID, snapEv)
+		require.NoError(t, err)
+		_, err = store.ExecContext(ctx, `
+			INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+			SELECT '01R'||lpad(x::text,23,'0'), $1, $2, $3, '01Z'||lpad(x::text,23,'0'), 'issue.created', 'tester',
+			       jsonb_build_object('uid','01Z'||lpad(x::text,23,'0'),'short_id',lpad(x::text,6,'0'),'title','noise','body','','author','tester','status','open','metadata','{}'::jsonb,'links','[]'::jsonb)::text,
+			       x, 0, repeat('a',64)
+			FROM generate_series(1, 400) AS g(x)`, store.InstanceUID(), project.ID, project.Name)
+		require.NoError(t, err)
+
+		for _, analyzed := range []bool{false, true} {
+			if analyzed {
+				_, err = store.ExecContext(ctx, `ANALYZE events`)
+				require.NoError(t, err)
+			}
+			var raw []byte
+			require.NoError(t, store.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+pgstore.RelayRootLinkPeersQueryForTest, targetUIDs).Scan(&raw))
+			var plans []struct{ Plan federationPagePlan }
+			require.NoError(t, json.Unmarshal(raw, &plans))
+			plan := plans[0].Plan
+			require.False(t, plan.hasSeqScanOnEvents(), "analyzed=%t: relay link peers must not Seq Scan events:\n%s", analyzed, string(raw))
+			require.Contains(t, string(raw), "idx_events_link_uids", "analyzed=%t: relay link peers must use idx_events_link_uids:\n%s", analyzed, string(raw))
+
+			var maxNodeRows func(p federationPagePlan) float64
+			maxNodeRows = func(p federationPagePlan) float64 {
+				m := p.Rows * p.Loops
+				for _, child := range p.Plans {
+					if cm := maxNodeRows(child); cm > m {
+						m = cm
+					}
+				}
+				return m
+			}
+			// Linear expansion produces N+1=26 rows; pre-dedup quadratic expansion produced N*(N+1)=650 rows.
+			require.LessOrEqual(t, maxNodeRows(plan), float64(peerCount*2), "analyzed=%t: relay link peers must expand each matched event once (O(N), not O(N^2)):\n%s", analyzed, string(raw))
+		}
+
+		rows, err := store.QueryContext(ctx, pgstore.RelayRootLinkPeersQueryForTest, targetUIDs)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		var got []string
+		for rows.Next() {
+			var uid string
+			require.NoError(t, rows.Scan(&uid))
+			got = append(got, uid)
+		}
+		require.NoError(t, rows.Err())
+		want := append([]string{subject.UID}, targetUIDs...)
+		require.ElementsMatch(t, want, got)
 	})
 }
 

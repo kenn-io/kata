@@ -515,20 +515,7 @@ func relayRootMissingBaselineTx(ctx context.Context, tx *sql.Tx, projectID int64
 		}
 		_ = rows.Close()
 
-		refRows, err := tx.QueryContext(ctx, `
-			WITH full_uids AS MATERIALIZED (
-				SELECT DISTINCT uid FROM unnest($1::text[]) AS t(uid) WHERE uid <> ''
-			)
-			SELECT DISTINCT unnest(e.link_uids)
-			  FROM full_uids f
-			  CROSS JOIN LATERAL (
-				SELECT kata_event_link_uids(e.type, e.issue_uid, e.payload) AS link_uids
-				  FROM events e
-				 WHERE e.type IN ('issue.linked','issue.unlinked','issue.links_changed','issue.created','issue.snapshot','issue.moved')
-				   AND cardinality(kata_event_link_uids(e.type, e.issue_uid, e.payload)) > 0
-				   AND kata_event_link_uids(e.type, e.issue_uid, e.payload) @> ARRAY[f.uid]
-			  ) e`,
-			fullScopeUIDs)
+		refRows, err := tx.QueryContext(ctx, relayRootLinkPeersQuery, fullScopeUIDs)
 		if err != nil {
 			return false, mapSQLError(err, nil)
 		}
@@ -595,6 +582,31 @@ func relayPushPathCheckTx(ctx context.Context, tx *sql.Tx, grant db.FederationEn
 
 // resolveEventIssueIDsTx fills the local issue IDs of events stored by issue
 // UID, reading the issues in the caller's transaction.
+const relayRootLinkPeersQuery = `
+	WITH full_uids AS MATERIALIZED (
+		SELECT DISTINCT uid FROM unnest($1::text[]) AS t(uid) WHERE uid <> ''
+	),
+	matched_events AS MATERIALIZED (
+		SELECT DISTINCT m.id
+		  FROM full_uids f
+		  CROSS JOIN LATERAL (
+			SELECT e.id
+			  FROM events e
+			 WHERE e.type IN ('issue.linked','issue.unlinked','issue.links_changed','issue.created','issue.snapshot','issue.moved')
+			   AND cardinality(kata_event_link_uids(e.type, e.issue_uid, e.payload)) > 0
+			   AND kata_event_link_uids(e.type, e.issue_uid, e.payload) @> ARRAY[f.uid]
+			 OFFSET 0
+		  ) m
+	)
+	SELECT DISTINCT unnest(kata_event_link_uids(e.type, e.issue_uid, e.payload))
+	  FROM matched_events m
+	  CROSS JOIN LATERAL (
+		SELECT e.type, e.issue_uid, e.payload
+		  FROM events e
+		 WHERE e.id = m.id
+		 OFFSET 0
+	  ) e`
+
 func resolveEventIssueIDsTx(ctx context.Context, tx *sql.Tx, events []db.Event) error {
 	uids := db.EventIssueUIDs(events)
 	if len(uids) == 0 {

@@ -587,7 +587,13 @@ func TestScopedLinkReplayMatchesFullRebuildEdgeCases(t *testing.T) {
 			db.LinkEventParams{EventType: "issue.linked", EventIssueID: zIssue.ID, FromUID: zIssue.UID, FromShortID: zIssue.ShortID, ToUID: yIssue.UID, ToShortID: yIssue.ShortID, Actor: "tester"})
 		require.NoError(t, err)
 
-		// One pull page on src: unlink X -> Z, link Y -> X, move Y -> dest.
+		wUID, err := katauid.New()
+		require.NoError(t, err)
+		wShort, err := shortid.Derive(wUID, shortid.MinLength)
+		require.NoError(t, err)
+
+		// One pull page on src: unlink X -> Z, link Y -> X, move Y -> dest,
+		// and create/link/move brand-new issue W -> dest.
 		unlinkXZ := incrementalRemoteEvent(t, src, xIssue.UID, "issue.unlinked",
 			fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"link_from_uid":%q,"link_to_uid":%q,"type":"parent"}`, xIssue.UID, xIssue.UID, zIssue.UID, xIssue.UID, zIssue.UID),
 			9_000_000_000_100)
@@ -595,14 +601,26 @@ func TestScopedLinkReplayMatchesFullRebuildEdgeCases(t *testing.T) {
 			fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"parent"}`, yIssue.UID, yIssue.UID, xIssue.UID),
 			9_000_000_000_101)
 		moveY := incrementalRemoteEvent(t, dest, yIssue.UID, "issue.moved",
-			fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:00:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"Y","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}}`,
+			fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:00:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"Y-moved","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}}`,
 				yIssue.UID, src.UID, yIssue.ShortID, dest.UID, yIssue.ShortID, yIssue.UID, yIssue.ShortID),
 			9_000_000_000_102)
-		_, err = d.InsertRemoteEvents(ctx, src.ID, []db.RemoteEvent{unlinkXZ, linkYX, moveY})
+		createW := incrementalRemoteEvent(t, src, wUID, "issue.created",
+			fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"W","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:30:00.000Z","links":[]}`, wUID, wShort),
+			9_000_000_000_103)
+		linkWX := incrementalRemoteEvent(t, src, wUID, "issue.linked",
+			fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"blocks"}`, wUID, wUID, xIssue.UID),
+			9_000_000_000_104)
+		moveW := incrementalRemoteEvent(t, dest, wUID, "issue.moved",
+			fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:05:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"W","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:30:00.000Z"}}`,
+				wUID, src.UID, wShort, dest.UID, wShort, wUID, wShort),
+			9_000_000_000_105)
+		_, err = d.InsertRemoteEvents(ctx, src.ID, []db.RemoteEvent{unlinkXZ, linkYX, moveY, createW, linkWX, moveW})
 		require.NoError(t, err)
 
-		pulled := []string{unlinkXZ.EventUID, linkYX.EventUID, moveY.EventUID}
+		full := cloneIncrementalStore(t, d)
+		pulled := []string{unlinkXZ.EventUID, linkYX.EventUID, moveY.EventUID, createW.EventUID, linkWX.EventUID, moveW.EventUID}
 		require.NoError(t, d.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(ctx, pulled), src.ID, pulled))
+		require.NoError(t, full.MaterializeFederatedProject(db.WithFederationPulledEventUIDs(ctx, pulled), src.ID))
 
 		movedY, err := d.IssueByUID(ctx, yIssue.UID, db.IncludeDeletedYes)
 		require.NoError(t, err)
@@ -615,6 +633,128 @@ func TestScopedLinkReplayMatchesFullRebuildEdgeCases(t *testing.T) {
 		require.Equal(t, yIssue.UID, zParent.ToIssueUID)
 		_, err = d.ParentOf(ctx, xIssue.ID)
 		require.ErrorIs(t, err, db.ErrNotFound)
+
+		movedW, err := d.IssueByUID(ctx, wUID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.Equal(t, dest.ID, movedW.ProjectID)
+		require.Equal(t, int64(1), movedW.Revision, "newly created linked destination issue must start at revision 1")
+
+		for _, uid := range []string{xIssue.UID, zIssue.UID, yIssue.UID, wUID} {
+			got, err := d.IssueByUID(ctx, uid, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			want, err := full.IssueByUID(ctx, uid, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			require.Equal(t, want.Revision, got.Revision, "revision mismatch for %s", uid)
+		}
+	})
+
+	t.Run("acknowledge superseded child snapshot excludes popular parent siblings and restores incoming parent", func(t *testing.T) {
+		measureAckPages := func(t *testing.T, siblingCount int) int {
+			t.Helper()
+			d, p, popularParent := incrementalTestStore(t)
+			_, err := d.UpsertFederationBinding(ctx, db.FederationBinding{
+				ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+				HubProjectID: p.ID, HubProjectUID: p.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+			})
+			require.NoError(t, err)
+			child, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "child", Author: "tester"})
+			require.NoError(t, err)
+
+			tx, err := d.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			for i := range siblingCount {
+				uid := fmt.Sprintf("01S%023d", i+1)
+				evUID := fmt.Sprintf("01T%023d", i+1)
+				short := strings.ToLower(uid[18:])
+				res, err := tx.ExecContext(ctx, `INSERT INTO issues(uid,short_id,project_id,title,author) VALUES(?,?,?,?,?)`, uid, short, p.ID, "sib", "tester")
+				require.NoError(t, err)
+				sibID, err := res.LastInsertId()
+				require.NoError(t, err)
+				_, err = tx.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ VALUES(?,?,?,?,?,'issue.created','tester',?,?,0,?)`, evUID, d.InstanceUID(), p.ID, p.Name, uid,
+					fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"sib","author":"tester","status":"open","links":[]}`, uid, short), int64(1000+i), strings.Repeat("a", 64))
+				require.NoError(t, err)
+				_, err = tx.ExecContext(ctx, `INSERT INTO links(from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author) VALUES(?,?,?,?,'parent','tester')`,
+					sibID, popularParent.ID, uid, popularParent.UID)
+				require.NoError(t, err)
+				lEvUID := fmt.Sprintf("01U%023d", i+1)
+				_, err = tx.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ VALUES(?,?,?,?,?,'issue.linked','tester',?,?,0,?)`, lEvUID, d.InstanceUID(), p.ID, p.Name, uid,
+					fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"parent"}`, uid, uid, popularParent.UID), int64(50000+i), strings.Repeat("b", 64))
+				require.NoError(t, err)
+			}
+			require.NoError(t, tx.Commit())
+
+			snapChild := incrementalRemoteEvent(t, p, child.UID, "issue.snapshot",
+				fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"child-snap","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z","links":[{"type":"parent","to_issue_uid":%q}]}`, child.UID, child.ShortID, popularParent.UID),
+				9_000_000_000_200)
+			snapChild.OriginInstanceUID = d.InstanceUID()
+			snapChild = rehashRemoteEvent(t, snapChild)
+			_, err = d.InsertRemoteEvent(ctx, p.ID, snapChild)
+			require.NoError(t, err)
+			require.NoError(t, d.MaterializeFederatedEvents(ctx, p.ID, []string{snapChild.EventUID}))
+
+			d.SetMaxOpenConns(1)
+			pages := func(reset bool) int {
+				conn, err := d.Conn(ctx)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, conn.Close()) }()
+				total := 0
+				require.NoError(t, conn.Raw(func(raw any) error {
+					for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
+						n, _, err := raw.(*queuedConn).inner.(sqlite.DBStatus).Status(op, reset)
+						if err != nil {
+							return err
+						}
+						total += n
+					}
+					return nil
+				}))
+				return total
+			}
+
+			pages(true)
+			require.NoError(t, d.AcknowledgeFederationPush(ctx, p.ID, 1, []string{snapChild.EventUID}))
+			return pages(false)
+		}
+
+		smallPages := measureAckPages(t, 20)
+		largePages := measureAckPages(t, 300)
+		t.Logf("ack superseded child snapshot pages: small(20 siblings)=%d large(300 siblings)=%d", smallPages, largePages)
+		require.LessOrEqual(t, largePages, smallPages+150, "acknowledging child snapshot must not replay unrelated siblings of popular parent")
+
+		// Verify incoming parent child restoration when deleting a parent's superseded snapshot.
+		d, p, popularParent := incrementalTestStore(t)
+		_, err := d.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: p.ID, HubProjectUID: p.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+		})
+		require.NoError(t, err)
+		oldParent, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "old-parent", Author: "tester"})
+		require.NoError(t, err)
+		incomingChild, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "incoming-child", Author: "tester"})
+		require.NoError(t, err)
+		_, _, err = d.CreateLinkAndEvent(ctx,
+			db.CreateLinkParams{FromIssueID: incomingChild.ID, ToIssueID: oldParent.ID, Type: "parent", Author: "tester"},
+			db.LinkEventParams{EventType: "issue.linked", EventIssueID: incomingChild.ID, FromUID: incomingChild.UID, FromShortID: incomingChild.ShortID, ToUID: oldParent.UID, ToShortID: oldParent.ShortID, Actor: "tester"})
+		require.NoError(t, err)
+
+		snapParent := incrementalRemoteEvent(t, p, popularParent.UID, "issue.snapshot",
+			fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"popular-snap","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z","links":[{"type":"parent","to_issue_uid":%q,"incoming":true}]}`, popularParent.UID, popularParent.ShortID, incomingChild.UID),
+			9_000_000_000_300)
+		snapParent.OriginInstanceUID = d.InstanceUID()
+		snapParent = rehashRemoteEvent(t, snapParent)
+		_, err = d.InsertRemoteEvent(ctx, p.ID, snapParent)
+		require.NoError(t, err)
+		require.NoError(t, d.MaterializeFederatedEvents(ctx, p.ID, []string{snapParent.EventUID}))
+		displaced, err := d.ParentOf(ctx, incomingChild.ID)
+		require.NoError(t, err)
+		require.Equal(t, popularParent.UID, displaced.ToIssueUID)
+
+		require.NoError(t, d.AcknowledgeFederationPush(ctx, p.ID, 2, []string{snapParent.EventUID}))
+		restored, err := d.ParentOf(ctx, incomingChild.ID)
+		require.NoError(t, err)
+		require.Equal(t, oldParent.UID, restored.ToIssueUID, "deleting parent snapshot with incoming parent must restore child's earlier parent")
 	})
 }
 
