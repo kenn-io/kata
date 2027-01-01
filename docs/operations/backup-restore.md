@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # Backup and restore
@@ -528,6 +528,9 @@ To restore that snapshot into a fresh database, run:
 kata import --input backups/example-project.jsonl \
   --target /tmp/example-project-only.db
 ```
+
+The export of a shared project also records which changes the hub already has
+and which you skipped, so a restored copy doesn't send them again.
 
 Single-project exports work well for archiving one project, handing history to
 a collaborator setting up a fresh Kata install, or moving a project to another

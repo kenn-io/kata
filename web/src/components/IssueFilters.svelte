@@ -63,10 +63,11 @@
     { value: 'blocked_by', label: 'Blocked by' },
     { value: 'related', label: 'Related' },
   ]
+  // The picker searches option names, so they carry the unique project name, not the UID.
   const projectOptions = $derived.by<TypeaheadOption[]>(() =>
     projects
       .map((project) => ({
-        name: project.uid,
+        name: project.name,
         label: project.name,
         meta: String(project.open_count),
       }))
@@ -167,7 +168,8 @@
             <span>Project</span>
             <Typeahead
               options={projectOptions}
-              value={draft.scope.kind === 'project' ? draft.scope.project_uid : ''}
+              value={selectedProject?.name ??
+                (draft.scope.kind === 'project' ? draft.scope.project_uid : '')}
               fallbackLabel="All projects"
               placeholder="Project"
               triggerPrefix="Project:"
@@ -175,8 +177,9 @@
               clearLabel="All projects"
               emptyLabel="No matching projects"
               onselect={(value) => {
+                const uid = projects.find((project) => project.name === value)?.uid
                 emit('scope', {
-                  scope: value === '' ? { kind: 'all' } : { kind: 'project', project_uid: value },
+                  scope: uid ? { kind: 'project', project_uid: uid } : { kind: 'all' },
                 })
               }}
             />

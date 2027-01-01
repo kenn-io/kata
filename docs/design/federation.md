@@ -59,8 +59,9 @@ visible-state convergence.
 - **Lease**: an optional reservation coordinated by the root. A live lease
   blocks other holders' non-comment mutations; ordinary editing does not
   require acquiring one. Storage and audit events use the name `claim`.
-- **Quarantine**: a local operator stop marker for a poisoned federation batch.
-  It prevents hot-looping and requires an explicit operator decision.
+- **Quarantine**: a local marker for changes the other side refused. It prevents
+  hot-looping and requires an explicit operator decision. On a direct spoke it
+  holds one task, or one group of tied tasks. On a relay it stops the project.
 - **Root receipt**: a root-signed record of event acceptance and accountable
   attribution, separate from an immediate-hop acknowledgement.
 - **Checkpoint**: a root-signed snapshot, proofs and manifests used for reset.
@@ -453,16 +454,35 @@ recovery must use the API or CLI rather than editing database rows or cursors.
 
 ## Quarantine
 
-Permanent validation failures retain the rejected batch. Direct spokes quarantine push;
+Permanent validation failures retain the rejected changes. Direct spokes quarantine push;
 negotiated relays can quarantine either push or pull, and an active relay quarantine stops
-automatic sync for that project. Retry resolves the stop marker without advancing a cursor or
+automatic sync for that project.
+
+A hub accepts or refuses a whole request, so a direct spoke finds the refused task itself and
+works with hubs of any version. It sends the normal batch first. When the hub refuses what an event
+says, the spoke divides the batch by task and sends the parts, halving each refused part until one
+group remains. It never divides a group, because part of a task can mean something else to the hub: a
+close without its reopen creates the next occurrence of a repeating task. A group is every event
+about one task, joined with other tasks by link changes and by replies across tasks. Cron events,
+cron controls, and the recurring tasks Kata creates form one group. Links inside a creation do not join
+tasks, because a hub accepts a link whose other end is missing. Refusals about the whole project, and
+adoption baselines, are never divided.
+
+A hub answers a move with 404 until it has the changes the move builds on. That answer changes by
+itself, so the spoke keeps no quarantine for it: the task waits for the rest of the pass, other tasks
+go out, and the pull still runs. The pass reports the 404, so once the old project has pushed, the
+same recovery as for any early move tries again.
+
+The spoke acknowledges accepted events one by one, and the push cursor passes only the resolved
+prefix. Every guard that protects unsent work therefore still sees the held events.
+ Retry resolves the stop marker without advancing a cursor or
 changing the source identities, so the same data is offered again after the cause is fixed.
 Transient schema skew is retried after the upstream is upgraded. Retry supports legacy push
 quarantines and negotiated relay quarantines. A legacy pull retry returns
 `federation_quarantine_retry_unsupported`.
 
-Only legacy push quarantine supports an intentional skip. It advances past the
-batch without delivering that work. Negotiated relays reject skip because a
+Only direct-spoke push quarantine supports an intentional skip. It resolves exactly the listed
+events without delivering them. Negotiated relays reject skip because a
 legacy cursor change cannot satisfy their acknowledgement and root-acceptance
 rules. See [Quarantine](../operations/federation.md#quarantine) for commands,
 confirmation phrases and recovery choices.
