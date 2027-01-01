@@ -53,30 +53,23 @@ func TestSearchVectorSizeMigrationUpgradesVersion75(t *testing.T) {
 	require.NoError(t, save(dbtest.LinkList(10_500)))
 }
 
-// The indexed beginning must fit whatever the text contains. The C locale
-// treats every non-ASCII character as a letter, including the two that
-// unaccent makes longest: "1/10" with a leading space and "rad/s". Hyphenated
-// words store them twice.
-func TestSearchVectorFitsDensestText(t *testing.T) {
+// PostgreSQL indexes a hyphenated word inside a path whole, in parts, and once
+// more when Kata separates the words, so even 100,000 characters can exceed its
+// limit. The save must succeed and keep the words searchable.
+func TestSearchVectorSavesDenseText(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
-	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
-	t.Cleanup(cleanup)
-	store, err := pgstore.OpenWithConfig(ctx, createDatabase(t, dsn, "ENCODING 'UTF8' LOCALE 'C'"),
-		pgstore.Config{Schema: "densest_text", SchemaMode: pgstore.SchemaModeBootstrap})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-
 	var text strings.Builder
 	text.WriteString("checkout ")
-	letters := strings.NewReplacer("0", "⅒", "1", "㎮")
-	for i := range 600 {
-		text.WriteString(letters.Replace(fmt.Sprintf("%0200b-%0200b ", 2*i, 2*i+1)))
+	letters := strings.NewReplacer("0", "𐐨", "1", "𐐩")
+	for i := range 400 {
+		text.WriteString("./a" + letters.Replace(fmt.Sprintf("%0350b", i)) + "-x ")
 	}
 	create := func(title, body string) db.Issue {
 		t.Helper()
@@ -84,20 +77,53 @@ func TestSearchVectorFitsDensestText(t *testing.T) {
 		require.NoError(t, err)
 		return issue
 	}
-	create("body", text.String())
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: create("comments", "").ID, Body: text.String(), Author: "tester"})
-	require.NoError(t, err)
-	_, _, _, err = store.CloseIssue(ctx, create("close_message", "").ID, "wontfix", "tester", text.String(), nil)
-	require.NoError(t, err)
-
+	save := func(title string) {
+		t.Helper()
+		create(title, text.String())
+		_, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: create("comments", "").ID, Body: text.String(), Author: "tester"})
+		require.NoError(t, err)
+		_, _, _, err = store.CloseIssue(ctx, create("close_message", "").ID, "wontfix", "tester", text.String(), nil)
+		require.NoError(t, err)
+	}
+	save("body")
 	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "checkout"})
 	require.NoError(t, err)
 	require.Len(t, hits, 3)
 	for _, hit := range hits {
 		require.Equal(t, []string{hit.Issue.Title}, hit.MatchedIn)
 	}
-	// The fixture must stay near the limit of 1,048,575 bytes to prove anything.
-	var size int
-	require.NoError(t, store.QueryRowContext(ctx, `SELECT pg_column_size(kata_search_vector(body)) FROM issues WHERE title = 'body'`).Scan(&size))
-	require.Greater(t, size, 950_000)
+
+	// Kata's own rules can't reach the last resort, but a server's unaccent
+	// rules are its own. Stand in for rules that expand the text too far.
+	_, err = store.ExecContext(ctx, `CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+ SELECT value || ' ' || string_agg(md5(n::text), ' ') FROM generate_series(1, 40000) n $$`)
+	require.NoError(t, err)
+	save("unindexed")
+	var words int
+	require.NoError(t, store.QueryRowContext(ctx, `SELECT length(s.tsv) FROM issues_search s JOIN issues i ON i.id = s.issue_id WHERE i.title = 'unindexed'`).Scan(&words))
+	require.Zero(t, words)
+}
+
+// The cut keeps a word that ends at character 100,000 and drops one that goes on.
+func TestSearchVectorCutKeepsWholeWords(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "links", Author: "tester"})
+	require.NoError(t, err)
+	start := strings.Repeat(" ", 99_996)
+	for _, body := range []string{start + "blue " + dbtest.LinkList(10_500), start + "bird" + "cage " + dbtest.LinkList(10_500)} {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: body, Author: "tester"})
+		require.NoError(t, err)
+	}
+	for query, want := range map[string]int{"blue": 1, "bird": 0} {
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, want, query)
+	}
 }

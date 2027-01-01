@@ -36,8 +36,8 @@ func checkSearchLongText(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 
 	want := map[int64][]string{created.ID: {"body"}, commented.ID: {"comments"}}
-	// A word and a part of a link.
-	for _, query := range []string{"checkout", "reference/00001"} {
+	// A word, a part of a link, and a whole link.
+	for _, query := range []string{"checkout", "reference/00001", "https://example.com/reference/00001/broken-page/section-00001"} {
 		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
 		require.NoError(t, err)
 		got := map[int64][]string{}

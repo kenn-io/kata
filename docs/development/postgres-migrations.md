@@ -853,9 +853,10 @@ and matching older binary. SQLite upgrades
 PostgreSQL refuses search data over 1 MiB for one text, which a list of about
 10,500 links exceeds. The 75→76 migration replaces the function
 `kata_search_vector(text)`. A text that is too long is now saved with the
-words of its first 100,000 characters indexed, where the save used to fail with
-SQLSTATE 54000. That many characters always fit: `unaccent` turns one character
-into at most 5 bytes, and a hyphenated word is stored whole and in parts.
+separated words of its first 100,000 characters indexed, where the save used to
+fail with SQLSTATE 54000. If even those exceed the limit, for example because
+the server's `unaccent` rules expand the text, the text is saved without search
+data.
 
 The function returns the same result as before for every text already stored, so
 the migration rewrites no rows and rebuilds no index. It finishes at once.

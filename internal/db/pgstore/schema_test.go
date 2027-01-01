@@ -295,25 +295,6 @@ func queryStrings(t *testing.T, s *pgstore.Store, q string) []string {
 	return out
 }
 
-// createDatabase creates an empty database with the given options on the server
-// of dsn and returns its DSN.
-func createDatabase(t *testing.T, dsn, options string) string {
-	t.Helper()
-	admin, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
-	name := fmt.Sprintf("options_test_%d_%d", os.Getpid(), time.Now().UnixNano())
-	_, err = admin.ExecContext(t.Context(), fmt.Sprintf(`CREATE DATABASE %s %s TEMPLATE template0`, name, options)) // #nosec G201 -- fixed test options and a generated name.
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), fmt.Sprintf(`DROP DATABASE IF EXISTS %s WITH (FORCE)`, name)) // #nosec G201 -- generated name.
-	})
-	u, err := url.Parse(dsn)
-	require.NoError(t, err)
-	u.Path = "/" + name
-	return u.String()
-}
-
 func TestPostgresRejectsNonUTF8Database(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
@@ -323,9 +304,23 @@ func TestPostgresRejectsNonUTF8Database(t *testing.T) {
 	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
-	asciiDSN := createDatabase(t, dsn, "ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C'")
+	admin, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = admin.Close() })
 
-	_, err := pgstore.OpenWithConfig(ctx, asciiDSN, pgstore.Config{
+	dbName := fmt.Sprintf("ascii_test_%d_%d", os.Getpid(), time.Now().UnixNano())
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE %s ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`, dbName)) // #nosec G201 -- identifier contains only ascii_test_ and digits.
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), fmt.Sprintf(`DROP DATABASE IF EXISTS %s WITH (FORCE)`, dbName)) // #nosec G201 -- identifier contains only ascii_test_ and digits.
+	})
+
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	u.Path = "/" + dbName
+	asciiDSN := u.String()
+
+	_, err = pgstore.OpenWithConfig(ctx, asciiDSN, pgstore.Config{
 		Schema:     "kata_ascii",
 		SchemaMode: pgstore.SchemaModeBootstrap,
 	})
