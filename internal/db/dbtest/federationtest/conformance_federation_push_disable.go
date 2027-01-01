@@ -336,6 +336,20 @@ func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), waiting, "both comments and the link still wait")
 
+	// After the reset the hub sends back this spoke's own task that it accepted
+	// after the purge. The copy gets an event ID past the held cursor.
+	returned := db.Issue{}
+	returned.UID, err = uid.New()
+	require.NoError(t, err)
+	returned.Title, returned.ShortID, returned.Author, returned.Status = "sent after the purge", "re7d", "bound-agent", "open"
+	own := dbtest.NewRemoteEvent(t, project, &returned.UID, "issue.snapshot", "bound-agent", store.InstanceUID(), now+2, relocationSnapshotDocument(t, returned))
+	_, err = store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{own})
+	require.NoError(t, err)
+	waiting, _, err = store.PendingFederationPushStats(ctx, project.ID, store.InstanceUID(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), waiting, "the task came from the hub, so it does not wait")
+	require.NoError(t, store.CheckHeldFederationReset(ctx, project.ID))
+
 	_, err = store.EnableFederationPush(ctx, project.ID, 0)
 	require.NoError(t, err)
 	unsent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "never sent", Author: "bound-agent"})

@@ -553,19 +553,22 @@ func TestFederationStatusResetBlockerIgnoresKeptEdits(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: refused.ID, LastEventID: refused.ID, EventUIDs: []string{refused.UID}, Error: "refused", CreatedAt: time.Now()})
 	require.NoError(t, err)
-	blocker := func() string {
+	status := func() api.FederationProjectStatus {
 		t.Helper()
-		var status api.FederationStatusBody
-		resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &status)
+		var body api.FederationStatusBody
+		resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &body)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-		require.Len(t, status.Statuses, 1)
-		return status.Statuses[0].ResetBlocker
+		require.Len(t, body.Statuses, 1)
+		return body.Statuses[0]
 	}
-	assert.Equal(t, "quarantine", blocker())
+	assert.Equal(t, "quarantine", status().ResetBlocker)
 	binding.PushEnabled = false
 	_, err = env.DB.UpsertFederationBinding(ctx, binding)
 	require.NoError(t, err)
-	assert.Empty(t, blocker())
+	stopped := status()
+	assert.Empty(t, stopped.ResetBlocker)
+	assert.Equal(t, int64(1), stopped.PendingPushCount)
+	assert.Len(t, stopped.ActiveQuarantines, 1)
 }
 
 // config.toml turns push on again at the next restart, so a join cannot turn

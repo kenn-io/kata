@@ -284,6 +284,24 @@ func CheckHeldFederationReset(ctx context.Context, q MoveQuery, projectID int64,
 	return err
 }
 
+// AcknowledgeReturnedEvents records this spoke's own events that a hub sent back
+// while push is off. A project with push off creates nothing, so they are not
+// unsent work, although their new event IDs lie past the held cursor.
+func AcknowledgeReturnedEvents(ctx context.Context, tx *sql.Tx, origin string, events []RemoteEvent, inserted []bool) error {
+	for i, event := range events {
+		if !inserted[i] || event.OriginInstanceUID != origin {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'1'
+ FROM events e JOIN projects p ON p.id=e.project_id JOIN meta held ON held.key=$2 || p.uid
+ JOIN federation_bindings b ON b.project_id=p.id AND b.role='spoke' AND b.push_enabled=0
+ WHERE e.uid=$3 ON CONFLICT(key) DO NOTHING`, FederationAcknowledgedEventPrefix, FederationHeldCursorPrefix, event.EventUID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RestoreFederationPushCursor preserves offline edits when push resumes.
 func RestoreFederationPushCursor(ctx context.Context, tx *sql.Tx, projectID, cursor, bindingCursor int64) (int64, error) {
 	var held int64

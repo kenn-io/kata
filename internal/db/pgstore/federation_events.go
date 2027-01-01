@@ -165,7 +165,7 @@ func (s *Store) InsertRemoteEvents(ctx context.Context, projectID int64, events 
 				return err
 			}
 		}
-		return nil
+		return mapSQLError(db.AcknowledgeReturnedEvents(ctx, tx, s.InstanceUID(), events, inserted), nil)
 	})
 	if err != nil {
 		return nil, err

@@ -2506,7 +2506,7 @@ func ensureReplicaBinding(
 			return partial, NewFederationReplicaError(
 				ErrFederationReplicaBindingConflict,
 				"push is still on: the hub has not received an issue you moved out of this project",
-				"wait until both projects have synced, then join again without --push",
+				"make sure the project that now has the issue still pushes, wait until both projects have synced, then join again without --push",
 			)
 		}
 		return partial,

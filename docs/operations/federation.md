@@ -2245,7 +2245,8 @@ are left out when they are false or zero.
 Kata keeps push on and says why when:
 
 - An issue you moved out of the project has not reached the hub yet. Let both
-  projects sync, then run the command again.
+  projects sync, then run the command again. The project that now has the issue
+  must still send edits.
 - The project is connected with `kata federation bridge connect`. A bridge always
   sends. Use `kata federation bridge disconnect` instead.
 - `config.toml` maps the project to a hub, because the next restart would turn

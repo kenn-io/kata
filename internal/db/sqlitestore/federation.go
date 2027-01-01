@@ -911,6 +911,9 @@ func (d *Store) insertRemoteEvents(ctx context.Context, projectID int64, events 
 			return nil, err
 		}
 	}
+	if err := db.AcknowledgeReturnedEvents(ctx, tx, d.InstanceUID(), events, inserted); err != nil {
+		return nil, fmt.Errorf("acknowledge returned events: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit remote event insert: %w", err)
 	}
