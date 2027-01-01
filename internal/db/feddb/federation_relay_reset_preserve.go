@@ -213,6 +213,11 @@ func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID st
 		if _, exists := known[receipt.EventUID]; exists {
 			continue
 		}
+		// Root-authored events omitted from a newer root checkpoint were rolled
+		// back by a root backup restore; no author relay exists to resend them.
+		if receipt.IngressInstanceUID == receipt.AuthorityUID {
+			continue
+		}
 		if row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
 			omitted++
 			continue
@@ -283,6 +288,12 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 			return nil, err
 		}
 		if _, covered := knownReceipts[receipt.EventUID]; covered {
+			continue
+		}
+		// A displaced receipt authored directly on the root hub cannot be
+		// resent by any author relay; installing a fresh root checkpoint
+		// reconciles the spoke back to the restored root state.
+		if receipt.IngressInstanceUID == receipt.AuthorityUID {
 			continue
 		}
 		alive, err := p.Backend.DisplacedRelayReceiptAlive(ctx, witness)

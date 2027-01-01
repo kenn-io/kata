@@ -478,6 +478,11 @@ func (d *Store) retryFederationQuarantine(ctx context.Context, p db.RetryFederat
 		now.UTC().Format(sqliteTimeFormat), actor, reason, p.ID, p.ProjectID); err != nil {
 		return db.FederationQuarantine{}, fmt.Errorf("mark federation quarantine retried: %w", err)
 	}
+	if relay && q.Direction == db.FederationQuarantineDirectionPush {
+		if err := d.requeueRelayQuarantineEventsTx(ctx, tx, p.ProjectID, q.EventUIDs); err != nil {
+			return db.FederationQuarantine{}, fmt.Errorf("requeue retried relay quarantine events: %w", err)
+		}
+	}
 	updated, err := scanFederationQuarantine(tx.QueryRowContext(ctx,
 		federationQuarantineSelect+` WHERE id = ? AND project_id = ?`, p.ID, p.ProjectID))
 	if err != nil {

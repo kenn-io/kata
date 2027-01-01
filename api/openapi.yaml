@@ -8257,12 +8257,26 @@ components:
     RelayHandshake:
       additionalProperties: true
       properties:
+        accepted_event_through:
+          format: int64
+          type: integer
         binding_uid:
           type: string
         embedding_producer:
           $ref: "#/components/schemas/ProjectEmbeddingProducer"
         enrollment_root:
           $ref: "#/components/schemas/RootKeyPin"
+        event_acknowledged_through:
+          format: int64
+          type: integer
+        event_emitted_through:
+          format: int64
+          type: integer
+        event_head:
+          format: int64
+          type: integer
+        has_cursors:
+          type: boolean
         hub_path:
           items:
             type: string
@@ -8271,6 +8285,15 @@ components:
           description: Whether this hub holds artifact offers the presenting enrollment has not accepted yet. Set only on metadata reads by an enrolled relay.
           type: boolean
         protocol_version:
+          format: int64
+          type: integer
+        receipt_acknowledged_through:
+          format: int64
+          type: integer
+        receipt_emitted_through:
+          format: int64
+          type: integer
+        receipt_head:
           format: int64
           type: integer
         reset_epoch:

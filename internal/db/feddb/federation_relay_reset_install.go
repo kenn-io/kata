@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"time"
 
@@ -83,9 +84,19 @@ type relayResetInstall struct {
 	provenance    db.RootResetProvenance
 	retained      RelayRetainedPostCheckpoint
 	downstream    []db.FederationEnrollment
-	config        db.RelayBindingConfig
-	checkpoint    db.RelayResetCheckpoint
-	rawCheckpoint string
+	config         db.RelayBindingConfig
+	checkpoint     db.RelayResetCheckpoint
+	rawCheckpoint  string
+	preservedLocal []db.RemoteEvent
+}
+
+// RelaySpokeRestoreLocalBackend is an optional RelayResetBackend capability
+// used when recovering a leaf spoke restored behind its upstream hub, allowing
+// post-restore local-origin edits to survive the catch-up checkpoint and
+// enqueue cleanly into the new epoch.
+type RelaySpokeRestoreLocalBackend interface {
+	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string) ([]db.RemoteEvent, bool, error)
+	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, event db.RemoteEvent) error
 }
 
 // InstallReset verifies the pinned root and current upstream authority inside
@@ -176,15 +187,52 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	if binding.RelayConfig == nil {
 		return db.ErrNotFound
 	}
-	if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, rootAccepted); err != nil {
-		return err
-	}
 	// Active downstream enrollments follow the relay into the new epoch
 	// instead of blocking it; only work the root never accepted refuses.
 	install.downstream, err = p.DownstreamGrants(ctx, install.projectID, rootAccepted)
 	if err != nil {
 		return err
 	}
+	if db.RelaySpokeRestorePreserveLocal(ctx) && len(install.downstream) == 0 {
+		if localBackend, ok := p.Backend.(RelaySpokeRestoreLocalBackend); ok {
+			pendingLocal, hasOther, err := localBackend.RelayPendingLocalEvents(ctx, install.projectID, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID)
+			if err != nil {
+				return err
+			}
+			if !hasOther {
+				preservedByUID := make(map[string]string, len(pendingLocal))
+				for _, ev := range pendingLocal {
+					if rootAccepted[ev.EventUID] == ev.ContentHash {
+						continue
+					}
+					install.preservedLocal = append(install.preservedLocal, ev)
+					preservedByUID[ev.EventUID] = ev.ContentHash
+				}
+				acceptedOrPreserved := make(map[string]string, len(rootAccepted)+len(preservedByUID))
+				maps.Copy(acceptedOrPreserved, rootAccepted)
+				maps.Copy(acceptedOrPreserved, preservedByUID)
+				awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID)
+				if err != nil {
+					return err
+				}
+				if err := RelayLocalWorkBlocksReset(awaiting, acceptedOrPreserved); err != nil {
+					return err
+				}
+				open, err := p.Backend.PendingClaimRequestsOpen(ctx, install.projectID)
+				if err != nil {
+					return err
+				}
+				if open {
+					return db.ErrFederationResetBlockedByPendingPush
+				}
+				goto validatedUpstreamWork
+			}
+		}
+	}
+	if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, rootAccepted); err != nil {
+		return err
+	}
+validatedUpstreamWork:
 	if err := p.installBlockers(ctx, install.projectID); err != nil {
 		return err
 	}
@@ -303,7 +351,24 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			return err
 		}
 	}
-	return p.installEpoch(ctx, install)
+	if err := p.installEpoch(ctx, install); err != nil {
+		return err
+	}
+	if len(install.preservedLocal) > 0 {
+		localBackend, ok := p.Backend.(RelaySpokeRestoreLocalBackend)
+		if !ok {
+			return db.ErrFederationResetBlockedByPendingPush
+		}
+		for _, event := range install.preservedLocal {
+			if err := localBackend.RequeueLocalRelayEvent(ctx, install.projectID, install.projectUID, event); err != nil {
+				return err
+			}
+		}
+		if err := p.Backend.MaterializeFederatedProject(ctx, install.projectID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // installEpoch moves the upstream hop to the checkpoint epoch, records the

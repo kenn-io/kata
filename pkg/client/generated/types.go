@@ -8394,19 +8394,27 @@ func (r RelayEnvelopeResponse) Validate() error {
 }
 
 type RelayHandshake struct {
-	BindingUID        string                    `json:"binding_uid" validate:"required"`
-	EmbeddingProducer *ProjectEmbeddingProducer `json:"embedding_producer,omitempty"`
-	EnrollmentRoot    *RootKeyPin               `json:"enrollment_root,omitempty"`
-	HubPath           []string                  `json:"hub_path" validate:"required"`
+	AcceptedEventThrough     *int64                    `json:"accepted_event_through,omitempty"`
+	BindingUID               string                    `json:"binding_uid" validate:"required"`
+	EmbeddingProducer        *ProjectEmbeddingProducer `json:"embedding_producer,omitempty"`
+	EnrollmentRoot           *RootKeyPin               `json:"enrollment_root,omitempty"`
+	EventAcknowledgedThrough *int64                    `json:"event_acknowledged_through,omitempty"`
+	EventEmittedThrough      *int64                    `json:"event_emitted_through,omitempty"`
+	EventHead                *int64                    `json:"event_head,omitempty"`
+	HasCursors               *bool                     `json:"has_cursors,omitempty"`
+	HubPath                  []string                  `json:"hub_path" validate:"required"`
 
 	// PendingArtifactOffers Whether this hub holds artifact offers the presenting enrollment has not accepted yet. Set only on metadata reads by an enrolled relay.
-	PendingArtifactOffers *bool               `json:"pending_artifact_offers,omitempty"`
-	ProtocolVersion       int64               `json:"protocol_version"`
-	ResetEpoch            int64               `json:"reset_epoch"`
-	ResetRequired         bool                `json:"reset_required"`
-	Root                  RootKeyPin          `json:"root"`
-	RootKeyTransitions    []RootKeyTransition `json:"root_key_transitions,omitempty"`
-	UpstreamInstanceUID   string              `json:"upstream_instance_uid" validate:"required"`
+	PendingArtifactOffers      *bool               `json:"pending_artifact_offers,omitempty"`
+	ProtocolVersion            int64               `json:"protocol_version"`
+	ReceiptAcknowledgedThrough *int64              `json:"receipt_acknowledged_through,omitempty"`
+	ReceiptEmittedThrough      *int64              `json:"receipt_emitted_through,omitempty"`
+	ReceiptHead                *int64              `json:"receipt_head,omitempty"`
+	ResetEpoch                 int64               `json:"reset_epoch"`
+	ResetRequired              bool                `json:"reset_required"`
+	Root                       RootKeyPin          `json:"root"`
+	RootKeyTransitions         []RootKeyTransition `json:"root_key_transitions,omitempty"`
+	UpstreamInstanceUID        string              `json:"upstream_instance_uid" validate:"required"`
 }
 
 func (r RelayHandshake) Validate() error {

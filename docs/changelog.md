@@ -33,6 +33,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata audit closes`, close-message `kata search`, and `kata show` stay
   complete on upgraded spokes without disrupting older spokes. See
   [Purge and reset](operations/federation.md#purge-and-reset).
+- Recover bridged spokes automatically after backup restores. When a bridged spoke
+  is restored from an older backup, its next sync catches up missed hub work
+  while keeping post-restore local edits on leaf spokes. When a hub is restored
+  and rolls back root-authored edits, bridged spokes converge to the restored hub
+  and no longer stall later purges or reconnects. When a bridged spoke edits a
+  task the hub restore removed, only that task is held in quarantine and named in
+  sync status while other tasks keep syncing in both directions. See
+  [Reconnect spokes after restoring a hub](operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See

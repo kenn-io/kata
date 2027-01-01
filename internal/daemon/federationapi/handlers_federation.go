@@ -367,6 +367,20 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, relayTransportError(err)
 			}
 			handshake.PendingArtifactOffers = len(pendingArtifacts) > 0
+			if cursorStore, ok := cfg.DB.(db.RelayCursorStore); ok {
+				state, err := cursorStore.RelayBindingCursorState(ctx, principal.RelayBindingUID, principal.RelayResetEpoch)
+				if err != nil {
+					return nil, relayTransportError(err)
+				}
+				handshake.HasCursors = true
+				handshake.EventAcknowledgedThrough = state.EventAcknowledged
+				handshake.EventEmittedThrough = state.EventEmitted
+				handshake.EventHead = state.EventHead
+				handshake.ReceiptAcknowledgedThrough = state.ReceiptAcknowledged
+				handshake.ReceiptEmittedThrough = state.ReceiptEmitted
+				handshake.ReceiptHead = state.ReceiptHead
+				handshake.AcceptedEventThrough = state.EventAccepted
+			}
 			body.Relay = handshake
 			return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures}, nil
 		}
