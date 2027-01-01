@@ -52,7 +52,7 @@ func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, cr
 	}
 	for {
 		err := pushThrough(baseThrough)
-		if !slices.ContainsFunc(hubStatusErrors(err), isMovePushRefusal) {
+		if !slices.ContainsFunc(hubStatusErrors(err), isMovePushRefusal) || hubAskedToWait(err) {
 			return err
 		}
 		beforeProgress := p.progress
