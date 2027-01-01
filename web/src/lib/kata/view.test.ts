@@ -535,8 +535,27 @@ describe('kata task view builder', () => {
   })
 })
 
-test.each([20270101, {}, 'soon', '2027-13-01'])('ignores the unreadable date %j', (saved) => {
+test.each([
+  20270101,
+  {},
+  'soon',
+  '2027-13-01',
+  '2027-01-15Tbad',
+  '2027-01-15T99:00',
+  '2027-01-15T09:00Z',
+  '2027-01-15 17:00',
+  '2027-01-15[Bad/Zone]',
+  '2027-01-15T09:00:00Z[Europe/Berlin]',
+])('ignores the unreadable date %j', (saved) => {
   const issue = { metadata: { scheduled_on: saved, deadline_on: '2027-01-02T09:00:00Z' } }
   expect(scheduledDate(issue as unknown as KataTaskSummary)).toBeUndefined()
   expect(deadlineDate(issue as unknown as KataTaskSummary)).toBe('2027-01-02')
 })
+
+test.each(['2027-01-15', '2027-01-15T09:00', '2027-01-15T09:00:30[Europe/Berlin]'])(
+  'reads the date %s',
+  (saved) => {
+    const issue = { metadata: { scheduled_on: saved } } as unknown as KataTaskSummary
+    expect(scheduledDate(issue)).toBe('2027-01-15')
+  },
+)

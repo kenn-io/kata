@@ -76,6 +76,29 @@ export function validISODate(input: string): boolean {
   )
 }
 
+const planningValue =
+  /^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(:[0-5]\d(?:\.\d+)?)?(Z)?)?(?:\[(.+)\])?$/
+
+/**
+ * The day of a saved planning value, or undefined when the server would not
+ * read the value: a day, a time without an offset, or a UTC time, with an
+ * optional zone such as [Europe/Berlin] on the first two.
+ */
+export function readableDay(saved: unknown): string | undefined {
+  const match = typeof saved === 'string' ? planningValue.exec(saved) : null
+  if (!match) return undefined
+  const [, day = '', seconds, utc, zone] = match
+  if (!validISODate(day) || (utc && (!seconds || zone))) return undefined
+  if (zone) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    } catch {
+      return undefined
+    }
+  }
+  return day
+}
+
 export function formatDay(value: string): string {
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value)
   if (dateOnly && !validISODate(value)) return value

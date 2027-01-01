@@ -189,6 +189,13 @@ describe('IssueBoard columns', () => {
     expect(within(card).getByText('bug')).toBeTruthy()
   })
 
+  it('shows a card whose due date cannot be read', () => {
+    const metadata = { deadline_on: {} } as unknown as KataTaskSummary['metadata']
+    renderBoard({ issues: [task({ title: 'Unreadable due date', metadata }), doing] })
+    expect(cardButton('Unreadable due date')).toBeTruthy()
+    expect(cardButton('Write the parser')).toBeTruthy()
+  })
+
   it('says why a card needs attention', () => {
     const review = task({
       id: 5,

@@ -47,7 +47,7 @@
     type AttentionViewer,
   } from '../lib/kata/attention'
   import { localDateString } from '../lib/kata/dates'
-  import { closedReasonLabel } from '../lib/kata/view'
+  import { closedReasonLabel, deadlineDate } from '../lib/kata/view'
   import type { KataTaskCloseRequest, KataTaskSummary } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
   import type { UIIssueReference } from '../lib/api/generated'
@@ -864,10 +864,6 @@
     return `${count} ${count === 1 ? 'card' : 'cards'}`
   }
 
-  function deadlineOf(issue: KataTaskSummary): string | undefined {
-    return (issue.deadline_on_date ?? issue.metadata.deadline_on)?.slice(0, 10)
-  }
-
   function shortDate(value: string): string {
     const date = new Date(`${value}T00:00:00`)
     return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
@@ -992,7 +988,7 @@
                     !compact &&
                     (reasons.length > 1 ||
                       reasons.some((reason) => reason.text !== attentionGroupTitles[reason.kind]))}
-                  {@const deadline = deadlineOf(issue)}
+                  {@const deadline = deadlineDate(issue)}
                   {@const below = column.descendants.get(issue.uid)}
                   {@const foldable = canFoldColumn(column.id) && below !== undefined}
                   {@const isFolded = foldable && folded.has(issue.uid)}
