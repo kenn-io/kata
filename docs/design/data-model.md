@@ -317,6 +317,11 @@ Schema 77 changes only PostgreSQL's search function, which now indexes the
 beginning of a text that exceeds PostgreSQL's limit on search data. SQLite
 records the new version.
 
+Schema 78 adds `idx_events_project_events` for `project.%` lookups and indexes
+link-bearing event endpoints (`event_link_refs` in SQLite; `kata_event_link_uids`
+and `idx_events_link_uids` in PostgreSQL) so scoped federation apply scales with
+the batch instead of project or binding-group history.
+
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

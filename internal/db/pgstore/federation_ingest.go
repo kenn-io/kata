@@ -507,6 +507,7 @@ func (s *Store) IngestFederationEvents(
 				default:
 					if err := s.materializeFederatedProjectScopedTx(ctx, tx, params.ProjectID, federatedMaterializeOptions{
 						issueScope:        issueScope,
+						batchEventUIDs:    result.InsertedEventUIDs,
 						reconcileLinks:    linksAffected,
 						reconcileCron:     cronAffected,
 						acceptedEventUIDs: result.InsertedEventUIDs,

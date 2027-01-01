@@ -3,6 +3,7 @@ package feddb
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -162,9 +163,13 @@ func RepeatedImportClock(ctx context.Context, q federationHistoryQuery, issueUID
 // AcknowledgeSupersededFederationSnapshots. IssueUIDs holds the distinct
 // non-empty issue UIDs from the deleted rows unless FullScope is true (a
 // deleted row had no issue UID and requires a full project reconciliation).
+// LinkUIDs holds every distinct issue UID referenced by links inside the
+// deleted snapshots (including incoming parent children) so scoped link replay
+// can restore links that those snapshots previously displaced.
 type SupersededFederationSnapshotsResult struct {
 	Deleted   int64
 	IssueUIDs []string
+	LinkUIDs  []string
 	FullScope bool
 }
 
@@ -203,6 +208,7 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 	}
 	var out SupersededFederationSnapshotsResult
 	seen := map[string]struct{}{}
+	seenLinks := map[string]struct{}{}
 	for chunk := range slices.Chunk(eventUIDs, 500) {
 		slots, args := make([]string, len(chunk)), []any{projectID, originInstanceUID}
 		for i, uid := range chunk {
@@ -211,13 +217,14 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 		}
 		//nolint:gosec // G202: the concatenated SQL fragments contain no user data.
 		rows, err := tx.QueryContext(ctx, `DELETE FROM events WHERE project_id=$1 AND origin_instance_uid=$2
- AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`) RETURNING issue_uid`, args...)
+ AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`) RETURNING issue_uid, type, payload`, args...)
 		if err != nil {
 			return SupersededFederationSnapshotsResult{}, fmt.Errorf("drop superseded federation snapshots: %w", err)
 		}
 		for rows.Next() {
 			var issueUID sql.NullString
-			if err := rows.Scan(&issueUID); err != nil {
+			var eventType, payload string
+			if err := rows.Scan(&issueUID, &eventType, &payload); err != nil {
 				_ = rows.Close()
 				return SupersededFederationSnapshotsResult{}, fmt.Errorf("scan dropped superseded federation snapshot issue: %w", err)
 			}
@@ -231,6 +238,12 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 				seen[uid] = struct{}{}
 				out.IssueUIDs = append(out.IssueUIDs, uid)
 			}
+			for _, linkUID := range db.EventLinkEndpointUIDs(eventType, uid, jsontext.Value(payload)) {
+				if _, ok := seenLinks[linkUID]; !ok {
+					seenLinks[linkUID] = struct{}{}
+					out.LinkUIDs = append(out.LinkUIDs, linkUID)
+				}
+			}
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -242,6 +255,7 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 	}
 	if out.FullScope {
 		out.IssueUIDs = nil
+		out.LinkUIDs = nil
 	}
 	return out, nil
 }

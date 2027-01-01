@@ -96,10 +96,11 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				}
 			}
 			// Folding new ingress must not prune current rows whose replay source
-			// was compacted. Capture the root's existing native baseline first.
+			// was compacted. Capture the root's existing native baseline first,
+			// scoping the check to the batch's issues when the batch is issue-scoped.
 			if batch.Stream == db.RelayStreamEvent && pin.AuthorityUID == d.instanceUID && len(batch.Envelopes) > 0 {
-				var missing bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues i WHERE i.project_id=$1 AND NOT EXISTS(SELECT 1 FROM events e WHERE e.project_id=$1 AND e.issue_uid=i.uid AND e.type IN ('issue.created','issue.snapshot')))`, projectID).Scan(&missing); err != nil {
+				missing, err := relayRootMissingBaselineTx(ctx, tx, projectID, batch.Envelopes)
+				if err != nil {
 					return err
 				}
 				if missing {
@@ -429,11 +430,138 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	}
 	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
 		issueScope:        issueScope,
+		batchEventUIDs:    insertedEventUIDs,
 		reconcileLinks:    linksAffected,
 		reconcileCron:     cronAffected,
 		acceptedEventUIDs: insertedEventUIDs,
 		validator:         cronValidator,
 	})
+}
+
+func relayRootMissingBaselineTx(ctx context.Context, tx *sql.Tx, projectID int64, envelopes []db.RelayEnvelope) (bool, error) {
+	var checkUIDs []string
+	seenCheck := map[string]struct{}{}
+	addCheck := func(uid string) {
+		if uid == "" {
+			return
+		}
+		if _, ok := seenCheck[uid]; !ok {
+			seenCheck[uid] = struct{}{}
+			checkUIDs = append(checkUIDs, uid)
+		}
+	}
+	var fullScopeUIDs []string
+	seenFull := map[string]struct{}{}
+	full := false
+	for _, env := range envelopes {
+		source, err := db.DecodeRelaySourceEvent(env.Body)
+		if err != nil {
+			full = true
+			break
+		}
+		if db.EventRequiredFeatures(source.Type) == db.CronEventFeature {
+			continue
+		}
+		uid := db.EventIssueUID(source.IssueUID)
+		if uid == "" || strings.HasPrefix(source.Type, "project.") {
+			full = true
+			break
+		}
+		addCheck(uid)
+		for _, endpoint := range db.EventLinkEndpointUIDs(source.Type, uid, source.Payload) {
+			addCheck(endpoint)
+		}
+		switch source.Type {
+		case "issue.created", "issue.snapshot", "issue.moved", "issue.soft_deleted", "issue.restored":
+			if _, ok := seenFull[uid]; !ok {
+				seenFull[uid] = struct{}{}
+				fullScopeUIDs = append(fullScopeUIDs, uid)
+			}
+		}
+	}
+	var missing bool
+	if full {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues i WHERE i.project_id=$1 AND NOT EXISTS(SELECT 1 FROM events e WHERE e.project_id=$1 AND e.issue_uid=i.uid AND e.type IN ('issue.created','issue.snapshot')))`, projectID).Scan(&missing); err != nil {
+			return false, mapSQLError(err, nil)
+		}
+		return missing, nil
+	}
+	if len(checkUIDs) == 0 {
+		return false, nil
+	}
+	// Expand FullScope subjects via current links and chunked GIN link-ref
+	// probes so every issue whose links may be reconciled is checked for a
+	// retained baseline before folding.
+	if len(fullScopeUIDs) > 0 {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT l.from_issue_uid FROM links l WHERE l.to_issue_uid = ANY($1::text[])
+			UNION
+			SELECT l.to_issue_uid FROM links l WHERE l.from_issue_uid = ANY($1::text[])`,
+			fullScopeUIDs)
+		if err != nil {
+			return false, mapSQLError(err, nil)
+		}
+		for rows.Next() {
+			var peer string
+			if err := rows.Scan(&peer); err != nil {
+				_ = rows.Close()
+				return false, mapSQLError(err, nil)
+			}
+			addCheck(peer)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return false, mapSQLError(err, nil)
+		}
+		_ = rows.Close()
+
+		refRows, err := tx.QueryContext(ctx, `
+			WITH full_uids AS MATERIALIZED (
+				SELECT DISTINCT uid FROM unnest($1::text[]) AS t(uid) WHERE uid <> ''
+			)
+			SELECT DISTINCT unnest(e.link_uids)
+			  FROM full_uids f
+			  CROSS JOIN LATERAL (
+				SELECT kata_event_link_uids(e.type, e.issue_uid, e.payload) AS link_uids
+				  FROM events e
+				 WHERE e.type IN ('issue.linked','issue.unlinked','issue.links_changed','issue.created','issue.snapshot','issue.moved')
+				   AND cardinality(kata_event_link_uids(e.type, e.issue_uid, e.payload)) > 0
+				   AND kata_event_link_uids(e.type, e.issue_uid, e.payload) @> ARRAY[f.uid]
+			  ) e`,
+			fullScopeUIDs)
+		if err != nil {
+			return false, mapSQLError(err, nil)
+		}
+		for refRows.Next() {
+			var peer string
+			if err := refRows.Scan(&peer); err != nil {
+				_ = refRows.Close()
+				return false, mapSQLError(err, nil)
+			}
+			addCheck(peer)
+		}
+		if err := refRows.Err(); err != nil {
+			_ = refRows.Close()
+			return false, mapSQLError(err, nil)
+		}
+		_ = refRows.Close()
+	}
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			  FROM issues i
+			 WHERE i.project_id = $1
+			   AND i.uid = ANY($2::text[])
+			   AND NOT EXISTS(
+				SELECT 1 FROM events e
+				 WHERE e.issue_uid = i.uid
+				   AND e.project_id = $1
+				   AND e.type IN ('issue.created','issue.snapshot')
+			   )
+		)`, projectID, checkUIDs).Scan(&missing); err != nil {
+		return false, mapSQLError(err, nil)
+	}
+	return missing, nil
 }
 
 func validateRelaySourceSequence(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, sequence int64, sourceUID string) error {

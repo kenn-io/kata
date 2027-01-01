@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
@@ -71,6 +70,7 @@ func (d *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 			}
 			return d.materializeFederatedIssuesAfter(ctx, projectID, federatedMaterializeOptions{
 				issueScope:     materialization.issueScope,
+				batchEventUIDs: eventUIDs,
 				reconcileLinks: materialization.linksAffected,
 				reconcileCron:  materialization.cronAffected,
 			}, eventUIDs, nil)
@@ -279,24 +279,4 @@ func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sq
 	}
 	feddb.CommitFederationMoveResets(parent, resets.Resets)
 	return nil
-}
-
-// column is an internal SQL identifier; all issue identities are bound values.
-func scopedFederationRows(query string, projectID int64, column string, scope []string) (string, []any) {
-	args := []any{projectID}
-	if len(scope) > 0 {
-		if len(scope) <= federationIngestIssueScopeLimit {
-			//nolint:gosec // Only internal column names and generated placeholders enter the query.
-			query += " AND " + column + " IN (?" + strings.Repeat(",?", len(scope)-1) + ")"
-			for _, uid := range scope {
-				args = append(args, uid)
-			}
-		} else {
-			encoded, _ := json.Marshal(scope)
-			//nolint:gosec // Only internal column names enter the query; values are bound.
-			query += " AND " + column + " IN (SELECT value FROM json_each(?))"
-			args = append(args, string(encoded))
-		}
-	}
-	return query, args
 }

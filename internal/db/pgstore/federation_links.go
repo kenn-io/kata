@@ -424,18 +424,46 @@ func federationFoldEventsQueryScoped(projectID int64, eventTypes, issueScope []s
 ),
 in_history AS MATERIALIZED (
   SELECT s.uid FROM scope s
-  WHERE EXISTS(SELECT 1 FROM issues i WHERE i.uid = s.uid AND i.project_id = $1)
-     OR EXISTS(SELECT 1 FROM events h WHERE h.issue_uid = s.uid AND h.project_id = $1)
+  CROSS JOIN LATERAL (
+    SELECT i.project_id FROM issues i
+    WHERE i.uid = s.uid
+    LIMIT 1
+  ) hit
+  WHERE hit.project_id = $1
+  UNION
+  SELECT s.uid FROM scope s
+  CROSS JOIN LATERAL (
+    SELECT 1 FROM events h
+    WHERE h.issue_uid = s.uid AND h.project_id + 0 = $1
+    LIMIT 1
+  ) hit
 ),
 moved_uids AS MATERIALIZED (
   SELECT h.uid FROM in_history h
-  WHERE EXISTS(SELECT 1 FROM events m WHERE m.issue_uid = h.uid AND m.type = 'issue.moved')
+  CROSS JOIN LATERAL (
+    SELECT 1 FROM (
+      SELECT m.type FROM events m
+      WHERE m.issue_uid = h.uid
+      OFFSET 0
+    ) m
+    WHERE m.type = 'issue.moved'
+    LIMIT 1
+  ) hit
 ),
 reloc_resets AS MATERIALIZED (
   SELECT reset.issue_uid, reset.project_id AS reset_project_id, m.project_id AS snap_project_id,
          m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid, m.uid AS move_uid
   FROM in_history h
-  JOIN events reset ON reset.issue_uid = h.uid AND reset.type = 'sync.reset_required'
+  CROSS JOIN LATERAL (
+    SELECT reset.issue_uid, reset.project_id, reset.payload
+    FROM (
+      SELECT reset.issue_uid, reset.project_id, reset.payload, reset.type
+      FROM events reset
+      WHERE reset.issue_uid = h.uid
+      OFFSET 0
+    ) reset
+    WHERE reset.type = 'sync.reset_required'
+  ) reset
   JOIN events m ON m.uid = reset.payload::jsonb->>'move_event_uid' AND m.type = 'issue.snapshot'
   WHERE NOT EXISTS(SELECT 1 FROM moved_uids mu WHERE mu.uid = h.uid)
 )
@@ -450,17 +478,27 @@ FROM (
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid,
          e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
   FROM scope s
-  JOIN events e ON e.issue_uid = s.uid
+  CROSS JOIN LATERAL (
+    SELECT e.id, e.uid, e.origin_instance_uid, e.project_id, e.issue_uid,
+           e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+    FROM events e
+    WHERE e.issue_uid = s.uid AND e.project_id + 0 = $1 AND e.type NOT LIKE 'project.%'` + typeClause + `
+    OFFSET 0
+  ) e
   JOIN projects p ON p.id = e.project_id
-  WHERE e.project_id = $1 AND e.type NOT LIKE 'project.%'` + typeClause + `
   UNION ALL
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid,
          e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
   FROM in_history h
-  JOIN events e ON e.issue_uid = h.uid
+  CROSS JOIN LATERAL (
+    SELECT e.id, e.uid, e.origin_instance_uid, e.project_id, e.issue_uid,
+           e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+    FROM events e
+    WHERE e.issue_uid = h.uid AND e.project_id <> $1` + typeClause + `
+    OFFSET 0
+  ) e
   JOIN projects p ON p.id = e.project_id
-  WHERE e.project_id <> $1` + typeClause + `
-    AND (EXISTS(SELECT 1 FROM moved_uids mu WHERE mu.uid = e.issue_uid)
+  WHERE (EXISTS(SELECT 1 FROM moved_uids mu WHERE mu.uid = e.issue_uid)
       OR (EXISTS(SELECT 1 FROM reloc_resets rr WHERE rr.issue_uid = e.issue_uid AND (rr.snap_project_id = e.project_id OR rr.reset_project_id = e.project_id))
         AND NOT (e.type = 'issue.snapshot' AND EXISTS(SELECT 1 FROM reloc_resets rr
           WHERE rr.issue_uid = e.issue_uid AND rr.reset_project_id = e.project_id

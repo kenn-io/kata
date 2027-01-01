@@ -48,6 +48,7 @@ type federationMaterialization struct {
 	status          []federatedStatusIntentUpdate
 	binding         db.FederationBinding
 	linkProjects    []int64
+	linkPlan        *feddb.ScopedLinkPlan
 	links           db.FoldProjection
 	issueRows       map[string]federatedIssueRow
 	issueIDs        map[string]int64
@@ -264,8 +265,27 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		}
 	}
 	if linksAffected {
-		if err := m.foldLinks(ctx, tx, fresh, alreadyStored, nil); err != nil {
-			return federationMaterialization{}, err
+		if len(issueScope) > 0 {
+			var extraLinkScope []string
+			for _, uid := range issueScope {
+				if _, ok := m.projection.Issues[uid]; !ok {
+					extraLinkScope = append(extraLinkScope, uid)
+				}
+			}
+			plan := feddb.BuildScopedLinkPlan(issueScope, extraLinkScope, fresh, true)
+			if !plan.Empty() {
+				projectUID, err := projectUIDTx(ctx, tx, projectID)
+				if err != nil {
+					return federationMaterialization{}, err
+				}
+				if err := m.foldLinksScoped(ctx, tx, projectUID, fresh, alreadyStored, plan); err != nil {
+					return federationMaterialization{}, err
+				}
+			}
+		} else {
+			if err := m.foldLinks(ctx, tx, fresh, alreadyStored, nil); err != nil {
+				return federationMaterialization{}, err
+			}
 		}
 	}
 	if m.fullHistory {
@@ -316,6 +336,32 @@ func federationIssuesHeldElsewhere(ctx context.Context, tx *sql.Tx, projectID in
 		}
 	}
 	return false, nil
+}
+
+func (m *federationMaterialization) foldLinksScoped(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectUID string,
+	fresh []db.FoldEvent,
+	alreadyStored bool,
+	plan *feddb.ScopedLinkPlan,
+) error {
+	var err error
+	m.linkProjects, err = federationBindingGroupProjectIDs(ctx, tx, m.binding)
+	if err != nil {
+		return err
+	}
+	m.linkPlan = plan
+	m.links, err = foldScopedFederatedLinks(ctx, tx, scopedLinkFoldInput{
+		groupProjectIDs:   m.linkProjects,
+		plan:              plan,
+		fresh:             fresh,
+		alreadyStored:     alreadyStored,
+		overlayProjectUID: projectUID,
+		overlayIssues:     m.projection.Issues,
+		overlayScope:      m.issueScope,
+	})
+	return err
 }
 
 func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, fresh []db.FoldEvent, alreadyStored bool, raw *[]db.FoldEvent) error {
@@ -700,6 +746,9 @@ func canonicalFederatedLinkKey(key db.FoldLinkKey) db.FoldLinkKey {
 }
 
 func (m *federationMaterialization) prepareLinks(ctx context.Context, tx *sql.Tx, projectID int64, issueScope []string) error {
+	if m.linkPlan != nil {
+		return m.prepareLinksScoped(ctx, tx, projectID, issueScope)
+	}
 	ids, err := federationGroupIssueIDs(ctx, tx, m.linkProjects, projectID, m.issueIDs, issueScope, m.rowHasher)
 	if err != nil {
 		return err
@@ -741,4 +790,69 @@ func (m *federationMaterialization) prepareLinks(ctx context.Context, tx *sql.Tx
 		}
 	}
 	return validateFederatedParentGraph(graph)
+}
+
+func (m *federationMaterialization) prepareLinksScoped(ctx context.Context, tx *sql.Tx, projectID int64, issueScope []string) error {
+	endpointSet := map[string]struct{}{}
+	for key, state := range m.links.Links {
+		if !state.Present {
+			delete(m.links.Links, key)
+			continue
+		}
+		endpointSet[key.FromUID] = struct{}{}
+		endpointSet[key.ToUID] = struct{}{}
+	}
+	ids, err := federationGroupIssueIDsScoped(ctx, tx, m.linkProjects, projectID, m.issueIDs, issueScope, slices.Sorted(maps.Keys(endpointSet)))
+	if err != nil {
+		return err
+	}
+	for uid := range m.projection.Issues {
+		if _, ok := ids[uid]; !ok {
+			ids[uid] = 0
+		}
+	}
+	m.linkIDs = ids
+
+	var desiredKeys []db.FoldLinkKey
+	var newParentTargets, newParentChildren []string
+	for key := range m.links.Links {
+		_, from := ids[key.FromUID]
+		_, to := ids[key.ToUID]
+		if !from || !to {
+			delete(m.links.Links, key)
+			continue
+		}
+		desiredKeys = append(desiredKeys, key)
+		if key.Type == "parent" {
+			newParentChildren = append(newParentChildren, key.FromUID)
+			newParentTargets = append(newParentTargets, key.ToUID)
+		}
+	}
+
+	loaded, err := federatedScopedLinksAndNeighbors(ctx, tx, m.linkProjects, m.linkPlan, newParentTargets, newParentChildren)
+	if err != nil {
+		return err
+	}
+	if err := validateScopedFederatedParentGraphTx(ctx, tx, m.linkProjects, m.linkPlan, desiredKeys, loaded.existing, loaded.knownParents, loaded.knownChildren); err != nil {
+		return err
+	}
+
+	existing := loaded.existing
+	m.linkRows = existing
+	byUID := make(map[db.FoldLinkKey]db.FoldLinkKey, len(existing))
+	for key := range existing {
+		byUID[canonicalFederatedLinkKey(key)] = key
+	}
+	for key, state := range m.links.Links {
+		oldKey, ok := byUID[canonicalFederatedLinkKey(key)]
+		if !ok {
+			continue
+		}
+		row := existing[oldKey]
+		if row.author == nonEmptyAuthor(state.Author) && (state.CreatedAt == "" || db.SameFederatedTimestamp(row.createdAt, state.CreatedAt)) {
+			delete(existing, oldKey)
+			delete(m.links.Links, key)
+		}
+	}
+	return nil
 }
