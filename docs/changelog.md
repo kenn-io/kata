@@ -36,6 +36,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   sync stops until you retry or skip one. The hub doesn't need an update. On
   PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
   up. See [Quarantine](operations/federation.md#quarantine).
+- Restore a backup of a disconnected shared project with `--new-instance` on
+  PostgreSQL. The restore used to fail with `not found`.
+- Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
+  command. Repeat `--meta key=value` and `--unset key` to apply all changes
+  together. If any key fails validation, the issue stays unchanged.
 - Save a task or comment with a very long list of links when Kata uses
   PostgreSQL. About 10,500 links used to be refused with
   `postgres SQLSTATE 54000`, and one such task from a teammate's computer
@@ -44,11 +49,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   100,000 characters. Creating a task is also faster when it resembles a very long one.
   Run `kata storage postgres migrate` with Kata stopped and backed up. Sync that
   was stuck then continues by itself.
-- Restore a backup of a disconnected shared project with `--new-instance` on
-  PostgreSQL. The restore used to fail with `not found`.
-- Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
-  command. Repeat `--meta key=value` and `--unset key` to apply all changes
-  together. If any key fails validation, the issue stays unchanged.
 - Open Kata at a name such as `http://kata.localhost` on your own computer
   without entering the token. Put the name in `[web].local_hostnames` and
   `[web].public_origin`, and point a local nginx or port redirect at Kata. Anyone
