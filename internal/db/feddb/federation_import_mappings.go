@@ -736,6 +736,17 @@ func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID
 		}
 	}
 
+	// Wait to restore or expire sibling move handoffs until this project's own
+	// reset replay has completed, so destination-owned mappings are already in
+	// import_mappings when moved-mapping collision detection runs.
+	stillPending, err := metaKeyExists(ctx, tx, pendingKey)
+	if err != nil {
+		return fmt.Errorf("recheck pending federation import mappings: %w", err)
+	}
+	if stillPending {
+		return nil
+	}
+
 	moveAnyKey := federationImportMappingMoveAnyKey(projectUID)
 	hasMovePending, err := metaKeyExists(ctx, tx, moveAnyKey)
 	if err != nil {
@@ -1103,24 +1114,21 @@ func restoreProjectFederationImportMappings(ctx context.Context, tx *sql.Tx, pro
 			continue
 		}
 		// During intermediate replay pages, do not consume saved mappings for
-		// an issue row kept alive only by an unresolved pending claim request
-		// before its own replay event arrives: if the claim is rejected before
-		// that page arrives, the placeholder row cascades away and the saved
-		// mapping must still be in meta when the real issue replays.
+		// an issue row that has no replayed event in events yet (for example a
+		// claim-retained placeholder, including right after its last pending
+		// claim is rejected before materialization prunes the placeholder): the
+		// saved mapping must remain in meta until the issue's own event replays.
 		if !includeLabels {
 			placeholder, checked := claimPlaceholders[issueID]
 			if !checked {
 				if err := tx.QueryRowContext(ctx,
-					`SELECT EXISTS(
-						SELECT 1 FROM pending_claim_requests
-						 WHERE issue_id=$1 AND rejected_at IS NULL AND resolved_at IS NULL
-					) AND NOT EXISTS(
+					`SELECT NOT EXISTS(
 						SELECT 1 FROM events
-						 WHERE project_id=$2 AND issue_uid=$3
+						 WHERE project_id=$1 AND issue_uid=$2
 					)`,
-					issueID, targetProjectID, m.IssueUID,
+					targetProjectID, m.IssueUID,
 				).Scan(&placeholder); err != nil {
-					return fmt.Errorf("check claim-retained placeholder issue %d: %w", issueID, err)
+					return fmt.Errorf("check un-replayed placeholder issue %d: %w", issueID, err)
 				}
 				claimPlaceholders[issueID] = placeholder
 			}
@@ -1158,6 +1166,17 @@ func restoreMovedFederationImportMappings(ctx context.Context, tx *sql.Tx, proje
 		return fmt.Errorf("check move-pending federation import mappings: %w", err)
 	}
 	if !hasMovePending {
+		return nil
+	}
+	// If the destination project itself is mid-replay from its own reset, wait
+	// until its own saved mappings are restored before restoring moved mappings
+	// so a moved issue replayed ahead of an existing destination issue cannot
+	// steal its external ID.
+	dstPending, err := metaKeyExists(ctx, tx, federationImportMappingPendingKey(projectUID))
+	if err != nil {
+		return fmt.Errorf("check destination pending federation import mappings: %w", err)
+	}
+	if dstPending {
 		return nil
 	}
 	entries, err := movePendingEntries(ctx, tx, projectUID)

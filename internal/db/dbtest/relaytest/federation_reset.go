@@ -747,7 +747,7 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 
 	// Retain claimed issue across reset via an active pending claim request, while
 	// its import_mapping holds pending_event_uid referencing closeEv (which reset deletes).
-	_, err = store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+	claim1, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 		ProjectID: project.ID, IssueRef: claimed.UID,
 		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "alice", ClientKind: "cli"},
 		ClaimKind: "hard", Now: time.Now().UTC(),
@@ -858,10 +858,14 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 	// The older pull finishing with an empty page must NOT finalize the newer reset.
 	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(db.WithFederationPullToken(ctx, tokOld)), project.ID, 950))
 
-	// Rejecting the pending claim before claimed's replay page arrives deletes
-	// the placeholder issue row; saved mapping must still remain in meta.
-	require.NoError(t, store.RejectPendingClaim(ctx, claim2.RequestUID, "rejected mid-replay", time.Now().UTC()))
+	// Rejecting ALL pending claims (leaving zero open claims) before claimed's
+	// replay page arrives deletes the placeholder issue row on materialization;
+	// saved mapping must still remain in meta instead of being consumed first.
+	require.NoError(t, store.RejectPendingClaim(ctx, claim1.RequestUID, "rejected alice mid-replay", time.Now().UTC()))
+	require.NoError(t, store.RejectPendingClaim(ctx, claim2.RequestUID, "rejected bob mid-replay", time.Now().UTC()))
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	_, err = store.IssueByUID(ctx, claimed.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound, "placeholder must be pruned after last pending claim rejection")
 
 	// Page 2 finally replays claimed and tokNew finishes replay.
 	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &claimed.UID, createdEv.Type, createdEv.Actor, hub, 951, jsontext.Value(createdEv.Payload)))

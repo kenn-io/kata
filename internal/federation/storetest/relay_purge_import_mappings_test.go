@@ -493,5 +493,114 @@ func TestDirectSpokeMoveCollisionAndLeaveCleanup(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, afterLeave.Created)
 		})
+
+		t.Run(backend+"/both_reset_move_collision_keeps_destination_owner", func(t *testing.T) {
+			ctx := t.Context()
+			hub, spoke := nativeStore(t, backend), nativeStore(t, backend)
+			httpHub := nativeHTTP(t, hub)
+
+			srcHub, err := hub.CreateProject(ctx, "both-reset-src")
+			require.NoError(t, err)
+			srcHubBinding, err := hub.EnableProjectFederation(ctx, srcHub.ID, "admin")
+			require.NoError(t, err)
+			dstHub, err := hub.CreateProject(ctx, "both-reset-dst")
+			require.NoError(t, err)
+			dstHubBinding, err := hub.EnableProjectFederation(ctx, dstHub.ID, "admin")
+			require.NoError(t, err)
+
+			join := func(hubProj db.Project, hubBinding db.FederationBinding, localName string) (db.Project, db.FederationBinding, config.FederationCredential) {
+				t.Helper()
+				grant, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+					ProjectID: &hubProj.ID, SpokeInstanceUID: spoke.InstanceUID(), Capabilities: "pull,push", Actor: "member",
+				})
+				require.NoError(t, err)
+				local, err := spoke.CreateProjectWithUID(ctx, localName, hubProj.UID)
+				require.NoError(t, err)
+				b, err := spoke.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID: local.ID, Role: db.FederationRoleSpoke, HubURL: httpHub.URL,
+					HubProjectID: hubProj.ID, HubProjectUID: hubProj.UID,
+					ReplayHorizonEventID: hubBinding.ReplayHorizonEventID, Enabled: true, PushEnabled: true, Actor: "member",
+				})
+				require.NoError(t, err)
+				cred := config.FederationCredential{HubURL: httpHub.URL, HubProjectID: hubProj.ID, Token: grant.Token}
+				require.NoError(t, federation.SyncFederationOnce(ctx, spoke, b, cred))
+				return local, b, cred
+			}
+			srcLocal, srcBinding, srcCred := join(srcHub, srcHubBinding, "both-reset-src")
+			dstLocal, dstBinding, dstCred := join(dstHub, dstHubBinding, "both-reset-dst")
+
+			base := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+			_, _, err = spoke.ImportBatch(ctx, db.ImportBatchParams{
+				ProjectID: dstLocal.ID, Source: "beads", Actor: "member", SourceOwnsContent: true,
+				Items: []db.ImportItem{
+					{ExternalID: "shared-ext", Title: "Destination original", Author: "member", Status: "open", CreatedAt: base, UpdatedAt: base},
+					{ExternalID: "dst-purge", Title: "Purged in dst", Author: "member", Status: "open", CreatedAt: base, UpdatedAt: base},
+				},
+			})
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, dstBinding, dstCred))
+			dstOrigMap, err := spoke.ImportMappingBySource(ctx, dstLocal.ID, "beads", "issue", "shared-ext")
+			require.NoError(t, err)
+			dstOrigIssue, err := spoke.IssueByID(ctx, *dstOrigMap.IssueID)
+			require.NoError(t, err)
+			dstPurgeMap, err := spoke.ImportMappingBySource(ctx, dstLocal.ID, "beads", "issue", "dst-purge")
+			require.NoError(t, err)
+			dstPurgeIssue, err := spoke.IssueByID(ctx, *dstPurgeMap.IssueID)
+			require.NoError(t, err)
+
+			_, _, err = spoke.ImportBatch(ctx, db.ImportBatchParams{
+				ProjectID: srcLocal.ID, Source: "beads", Actor: "member", SourceOwnsContent: true,
+				Items: []db.ImportItem{
+					{ExternalID: "shared-ext", Title: "Source moved task", Author: "member", Status: "open", CreatedAt: base, UpdatedAt: base},
+					{ExternalID: "src-purge", Title: "Purged in src", Author: "member", Status: "open", CreatedAt: base, UpdatedAt: base},
+				},
+			})
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, srcBinding, srcCred))
+			srcMovedMap, err := spoke.ImportMappingBySource(ctx, srcLocal.ID, "beads", "issue", "shared-ext")
+			require.NoError(t, err)
+			srcMovedIssue, err := spoke.IssueByID(ctx, *srcMovedMap.IssueID)
+			require.NoError(t, err)
+			srcPurgeMap, err := spoke.ImportMappingBySource(ctx, srcLocal.ID, "beads", "issue", "src-purge")
+			require.NoError(t, err)
+			srcPurgeIssue, err := spoke.IssueByID(ctx, *srcPurgeMap.IssueID)
+			require.NoError(t, err)
+
+			// Move source issue to destination, then purge one issue in EACH project so both reset.
+			hubMoved, err := hub.IssueByUID(ctx, srcMovedIssue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+				IssueID: hubMoved.ID, FromProjectID: srcHub.ID, ToProjectID: dstHub.ID,
+				IfMatchRev: hubMoved.Revision, Actor: "admin",
+			})
+			require.NoError(t, err)
+			hubSrcPurge, err := hub.IssueByUID(ctx, srcPurgeIssue.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = hub.PurgeIssue(ctx, hubSrcPurge.ID, "admin", new("src purge"))
+			require.NoError(t, err)
+			hubDstPurge, err := hub.IssueByUID(ctx, dstPurgeIssue.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = hub.PurgeIssue(ctx, hubDstPurge.ID, "admin", new("dst purge"))
+			require.NoError(t, err)
+
+			// Source resets first and hands off shared-ext; destination then resets and replays.
+			srcBinding, err = spoke.FederationBindingByProject(ctx, srcLocal.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, srcBinding, srcCred))
+
+			dstBinding, err = spoke.FederationBindingByProject(ctx, dstLocal.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, spoke, dstBinding, dstCred)
+			require.Error(t, err)
+			var collisionErr *db.ProjectMergeImportMappingCollisionError
+			require.ErrorAs(t, err, &collisionErr)
+
+			// Original destination issue must STILL own shared-ext, not the moved issue.
+			gotOrig, err := spoke.IssueByUID(ctx, dstOrigIssue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			gotMap, err := spoke.ImportMappingBySource(ctx, dstLocal.ID, "beads", "issue", "shared-ext")
+			require.NoError(t, err)
+			require.Equal(t, gotOrig.ID, *gotMap.IssueID)
+		})
 	}
 }
