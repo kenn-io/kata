@@ -197,7 +197,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	// Installation may precede activation, or the upstream may have been
 	// restored to the previous epoch before it needed a reset.
 	if handshake.ResetEpoch > 0 && handshake.ResetEpoch < c.ResetEpoch {
-		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil || turn.remaining {
+		if err := syncRelayPreviousEpoch(ctx, store, project.UID, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil || turn.remaining {
 			return err
 		}
 		next := handshake.ResetEpoch + 1
@@ -538,16 +538,26 @@ func relayLostAcknowledgements(n int) error {
 }
 
 // Drain the previous namespace before activating a checkpoint after restore.
-func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, projectUID string, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
 	if err != nil {
 		return err
 	}
-	if len(quarantines) > 0 {
-		if quarantines[0].Direction == db.FederationQuarantineDirectionPull {
+	qStore, hasQStore := store.(db.RelayQuarantineStore)
+	for _, q := range quarantines {
+		if q.Direction == db.FederationQuarantineDirectionPull {
 			return db.ErrFederationPullQuarantined
 		}
-		return db.ErrFederationPushQuarantined
+		if !hasQStore {
+			return db.ErrFederationPushQuarantined
+		}
+		_, allHeld, hErr := qStore.HeldRelayPushEvents(ctx, projectUID, q.EventUIDs)
+		if hErr != nil {
+			return hErr
+		}
+		if !allHeld {
+			return db.ErrFederationPushQuarantined
+		}
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
