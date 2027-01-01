@@ -162,4 +162,20 @@ func TestSearchFindsLinkPartsWhenTitleExceedsLimit(t *testing.T) {
 		require.Len(t, hits, 1, query)
 		require.Equal(t, []string{"body"}, hits[0].MatchedIn, query)
 	}
+
+	// A body stored by its whole links doesn't match their parts, so only the
+	// comment does.
+	whole, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "links", Body: dbtest.LinkList(10_000), Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: whole.ID, Body: "see reference/00001", Author: "tester"})
+	require.NoError(t, err)
+	for _, query := range []string{"reference", "reference/00001"} {
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		got := map[string][]string{}
+		for _, hit := range hits {
+			got[hit.Issue.Title] = hit.MatchedIn
+		}
+		require.Equal(t, map[string][]string{"Investigate broken links": {"body"}, "links": {"comments"}}, got, query)
+	}
 }
