@@ -534,17 +534,38 @@ func relayRootMissingBaselineTx(ctx context.Context, tx *sql.Tx, projectID int64
 		_ = refRows.Close()
 	}
 	if err := tx.QueryRowContext(ctx, `
+		WITH base_uids(uid) AS MATERIALIZED (
+			SELECT DISTINCT uid FROM unnest($2::text[]) AS t(uid) WHERE uid <> ''
+		),
+		candidate_uids(uid) AS MATERIALIZED (
+			SELECT uid FROM base_uids
+			UNION
+			SELECT l.to_issue_uid
+			  FROM base_uids b
+			  CROSS JOIN LATERAL (
+				SELECT l.to_issue_uid
+				  FROM links l
+				 WHERE l.from_issue_uid = b.uid
+				   AND l.type = 'parent'
+				 OFFSET 0
+			  ) l
+		)
 		SELECT EXISTS(
 			SELECT 1
-			  FROM issues i
-			 WHERE i.project_id = $1
-			   AND i.uid = ANY($2::text[])
-			   AND NOT EXISTS(
+			  FROM candidate_uids c
+			  CROSS JOIN LATERAL (
+				SELECT i.uid
+				  FROM issues i
+				 WHERE i.uid = c.uid
+				   AND i.project_id = $1
+				 OFFSET 0
+			  ) i
+			 WHERE NOT EXISTS(
 				SELECT 1 FROM events e
 				 WHERE e.issue_uid = i.uid
 				   AND e.project_id = $1
 				   AND e.type IN ('issue.created','issue.snapshot')
-			   )
+			 )
 		)`, projectID, checkUIDs).Scan(&missing); err != nil {
 		return false, mapSQLError(err, nil)
 	}

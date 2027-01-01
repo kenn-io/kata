@@ -494,7 +494,7 @@ func relayRootMissingBaselineQuery(projectID int64, checkUIDs, fullScopeUIDs []s
 			  FROM full_scope f
 			  CROSS JOIN event_link_refs r ON r.issue_uid = f.uid
 		),
-		candidate_uids(uid) AS MATERIALIZED (
+		base_candidates(uid) AS MATERIALIZED (
 			SELECT uid FROM direct_scope
 			UNION
 			SELECT l.from_issue_uid FROM full_scope f CROSS JOIN links l INDEXED BY idx_links_to_uid ON l.to_issue_uid = f.uid
@@ -502,6 +502,11 @@ func relayRootMissingBaselineQuery(projectID int64, checkUIDs, fullScopeUIDs []s
 			SELECT l.to_issue_uid FROM full_scope f CROSS JOIN links l INDEXED BY idx_links_from_uid ON l.from_issue_uid = f.uid
 			UNION
 			SELECT r2.issue_uid FROM full_ref_events fe CROSS JOIN event_link_refs r2 INDEXED BY idx_event_link_refs_event ON r2.event_id = fe.event_id
+		),
+		candidate_uids(uid) AS MATERIALIZED (
+			SELECT uid FROM base_candidates
+			UNION
+			SELECT l.to_issue_uid FROM base_candidates b CROSS JOIN links l INDEXED BY idx_links_from_uid ON l.from_issue_uid = b.uid WHERE l.type = 'parent'
 		)
 		SELECT EXISTS(
 			SELECT 1

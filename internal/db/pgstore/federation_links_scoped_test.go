@@ -637,6 +637,87 @@ func TestPGScopedLinkReplayEdgeCases(t *testing.T) {
 		require.Equal(t, qIssue.UID, parentAfter.ToIssueUID)
 	})
 
+	t.Run("compacted relay root preserves child parent when only parent Q lost baseline", func(t *testing.T) {
+		for _, mode := range []string{"unlink", "soft_deleted"} {
+			t.Run(mode, func(t *testing.T) {
+				store, _ := openConformanceStore(t)
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				project, err := store.CreateProject(ctx, "pg-relay-qcompact-"+mode)
+				require.NoError(t, err)
+				_, err = store.EnableProjectFederation(ctx, project.ID, "tester")
+				require.NoError(t, err)
+				qIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Q", Author: "tester"})
+				require.NoError(t, err)
+				cIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "C", Author: "tester"})
+				require.NoError(t, err)
+				_, _, err = store.CreateLinkAndEvent(ctx,
+					db.CreateLinkParams{FromIssueID: cIssue.ID, ToIssueID: qIssue.ID, Type: "parent", Author: "tester"},
+					db.LinkEventParams{EventType: "issue.linked", EventIssueID: cIssue.ID, FromUID: cIssue.UID, FromShortID: cIssue.ShortID, ToUID: qIssue.UID, ToShortID: qIssue.ShortID, Actor: "tester"})
+				require.NoError(t, err)
+				pIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "P", Author: "tester"})
+				require.NoError(t, err)
+
+				// Remove Q's baseline and the C -> Q link event while C and P retain their issue.created baselines.
+				_, err = store.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND issue_uid=$2`, project.ID, qIssue.UID)
+				require.NoError(t, err)
+				_, err = store.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND issue_uid=$2 AND type='issue.linked'`, project.ID, cIssue.UID)
+				require.NoError(t, err)
+
+				public, private, err := ed25519.GenerateKey(nil)
+				require.NoError(t, err)
+				require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+				//nolint:gosec // Deterministic test fixture token.
+				parentTok, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "pg-relay-qcompact-parent-" + mode, Actor: "tester", AdminActor: "admin"})
+				require.NoError(t, err)
+				peer, err := katauid.New()
+				require.NoError(t, err)
+				//nolint:gosec // Deterministic test fixture token.
+				grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parentTok.ID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion, Token: "pg-relay-qcompact-peer-" + mode})
+				require.NoError(t, err)
+
+				var incoming db.RemoteEvent
+				if mode == "unlink" {
+					incoming = pgScopedRemoteEvent(t, project, peer, pIssue.UID, "issue.unlinked",
+						fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"link_from_uid":%q,"link_to_uid":%q,"type":"parent"}`, pIssue.UID, cIssue.UID, pIssue.UID, cIssue.UID, pIssue.UID),
+						9_000_000_000_700)
+				} else {
+					refEv := pgScopedRemoteEvent(t, project, store.InstanceUID(), pIssue.UID, "issue.unlinked",
+						fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"link_from_uid":%q,"link_to_uid":%q,"type":"parent"}`, pIssue.UID, cIssue.UID, pIssue.UID, cIssue.UID, pIssue.UID),
+						100)
+					_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,created_at,content_hash)
+ VALUES($1,$2,$3,$4,$5,'issue.unlinked','tester',$6,100,0,$7,$8)`,
+						refEv.EventUID, refEv.OriginInstanceUID, project.ID, project.Name, pIssue.UID,
+						string(refEv.Payload), refEv.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"), refEv.ContentHash)
+					require.NoError(t, err)
+					incoming = pgScopedRemoteEvent(t, project, peer, pIssue.UID, "issue.soft_deleted",
+						fmt.Sprintf(`{"issue_uid":%q,"deleted_at":"2026-05-23T12:00:00.000Z"}`, pIssue.UID),
+						9_000_000_000_700)
+				}
+				body, err := db.EncodeRelaySourceEvent(incoming)
+				require.NoError(t, err)
+				env, err := db.SealRelayEnvelope(db.RelayEnvelope{
+					Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID,
+					ProjectUID: project.UID, AuthorityUID: store.InstanceUID(),
+					SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(),
+					Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 1,
+					Stream: db.RelayStreamEvent, Path: []string{peer},
+					SourceUID: incoming.EventUID, SourceHash: incoming.ContentHash, Body: body,
+				})
+				require.NoError(t, err)
+
+				writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "tester")
+				_, err = store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, db.RelayBatch{
+					Stream: db.RelayStreamEvent, After: 0, Envelopes: []db.RelayEnvelope{env},
+				})
+				require.NoError(t, err)
+
+				parentAfter, err := store.ParentOf(ctx, cIssue.ID)
+				require.NoError(t, err, "C -> Q must be preserved when Q lost baseline while C and P retained theirs")
+				require.Equal(t, qIssue.UID, parentAfter.ToIssueUID)
+			})
+		}
+	})
+
 	t.Run("move and parent rotation in one pull page avoids false cycle", func(t *testing.T) {
 		setupMoveRotation := func(t *testing.T, wUID, wShort string) (*pgstore.Store, db.Project, db.Project, db.Issue, db.Issue, db.Issue, []string) {
 			t.Helper()
