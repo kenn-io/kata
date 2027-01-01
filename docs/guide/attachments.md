@@ -69,14 +69,19 @@ Setup then performs these steps:
    with its API key. If Docbank is not running, setup starts it with
    `docbank daemon start`, so `docbank` must be on `PATH`. Nothing starts
    before you approve.
-3. Adds `[docbank]` with `local = true` and `folder` to
-   `<KATA_HOME>/config.toml` and restarts running daemons.
+3. Adds `[docbank]` with `local = true`, `home` (the resolved physical vault
+   directory), and `folder` to `<KATA_HOME>/config.toml`, restarts running
+   daemons, and verifies that a running daemon uses that vault.
 
 Setup does not edit Docbank's config or store a key.
 
-Setup reads `DOCBANK_HOME` from its own shell, while the daemon reads it from
-its own environment, so the two must match. A daemon restart keeps the daemon's
-environment.
+Because setup saves `home` in `[docbank]`, the daemon stays pinned to that
+vault across restarts and reboots even when `DOCBANK_HOME` is unset or differs
+in the daemon's environment (unless a `url` or `KATA_DOCBANK_URL` overrides
+local mode). If `config.toml` already has an unpinned `local = true` section or
+a different `home`, or if a running daemon reports a different vault or cannot
+be verified, setup stops with an error instead of confirming the wrong vault.
+`kata doctor` also reports the local vault path.
 
 For a Docbank on another host, or a local one whose port and key you already
 fixed in its config (loopback `http://127.0.0.1:<port>` is allowed), run:
@@ -117,14 +122,15 @@ files, then restart the daemon:
 local = true
 ```
 
-When `local = true`, the daemon reads the running Docbank's current address and
-API key on every request, so a Docbank restart, reboot, or self-update needs no
-Kata change. Kata uses the Docbank in `DOCBANK_HOME` from the daemon's
-environment, or `~/.docbank` when unset. Either way, that is the same vault the
-`docbank` CLI uses for the same user. When no Docbank is running, the daemon
-runs `docbank daemon start`, so `docbank` must be on the daemon's `PATH`.
-`local` requires Docbank 0.16.0 or later, which can prove it holds its key
-before Kata sends it.
+When `local = true` and no `url` or `KATA_DOCBANK_URL` is set, the daemon reads
+the running Docbank's current address and API key on every request, so a
+Docbank restart, reboot, or self-update needs no Kata change. When `home` is
+set in `[docbank]`, Kata always uses that vault directory and ignores
+`DOCBANK_HOME`. When `home` is omitted, Kata uses `DOCBANK_HOME` from the
+daemon's environment, or `~/.docbank` when unset. When no Docbank is running,
+the daemon runs `docbank daemon start` in the selected home, so `docbank` must
+be on the daemon's `PATH`. `local` requires Docbank 0.16.0 or later, which can
+prove it holds its key before Kata sends it.
 
 See [Docbank attachments](../reference/configuration.md#docbank-attachments)
 for how `local` combines with `url`, key settings, and `folder`.
