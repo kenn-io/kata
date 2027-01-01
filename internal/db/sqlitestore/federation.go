@@ -1254,7 +1254,7 @@ func (d *Store) insertFederationBaselineEventsTx(
 	if feddb.RelayStateCapture(ctx) {
 		omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID)
 	} else {
-		issueClocks, err = feddb.BaselineIssueClocks(ctx, tx, project.ID, issues)
+		issueClocks, err = feddb.BaselineIssueClocks(ctx, tx, project.ID, d.instanceUID, issues)
 	}
 	if err != nil {
 		return db.Event{}, err

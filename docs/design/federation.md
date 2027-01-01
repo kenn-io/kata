@@ -482,10 +482,10 @@ When a hub purge removes replay history, it records a reset boundary in
 state. Each `issue.snapshot` in it takes the HLC of the issue's newest change, so
 older edits fold under it and newer offline edits fold over it. A snapshot stays
 one unit: it replaces every scalar field and the metadata of edits it is newer
-than. It carries the hub's origin, not that of the change it is dated at. If two
-spokes change the same field at the same HLC, the spoke whose change lost can
-show a different value than the hub until that field changes again. A spoke whose
-pull cursor is below that boundary receives `reset_required` and re-bootstrap
+than. It carries the hub's origin, which breaks ties between equal HLCs. When
+another spoke with a higher origin made the newest change, the snapshot is dated
+one counter later, so the hub and its spokes still resolve such ties alike. A
+spoke whose pull cursor is below that boundary receives `reset_required` and re-bootstrap
 from the current federation horizon. A push-enabled spoke refuses to reset while
 it has unaccepted local-origin events or an active quarantine.
 `kata federation status` reports these reset blockers.
