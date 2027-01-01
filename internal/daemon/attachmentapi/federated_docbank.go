@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/projectscope"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -153,7 +154,11 @@ func docbankForwardRequest(ctx context.Context, cfg httpd.Config, binding db.Fed
 		}
 	}
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
-	if err := claimapi.AddClaimForwardProjectScope(ctx, req); err != nil {
+	if strings.HasSuffix(suffix, "/links") {
+		if err := addDocbankLinkForwardProjectScope(ctx, req); err != nil {
+			return nil, err
+		}
+	} else if err := claimapi.AddClaimForwardProjectScope(ctx, req); err != nil {
 		return nil, err
 	}
 	resp, err := remote.Client.Do(req) //nolint:gosec // G704: destination and credential are pinned to the project's configured upstream origin.
@@ -364,6 +369,26 @@ func forwardDocbankDescriptor(ctx context.Context, cfg httpd.Config, project db.
 		return metadata.Attachment{}, httpd.AttachmentError(409, "attachment_origin_mismatch")
 	}
 	return attachment, nil
+}
+
+func addDocbankLinkForwardProjectScope(ctx context.Context, req *http.Request) error {
+	// For attachment links, this hop already verified full-vault visibility for
+	// the caller. Forward only an explicit X-Kata-Project-Scope limit, not the
+	// hop's per-project federation or local-catalog projection, so multi-project
+	// hubs do not mistake a relay or partial spoke for a narrowed caller.
+	decision, _ := ctx.Value(httpd.ProjectAccessContextKey{}).(*httpd.ProjectAccessDecision)
+	if decision == nil || decision.FixedUIDs == nil {
+		return nil
+	}
+	if len(decision.FixedUIDs) == 0 {
+		return httpd.ProjectAccessDenied()
+	}
+	limit, err := json.Marshal(decision.FixedUIDs)
+	if err != nil {
+		return err
+	}
+	req.Header.Add(projectscope.Header, string(limit))
+	return nil
 }
 
 func exposedDocbankNode(cfg httpd.Config, node docbank.Node) error {

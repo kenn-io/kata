@@ -426,7 +426,155 @@ func TestFederatedDocbankLinkRefusesEnrollmentActorHiddenFromProject(t *testing.
 	daemontest.AssertAPIError(t, code, respBody, http.StatusForbidden, "docbank_link_forbidden")
 	require.Empty(t, f.Requests(), "refused federated link must not contact Docbank")
 
-	// Bob sees every project, so his relay enrollment can link files under the exposed folder.
+	// A forwarded X-Kata-Project-Scope that hides a hub project is also refused,
+	// even when the enrollment actor itself sees every project.
+	narrowScopeHeaders := map[string]string{
+		db.EventFeaturesHeader:               db.SupportedEventFeatures,
+		daemontest.RequestProjectScopeHeader: fmt.Sprintf(`[%q]`, openProj.UID),
+	}
+	code, respBody = doBearerJSON(t, env, bobRelayToken, http.MethodPost, endpoint, `{"node_id":77}`, narrowScopeHeaders)
+	daemontest.AssertAPIError(t, code, respBody, http.StatusForbidden, "docbank_link_forbidden")
+	require.Empty(t, f.Requests(), "narrow forwarded project scope must refuse before contacting Docbank")
+
+	// A forwarded X-Kata-Project-Scope covering every hub project (as
+	// AddClaimForwardProjectScope tags ordinary non-owner spoke callers) stays allowed.
+	fullScopeHeaders := map[string]string{
+		db.EventFeaturesHeader:               db.SupportedEventFeatures,
+		daemontest.RequestProjectScopeHeader: fmt.Sprintf(`[%q,%q]`, openProj.UID, hrProj.UID),
+	}
+	code, respBody = doBearerJSON(t, env, bobRelayToken, http.MethodPost, endpoint, `{"node_id":77}`, fullScopeHeaders)
+	require.Equal(t, http.StatusOK, code, string(respBody))
+
+	// Bob sees every project without a narrowing header, so his relay enrollment can link files under the exposed folder.
 	code, respBody = doBearerJSON(t, env, bobRelayToken, http.MethodPost, endpoint, `{"node_id":77}`, fedHeaders)
+	require.Equal(t, http.StatusOK, code, string(respBody))
+
+	// Concurrent revocation of Bob's hr-team membership during the Docbank lookup
+	// must be caught before returning the descriptor.
+	lookupStarted := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	f.BeforeResponse = func(method, path string) {
+		if method == http.MethodGet && path == "/api/v1/nodes/77" {
+			close(lookupStarted)
+			<-release
+		}
+	}
+	defer releaseOnce.Do(func() { close(release) })
+
+	type result struct {
+		status int
+		body   []byte
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, env.URL+endpoint, strings.NewReader(`{"node_id":77}`))
+		if reqErr != nil {
+			done <- result{err: reqErr}
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+bobRelayToken)
+		req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
+		resp, doErr := env.HTTP.Do(req)
+		if doErr != nil {
+			done <- result{err: doErr}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, readErr := io.ReadAll(resp.Body)
+		done <- result{status: resp.StatusCode, body: body, err: readErr}
+	}()
+
+	select {
+	case <-lookupStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("federated link request did not reach Docbank lookup")
+	}
+
+	_, err = env.DB.SetTeamMembership(ctx, hrTeam.UID, "bob", false, db.BootstrapActor)
+	require.NoError(t, err)
+	releaseOnce.Do(func() { close(release) })
+
+	got := <-done
+	require.NoError(t, got.err)
+	daemontest.AssertAPIError(t, got.status, got.body, http.StatusForbidden, "docbank_link_forbidden")
+}
+
+func TestRestrictedCallerCannotForgeAttachmentViaRecurrence(t *testing.T) {
+	env, _ := authAttachmentEnv(t)
+	ctx := t.Context()
+
+	openProj, err := env.DB.CreateProject(ctx, "open")
+	require.NoError(t, err)
+	hrProj, err := env.DB.CreateProject(ctx, "hr")
+	require.NoError(t, err)
+
+	hrTeam, _, err := env.DB.CreateTeam(ctx, "hr-team", db.BootstrapActor)
+	require.NoError(t, err)
+	_, err = env.DB.SetTeamMembership(ctx, hrTeam.UID, "bob", true, db.BootstrapActor)
+	require.NoError(t, err)
+	policy, err := env.DB.ProjectAccessPolicy(ctx, hrProj.UID)
+	require.NoError(t, err)
+	policy.Visibility = "teams"
+	policy.TeamUIDs = []string{hrTeam.UID}
+	_, _, err = env.DB.SetProjectAccessPolicy(ctx, policy, db.BootstrapActor)
+	require.NoError(t, err)
+
+	//nolint:gosec // G101: synthetic fixture tokens for isolated test.
+	const aliceToken, bobToken = "alice-recurrence-token", "bob-recurrence-token"
+	_, _, err = env.DB.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: aliceToken, Actor: "alice", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: bobToken, Actor: "bob", AdminActor: db.BootstrapActor})
+	require.NoError(t, err)
+
+	forgedAttachment := fmt.Sprintf(`{"attachment.forged":{"name":"secret.txt","media_type":"text/plain","size":9,"docbank_version":%q}}`, daemontest.LinkVersion)
+	recurrencesEndpoint := fmt.Sprintf("/api/v1/projects/%d/recurrences", openProj.ID)
+
+	createBody := func(meta string) string {
+		return fmt.Sprintf(`{"rrule":"FREQ=DAILY","dtstart":"2026-01-01","timezone":"UTC","template":{"title":"Repeating","metadata":%s}}`, meta)
+	}
+
+	// Alice cannot create a recurrence carrying a non-null attachment.* template key.
+	code, respBody := doBearerJSON(t, env, aliceToken, http.MethodPost, recurrencesEndpoint, createBody(forgedAttachment), nil)
+	daemontest.AssertAPIError(t, code, respBody, http.StatusForbidden, "docbank_link_forbidden")
+
+	// Alice can still create a recurrence with ordinary metadata.
+	code, respBody = doBearerJSON(t, env, aliceToken, http.MethodPost, recurrencesEndpoint, createBody(`{"work.tag":"daily"}`), nil)
+	require.Equal(t, http.StatusCreated, code, string(respBody))
+	var created struct {
+		Recurrence struct {
+			UID      string `json:"uid"`
+			Revision int64  `json:"revision"`
+		} `json:"recurrence"`
+	}
+	require.NoError(t, json.Unmarshal(respBody, &created))
+	patchEndpoint := recurrencesEndpoint + "/" + created.Recurrence.UID
+	ifMatch := map[string]string{"If-Match": fmt.Sprintf(`"rev-%d"`, created.Recurrence.Revision)}
+
+	// Alice cannot patch a recurrence template to add an attachment.* reference.
+	code, respBody = doBearerJSON(t, env, aliceToken, http.MethodPatch, patchEndpoint,
+		fmt.Sprintf(`{"template":{"metadata":%s}}`, forgedAttachment), ifMatch)
+	daemontest.AssertAPIError(t, code, respBody, http.StatusForbidden, "docbank_link_forbidden")
+
+	// Bob narrowed by X-Kata-Project-Scope is also refused on create and patch.
+	scopeHeaders := map[string]string{
+		daemontest.RequestProjectScopeHeader: fmt.Sprintf(`[%q]`, openProj.UID),
+	}
+	code, respBody = doBearerJSON(t, env, bobToken, http.MethodPost, recurrencesEndpoint, createBody(forgedAttachment), scopeHeaders)
+	daemontest.AssertAPIError(t, code, respBody, http.StatusForbidden, "docbank_link_forbidden")
+
+	scopePatchHeaders := map[string]string{
+		"If-Match":                           fmt.Sprintf(`"rev-%d"`, created.Recurrence.Revision),
+		daemontest.RequestProjectScopeHeader: fmt.Sprintf(`[%q]`, openProj.UID),
+	}
+	code, respBody = doBearerJSON(t, env, bobToken, http.MethodPatch, patchEndpoint,
+		fmt.Sprintf(`{"template":{"metadata":%s}}`, forgedAttachment), scopePatchHeaders)
+	daemontest.AssertAPIError(t, code, respBody, http.StatusForbidden, "docbank_link_forbidden")
+
+	// Full-access Bob can create and patch recurrence templates with attachment.* metadata.
+	code, respBody = doBearerJSON(t, env, bobToken, http.MethodPatch, patchEndpoint,
+		fmt.Sprintf(`{"template":{"metadata":%s}}`, forgedAttachment), ifMatch)
 	require.Equal(t, http.StatusOK, code, string(respBody))
 }

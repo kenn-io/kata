@@ -90,3 +90,18 @@ func HasNonNullAttachmentKey(values map[string]jsontext.Value) bool {
 	}
 	return false
 }
+
+// HasNonNullAttachmentKeyJSON reports whether a JSON metadata object sets any
+// attachment.* key to a non-null value. Invalid JSON or non-object values
+// return false so the caller's normal schema validation rejects them as 400.
+func HasNonNullAttachmentKeyJSON(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var values map[string]jsontext.Value
+	if json.Unmarshal(trimmed, &values) != nil {
+		return false
+	}
+	return HasNonNullAttachmentKey(values)
+}

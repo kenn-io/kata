@@ -636,3 +636,48 @@ func AuthorizeActorAllProjects(ctx context.Context, store db.Storage, actor stri
 	}
 	return nil
 }
+
+// AuthorizeFederatedDocbankLink checks whether a federated attachment link
+// request may resolve files from the daemon's Docbank vault. Both the
+// enrollment actor and any forwarded X-Kata-Project-Scope limit must cover
+// every non-system project (active or archived) on this daemon, while still
+// permitting ordinary non-owner spoke callers whose forwarded scope includes
+// every hub project.
+func AuthorizeFederatedDocbankLink(ctx context.Context, store db.Storage, actor string) error {
+	if err := AuthorizeActorAllProjects(ctx, store, actor); err != nil {
+		return err
+	}
+	if store == nil {
+		return nil
+	}
+	decision, _ := ctx.Value(ProjectAccessContextKey{}).(*ProjectAccessDecision)
+	if decision == nil || decision.FixedUIDs == nil {
+		return nil
+	}
+	projects, err := store.ListProjectsIncludingArchived(db.WithAuthorizedProjects(ctx, nil))
+	if err != nil {
+		return InternalAPIError(err)
+	}
+	for _, project := range projects {
+		if !slices.Contains(decision.FixedUIDs, project.UID) {
+			return DocbankLinkForbiddenError()
+		}
+	}
+	return nil
+}
+
+// FederatedDocbankLinkTransactionFence returns a transaction fence that
+// rechecks under the project-access lock that actor still has access to every
+// non-system project on this daemon.
+func FederatedDocbankLinkTransactionFence(store db.Storage, actor string) db.TransactionFence {
+	if store == nil {
+		return nil
+	}
+	return func(fenceCtx context.Context, tx db.Transaction) error {
+		err := store.AllProjectsAccessTransactionFence(actor)(fenceCtx, tx)
+		if errors.Is(err, db.ErrNotFound) {
+			return DocbankLinkForbiddenError()
+		}
+		return err
+	}
+}

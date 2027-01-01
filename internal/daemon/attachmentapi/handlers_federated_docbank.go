@@ -116,7 +116,7 @@ func registerFederatedDocbankHandlers(h huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if err := httpd.AuthorizeActorAllProjects(ctx, cfg.DB, fed.Actor); err != nil {
+		if err := httpd.AuthorizeFederatedDocbankLink(ctx, cfg.DB, fed.Actor); err != nil {
 			return nil, err
 		}
 		principal := db.ClaimPrincipal{HolderInstanceUID: fed.SpokeInstanceUID, Holder: fed.Actor}
@@ -147,10 +147,14 @@ func registerFederatedDocbankHandlers(h huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if err := httpd.AuthorizeActorAllProjects(ctx, cfg.DB, fed.Actor); err != nil {
+		if err := httpd.AuthorizeFederatedDocbankLink(ctx, cfg.DB, fed.Actor); err != nil {
 			return nil, err
 		}
-		if _, err := docbankServiceIssue(db.WithAdditionalTransactionFence(ctx, authorization.TransactionFence), cfg, project, issue.UID, principal); err != nil {
+		fencedCtx := db.WithAdditionalTransactionFence(ctx, authorization.TransactionFence)
+		if fence := httpd.FederatedDocbankLinkTransactionFence(cfg.DB, fed.Actor); fence != nil {
+			fencedCtx = db.WithAdditionalTransactionFence(fencedCtx, fence)
+		}
+		if _, err := docbankServiceIssue(fencedCtx, cfg, project, issue.UID, principal); err != nil {
 			return nil, err
 		}
 		return &api.DocbankDescriptorResponse{Body: api.DocbankDescriptor{ProjectUID: project.UID, Attachment: descriptor}}, nil
