@@ -825,4 +825,58 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 		labelNames = append(labelNames, l.Label)
 	}
 	require.Contains(t, labelNames, "removed-on-hub", "manually re-added label on claim-retained issue must not be deleted by Beads import")
+
+	// Overlapping pull started before a reset must not finalize the newer reset,
+	// and rejecting a pending claim before the issue's replay page arrives must
+	// not lose the surviving issue's saved import mapping.
+	other, otherEv, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Replayed on first page", Author: "alice",
+	})
+	require.NoError(t, err)
+	claim2, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+		ProjectID: project.ID, IssueRef: claimed.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "bob", ClientKind: "cli"},
+		ClaimKind: "hard", Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+
+	// Start an earlier pull with tokOld before the reset occurs.
+	tokOld := "pull-before-reset"
+	require.NoError(t, store.RecordFederationSyncPullStarted(db.WithFederationPullToken(ctx, tokOld), project.ID, time.Now().UTC()))
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 2, 0))
+
+	// A newer pull starts after the reset, arming tokNew.
+	tokNew := "pull-after-reset"
+	require.NoError(t, store.RecordFederationSyncPullStarted(db.WithFederationPullToken(ctx, tokNew), project.ID, time.Now().UTC()))
+
+	// Page 1 replays only other (not claimed yet), while claimed is still a
+	// claim-retained placeholder.
+	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &other.UID, otherEv.Type, otherEv.Actor, hub, 950, jsontext.Value(otherEv.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+
+	// The older pull finishing with an empty page must NOT finalize the newer reset.
+	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(db.WithFederationPullToken(ctx, tokOld)), project.ID, 950))
+
+	// Rejecting the pending claim before claimed's replay page arrives deletes
+	// the placeholder issue row; saved mapping must still remain in meta.
+	require.NoError(t, store.RejectPendingClaim(ctx, claim2.RequestUID, "rejected mid-replay", time.Now().UTC()))
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+
+	// Page 2 finally replays claimed and tokNew finishes replay.
+	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &claimed.UID, createdEv.Type, createdEv.Actor, hub, 951, jsontext.Value(createdEv.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(db.WithFederationPullToken(ctx, tokNew)), project.ID, 951))
+
+	// Reimporting claimed-99 must match the restored mapping with zero duplicates.
+	afterReject, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
+		ProjectID: project.ID, Source: "beads", Actor: "importer", SourceOwnsContent: true,
+		Items: []db.ImportItem{
+			{ExternalID: "claimed-99", Title: "Claimed synced task", Author: "alice", Status: "open", CreatedAt: base, UpdatedAt: base.Add(2 * time.Minute)},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, afterReject.Created)
+	require.Equal(t, 1, afterReject.Updated+afterReject.Unchanged)
 }

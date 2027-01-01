@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
+	"go.kenn.io/kata/internal/uid"
 )
 
 const (
@@ -326,6 +327,7 @@ type heldAnswer struct {
 	cursor int64
 	target string
 	at     time.Time
+	token  string
 }
 
 // watch holds polls for one binding until ctx ends. Errors and refusals back
@@ -437,7 +439,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 		target := client.heldPollTarget(credential.HubProjectID)
 		if answered != nil {
 			if answered.cursor == cursor && answered.target == target {
-				p.recordHeldAnswer(ctx, projectID, answered.at)
+				p.recordHeldAnswer(ctx, projectID, answered.at, answered.token)
 			}
 			answered = nil
 		}
@@ -454,6 +456,14 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			return
 		}
 		release()
+		heldToken, _ := uid.New()
+		if heldToken != "" {
+			if moveStore, ok := p.store.(db.FederationImportMappingMoveStore); ok {
+				if err := moveStore.ArmFederationImportMappingPendingPull(ctx, projectID, heldToken); err != nil {
+					p.report(fmt.Errorf("arm held federation poll for project %d: %w", projectID, err))
+				}
+			}
+		}
 		// Interval passes skip this binding's pull while the poll is out at
 		// this target. A hub that cannot hold it answers at once, which ends
 		// the skip unless a quiet watch answer covers the next interval.
@@ -606,7 +616,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			supported = advertised
 			backoff = p.interval
 			checkedAt := p.now()
-			answered = &heldAnswer{cursor: cursor, target: target, at: checkedAt.UTC()}
+			answered = &heldAnswer{cursor: cursor, target: target, at: checkedAt.UTC(), token: heldToken}
 			grace := min(max(p.interval/2, 500*time.Millisecond), 5*time.Second)
 			p.finishHeldQuiet(poll, cursor, target, checkedAt.Add(held.sleep+grace))
 			if !sleepContext(ctx, held.sleep) {
@@ -620,7 +630,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			// double-poll the same cursor, and retry holding less often with jitter.
 			supported = 0
 			checkedAt := p.now()
-			answered = &heldAnswer{cursor: cursor, target: target, at: checkedAt.UTC()}
+			answered = &heldAnswer{cursor: cursor, target: target, at: checkedAt.UTC(), token: heldToken}
 			p.finishHeldQuiet(poll, cursor, target, checkedAt.Add(p.interval))
 			if !sleepContext(ctx, p.jitteredDelay(backoff)) {
 				return
@@ -631,14 +641,14 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 		p.clearHeld(poll)
 		supported = advertised
 		backoff = p.interval
-		answered = &heldAnswer{cursor: cursor, target: target, at: time.Now().UTC()}
+		answered = &heldAnswer{cursor: cursor, target: target, at: time.Now().UTC(), token: heldToken}
 	}
 }
 
 // recordHeldAnswer records a held poll the hub answered with nothing new as a
 // successful pull, unless a pass started or finished a pull since.
-func (p *hubLongPolls) recordHeldAnswer(ctx context.Context, projectID int64, at time.Time) {
-	if err := p.store.RecordFederationHeldPullSuccess(ctx, projectID, at.Truncate(time.Millisecond)); err != nil {
+func (p *hubLongPolls) recordHeldAnswer(ctx context.Context, projectID int64, at time.Time, token string) {
+	if err := p.store.RecordFederationHeldPullSuccess(db.WithFederationPullToken(ctx, token), projectID, at.Truncate(time.Millisecond)); err != nil {
 		p.report(fmt.Errorf("record held federation poll for project %d: %w", projectID, err))
 	}
 }

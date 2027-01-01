@@ -148,6 +148,23 @@ func (d *Store) HasPendingFederationImportMappingMove(ctx context.Context, proje
 	return exists, err
 }
 
+// ArmFederationImportMappingPendingPull records token on an already-pending
+// reset marker for projectID so a held poll started after a reset can finalize
+// an exact-page replay while one started before cannot.
+func (d *Store) ArmFederationImportMappingPendingPull(ctx context.Context, projectID int64, token string) error {
+	return d.RetryTransient(ctx, func() error {
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := feddb.ArmFederationImportMappingPendingPull(ctx, tx, projectID, token); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+}
+
 // RecordFederationSyncPullStarted records the start after any held-poll success.
 func (d *Store) RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error {
 	return d.RetryTransient(ctx, func() error {

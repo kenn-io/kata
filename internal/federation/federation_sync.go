@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/lazyre"
+	"go.kenn.io/kata/internal/uid"
 )
 
 const federationPollLimit = 1000
@@ -1027,7 +1028,12 @@ func pullDirectSpoke(
 		return nil
 	}
 	defer releaseProbe()
-	resumePull, pullStartedAt, err := startFederationPull(ctx, store, binding.ProjectID)
+	pullToken, err := uid.New()
+	if err != nil {
+		return err
+	}
+	pullCtx := db.WithFederationPullToken(ctx, pullToken)
+	resumePull, pullStartedAt, err := startFederationPull(pullCtx, store, binding.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -1086,9 +1092,9 @@ func pullDirectSpoke(
 		var resetErr error
 		if binding.PushEnabled {
 			resetErr = store.ResetFederatedProjectIfNoPendingPush(
-				ctx, binding.ProjectID, meta.ReplayHorizonEventID, cursor, store.InstanceUID(), binding.PushCursorEventID)
+				pullCtx, binding.ProjectID, meta.ReplayHorizonEventID, cursor, store.InstanceUID(), binding.PushCursorEventID)
 		} else {
-			resetErr = store.ResetFederatedProject(ctx, binding.ProjectID, meta.ReplayHorizonEventID, cursor)
+			resetErr = store.ResetFederatedProject(pullCtx, binding.ProjectID, meta.ReplayHorizonEventID, cursor)
 		}
 		if resetErr != nil {
 			return recordPullError(resetErr)
@@ -1269,9 +1275,9 @@ func pullDirectSpoke(
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		cursorCtx := ctx
+		cursorCtx := pullCtx
 		if rawPageLen < federationPollLimit {
-			cursorCtx = db.WithFederationBaselineComplete(ctx)
+			cursorCtx = db.WithFederationBaselineComplete(pullCtx)
 		}
 		return store.AdvanceFederationPullCursor(cursorCtx, binding.ProjectID, body.NextAfterID)
 	}); err != nil {

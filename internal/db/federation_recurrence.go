@@ -32,9 +32,11 @@ const FederationImportMappingMoveAnyPrefix = "federation_import_mapping_move_any
 
 // FederationImportMappingMoveStore is an optional storage capability used by
 // federation sync to check whether a spoke has a pending sibling move-mapping
-// handoff that needs one fresh poll before held-poll deferral resumes.
+// handoff that needs one fresh poll before held-poll deferral resumes, and to
+// bind a held poll's token to any already-pending reset recovery.
 type FederationImportMappingMoveStore interface {
 	HasPendingFederationImportMappingMove(ctx context.Context, projectUID string) (bool, error)
+	ArmFederationImportMappingPendingPull(ctx context.Context, projectID int64, token string) error
 }
 
 type federationBaselineCompleteKey struct{}
@@ -50,6 +52,24 @@ func WithFederationBaselineComplete(ctx context.Context) context.Context {
 func FederationBaselineComplete(ctx context.Context) bool {
 	done, _ := ctx.Value(federationBaselineCompleteKey{}).(bool)
 	return done
+}
+
+type federationPullTokenKey struct{}
+
+// WithFederationPullToken binds a unique token to a pull attempt so an older
+// overlapping empty pull response cannot finalize a newer reset or expire a
+// move-mapping handoff armed by a later pull.
+func WithFederationPullToken(ctx context.Context, token string) context.Context {
+	if token == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, federationPullTokenKey{}, token)
+}
+
+// FederationPullToken returns the pull-attempt token attached to ctx, or "".
+func FederationPullToken(ctx context.Context) string {
+	token, _ := ctx.Value(federationPullTokenKey{}).(string)
+	return token
 }
 
 // SanitizeFederationImportMappingMeta clears instance-private status
