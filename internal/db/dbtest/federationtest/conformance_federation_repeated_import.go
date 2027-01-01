@@ -2,6 +2,7 @@ package federationtest
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"strings"
 	"testing"
@@ -642,5 +643,170 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.NoError(t, store.AcknowledgeFederationPush(ctx, project.ID, edit.ID, []string{waiting.UID}))
 	require.ElementsMatch(t, []string{earlier.EventUID, foreignUID}, listSnapshots())
+	return nil
+}
+
+// A newer copy that joins an existing hub project with --adopt-existing keeps
+// incoming blockers and related links pointing from older unchanged (or
+// hub-edited) issues to new or winning issues, without re-emitting already-held
+// links on later winning copies.
+func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
+	ctx := t.Context()
+	hubProject, err := hub.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, hubProject.ID, "operator")
+	require.NoError(t, err)
+	hubBinding, err := hub.FederationBindingByProject(ctx, hubProject.ID)
+	require.NoError(t, err)
+
+	oldBlocker, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Old blocker", Author: "alice"})
+	require.NoError(t, err)
+	oldPeer, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Old peer", Author: "alice"})
+	require.NoError(t, err)
+	oldTask, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Old task", Author: "alice"})
+	require.NoError(t, err)
+
+	// Edit oldBlocker on the hub so its copy on the joining home is strictly older.
+	hubBlockerTitle := "Hub-updated blocker"
+	_, _, _, err = hub.EditIssue(ctx, db.EditIssueParams{IssueID: oldBlocker.ID, Title: &hubBlockerTitle, Actor: "operator"})
+	require.NoError(t, err)
+	oldBlocker, err = hub.IssueByUID(ctx, oldBlocker.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+
+	adoptAndPush := func(copyStore db.Storage, localProjectID int64) db.FederationIngestResult {
+		t.Helper()
+		enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+			SpokeInstanceUID: copyStore.InstanceUID(), ProjectID: &hubProject.ID,
+			Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true,
+		})
+		require.NoError(t, err)
+		_, err = copyStore.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+			ProjectID: localProjectID, HubURL: "https://hub.example",
+			HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID,
+			ReplayHorizonEventID: hubBinding.ReplayHorizonEventID,
+			Actor: "operator", HubEventFeatures: db.SupportedEventFeatures,
+		})
+		require.NoError(t, err)
+		stored, err := copyStore.PendingFederationPushEvents(ctx, localProjectID, copyStore.InstanceUID(), 0, 100)
+		require.NoError(t, err)
+		var snapshots []db.RemoteEvent
+		for _, event := range stored {
+			if event.Type == "issue.snapshot" {
+				snapshots = append(snapshots, dbtest.PortableNativeEvent(event))
+			}
+		}
+		res, err := pushRepeatedImportBaseline(t, hub, hubProject.ID, enrollment.Enrollment.ID, copyStore.InstanceUID(), snapshots)
+		require.NoError(t, err)
+		return res
+	}
+
+	setUpdatedAt := func(store db.Storage, issueID int64, at time.Time) {
+		t.Helper()
+		sqlStore := store.(interface {
+			ExecContext(context.Context, string, ...any) (sql.Result, error)
+		})
+		_, err := sqlStore.ExecContext(ctx, `UPDATE issues SET updated_at=$1 WHERE id=$2`, at.UTC().Format(db.EventTimestampFormat), issueID)
+		require.NoError(t, err)
+	}
+
+	copyStore := backend.Open(t)
+	t.Cleanup(func() { _ = copyStore.Close() })
+	localProject, err := copyStore.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	copyBlocker, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localProject.ID, UID: oldBlocker.UID, Title: "Old blocker", Author: "alice"})
+	require.NoError(t, err)
+	copyPeer, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localProject.ID, UID: oldPeer.UID, Title: oldPeer.Title, Author: "alice"})
+	require.NoError(t, err)
+	copyTask, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localProject.ID, UID: oldTask.UID, Title: oldTask.Title, Author: "alice"})
+	require.NoError(t, err)
+
+	// Make oldBlocker older and oldPeer equal so neither wins repeated adoption.
+	setUpdatedAt(copyStore, copyBlocker.ID, oldBlocker.UpdatedAt.Add(-time.Hour))
+	setUpdatedAt(copyStore, copyPeer.ID, oldPeer.UpdatedAt)
+
+	newBlocked, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: localProject.ID, Title: "New blocked task", Author: "alice",
+		Links: []db.InitialLink{{Type: "blocks", ToNumber: copyBlocker.ID, Incoming: true}},
+	})
+	require.NoError(t, err)
+	newRelated, _, err := copyStore.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: localProject.ID, Title: "New related task", Author: "alice",
+		Links: []db.InitialLink{{Type: "related", ToNumber: copyBlocker.ID}},
+	})
+	require.NoError(t, err)
+	editedTitle := "Edited old task"
+	_, err = copyStore.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+		IssueID:      copyTask.ID,
+		Actor:        "alice",
+		Title:        &editedTitle,
+		AddBlockedBy: []int64{copyBlocker.ID},
+		AddRelated:   []int64{copyPeer.ID},
+	})
+	require.NoError(t, err)
+	setUpdatedAt(copyStore, copyTask.ID, oldTask.UpdatedAt.Add(time.Hour))
+
+	adoptAndPush(copyStore, localProject.ID)
+
+	// oldBlocker lost repeated adoption and kept its hub title.
+	hubBlocker, err := hub.IssueByUID(ctx, oldBlocker.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, hubBlockerTitle, hubBlocker.Title)
+	hubPeer, err := hub.IssueByUID(ctx, oldPeer.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	hubNewBlocked, err := hub.IssueByUID(ctx, newBlocked.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	hubNewRelated, err := hub.IssueByUID(ctx, newRelated.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	hubEditedTask, err := hub.IssueByUID(ctx, oldTask.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, editedTitle, hubEditedTask.Title)
+
+	_, err = hub.LinkByEndpoints(ctx, hubBlocker.ID, hubNewBlocked.ID, "blocks")
+	require.NoError(t, err, "new task --blocked-by unchanged old task must survive")
+	_, err = hub.LinkByEndpoints(ctx, hubBlocker.ID, hubEditedTask.ID, "blocks")
+	require.NoError(t, err, "winning old task --blocked-by unchanged old task must survive")
+	relFrom, relTo := min(hubBlocker.ID, hubNewRelated.ID), max(hubBlocker.ID, hubNewRelated.ID)
+	_, err = hub.LinkByEndpoints(ctx, relFrom, relTo, "related")
+	require.NoError(t, err, "new task --related unchanged old task must survive")
+	relFrom, relTo = min(hubPeer.ID, hubEditedTask.ID), max(hubPeer.ID, hubEditedTask.ID)
+	_, err = hub.LinkByEndpoints(ctx, relFrom, relTo, "related")
+	require.NoError(t, err, "winning old task --related unchanged old task must survive")
+
+	ready, err := hub.ReadyIssues(ctx, hubProject.ID, 20, db.ReadyIssuesFilter{})
+	require.NoError(t, err)
+	readyUIDs := make([]string, 0, len(ready))
+	for _, item := range ready {
+		readyUIDs = append(readyUIDs, item.UID)
+	}
+	require.NotContains(t, readyUIDs, newBlocked.UID)
+	require.NotContains(t, readyUIDs, oldTask.UID)
+
+	// A later winning copy carrying the same already-held incoming links must
+	// not emit duplicate issue.linked events.
+	secondStore := backend.Open(t)
+	t.Cleanup(func() { _ = secondStore.Close() })
+	secondProject, err := secondStore.CreateProject(ctx, "spoke-project-2")
+	require.NoError(t, err)
+	secondBlocker, _, err := secondStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondProject.ID, UID: oldBlocker.UID, Title: "Old blocker", Author: "alice"})
+	require.NoError(t, err)
+	secondPeer, _, err := secondStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondProject.ID, UID: oldPeer.UID, Title: oldPeer.Title, Author: "alice"})
+	require.NoError(t, err)
+	secondTask, _, err := secondStore.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondProject.ID, UID: oldTask.UID, Title: "Edited twice", Author: "alice"})
+	require.NoError(t, err)
+	_, err = secondStore.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+		IssueID:      secondTask.ID,
+		Actor:        "alice",
+		AddBlockedBy: []int64{secondBlocker.ID},
+		AddRelated:   []int64{secondPeer.ID},
+	})
+	require.NoError(t, err)
+	setUpdatedAt(secondStore, secondBlocker.ID, oldBlocker.UpdatedAt.Add(-time.Hour))
+	setUpdatedAt(secondStore, secondPeer.ID, oldPeer.UpdatedAt)
+	setUpdatedAt(secondStore, secondTask.ID, oldTask.UpdatedAt.Add(2*time.Hour))
+
+	secondResult := adoptAndPush(secondStore, secondProject.ID)
+	for _, event := range secondResult.Events {
+		require.NotEqual(t, "issue.linked", event.Type, "already-held incoming link must not emit a duplicate issue.linked event")
+	}
 	return nil
 }

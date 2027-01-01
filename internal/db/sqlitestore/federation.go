@@ -2107,6 +2107,10 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 }
 
 func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
+	// Include incoming same-project blocks and related links so a new or newer
+	// issue carries links pointing to it from an unchanged peer during repeated
+	// adoption. Parent links remain child-owned (AdoptionSnapshotPayload also
+	// strips incoming parent links).
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.type, peer.short_id, peer.uid, 0 AS incoming, l.author, CAST(l.created_at AS TEXT)
 		  FROM links l
@@ -2119,7 +2123,7 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.from_issue_id
 		 WHERE l.to_issue_id = ?
-		   AND peer.project_id <> (SELECT project_id FROM issues WHERE id = ?)
+		   AND (l.type IN ('blocks', 'related') OR peer.project_id <> (SELECT project_id FROM issues WHERE id = ?))
 		 ORDER BY type ASC, uid ASC, incoming ASC`, issueID, issueID, issueID)
 	if err != nil {
 		return nil, fmt.Errorf("list federation snapshot links: %w", err)

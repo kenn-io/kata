@@ -387,3 +387,198 @@ func TestDirectSpokePushPendingPublishesAdoptionResetPostgres(t *testing.T) {
 	title, _ := repeatedAdoptionState(t, store, seed.UID)
 	require.Equal(t, "hub copy", title)
 }
+
+func TestSyncFederationRepeatedAdoptionKeepsIncomingBlockersAndRelatedLinks(t *testing.T) {
+	ctx := t.Context()
+	hub := testenv.New(t)
+	hubProject := createFederatedHubForPush(t, hub)
+
+	oldBlocker, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Old blocker", Author: "worker"})
+	require.NoError(t, err)
+	oldOther, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Old peer", Author: "worker"})
+	require.NoError(t, err)
+	editedOld, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "Old task", Author: "worker"})
+	require.NoError(t, err)
+
+	// Build a second home holding the same three existing issues with equal
+	// (non-winning) timestamps, then create links from new and edited tasks
+	// without touching oldBlocker or oldOther.
+	copyEnv := testenv.New(t)
+	local, err := copyEnv.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	localBlocker, _, err := copyEnv.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, UID: oldBlocker.UID, Title: oldBlocker.Title, Author: "worker"})
+	require.NoError(t, err)
+	localOther, _, err := copyEnv.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, UID: oldOther.UID, Title: oldOther.Title, Author: "worker"})
+	require.NoError(t, err)
+	localEditedOld, _, err := copyEnv.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, UID: editedOld.UID, Title: editedOld.Title, Author: "worker"})
+	require.NoError(t, err)
+
+	// Pin unchanged old issues to the hub's timestamps so their snapshots lose
+	// repeated adoption even if wall-clock ticks forward.
+	for _, pair := range []struct {
+		localID int64
+		hubAt   time.Time
+	}{
+		{localBlocker.ID, oldBlocker.UpdatedAt},
+		{localOther.ID, oldOther.UpdatedAt},
+	} {
+		_, err = copyEnv.DB.ExecContext(ctx, `UPDATE issues SET updated_at=? WHERE id=?`,
+			pair.hubAt.UTC().Format(db.EventTimestampFormat), pair.localID)
+		require.NoError(t, err)
+	}
+
+	// 1. New task blocked by unchanged old task.
+	newBlocked, _, err := copyEnv.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: local.ID, Title: "New blocked task", Author: "worker",
+		Links: []db.InitialLink{{Type: "blocks", ToNumber: localBlocker.ID, Incoming: true}},
+	})
+	require.NoError(t, err)
+	// 2. New task related to unchanged old task.
+	newRelated, _, err := copyEnv.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: local.ID, Title: "New related task", Author: "worker",
+		Links: []db.InitialLink{{Type: "related", ToNumber: localBlocker.ID}},
+	})
+	require.NoError(t, err)
+	// 3. Old task edited to be blocked by one unchanged old task and related to another.
+	newTitle := "Edited old task"
+	_, err = copyEnv.DB.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+		IssueID:        localEditedOld.ID,
+		Actor:          "worker",
+		Title:          &newTitle,
+		AddBlockedBy:   []int64{localBlocker.ID},
+		AddRelated:     []int64{localOther.ID},
+	})
+	require.NoError(t, err)
+	// Ensure editedOld is strictly newer than the hub's copy at millisecond precision.
+	_, err = copyEnv.DB.ExecContext(ctx, `UPDATE issues SET updated_at=? WHERE id=?`,
+		editedOld.UpdatedAt.UTC().Truncate(time.Millisecond).Add(time.Hour).Format(db.EventTimestampFormat), localEditedOld.ID)
+	require.NoError(t, err)
+
+	grant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: copyEnv.DB.InstanceUID(), ProjectID: &hubProject.ID,
+		Capabilities: "pull,push", Actor: "worker", AllowAdoptionSnapshotAuthors: true,
+	})
+	require.NoError(t, err)
+	hubBinding, err := hub.DB.FederationBindingByProject(ctx, hubProject.ID)
+	require.NoError(t, err)
+	var replica api.CreateFederationReplicaResponseBody
+	postJSON(t, copyEnv.URL, "/api/v1/federation/replicas", map[string]any{
+		"hub_url": hub.URL, "hub_project_id": hubProject.ID, "hub_project_uid": hubProject.UID,
+		"project_name": local.Name, "replay_horizon_event_id": hubBinding.ReplayHorizonEventID,
+		"token": grant.Token, "capabilities": "pull,push", "actor": "worker",
+		"push_enabled": true, "adopt_existing": true,
+	}, &replica)
+	require.True(t, replica.Adopted)
+
+	home := repeatedAdoptionCopy{
+		env: copyEnv, projectID: replica.Project.ID,
+		creds: config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: grant.Token, Capabilities: "pull,push"},
+	}
+	home.sync(t)
+
+	assertLinks := func(label string, store db.Storage) {
+		t.Helper()
+		blocker, err := store.IssueByUID(ctx, oldBlocker.UID, db.IncludeDeletedNo)
+		require.NoError(t, err, label)
+		other, err := store.IssueByUID(ctx, oldOther.UID, db.IncludeDeletedNo)
+		require.NoError(t, err, label)
+		gotNewBlocked, err := store.IssueByUID(ctx, newBlocked.UID, db.IncludeDeletedNo)
+		require.NoError(t, err, label)
+		gotNewRelated, err := store.IssueByUID(ctx, newRelated.UID, db.IncludeDeletedNo)
+		require.NoError(t, err, label)
+		gotEditedOld, err := store.IssueByUID(ctx, editedOld.UID, db.IncludeDeletedNo)
+		require.NoError(t, err, label)
+
+		link, err := store.LinkByEndpoints(ctx, blocker.ID, gotNewBlocked.ID, "blocks")
+		require.NoError(t, err, "%s: new task --blocked-by old task must survive", label)
+		require.Equal(t, oldBlocker.UID, link.FromIssueUID)
+		require.Equal(t, newBlocked.UID, link.ToIssueUID)
+
+		link, err = store.LinkByEndpoints(ctx, blocker.ID, gotEditedOld.ID, "blocks")
+		require.NoError(t, err, "%s: edited old task --blocked-by old task must survive", label)
+		require.Equal(t, oldBlocker.UID, link.FromIssueUID)
+		require.Equal(t, editedOld.UID, link.ToIssueUID)
+
+		relFrom, relTo := blocker.ID, gotNewRelated.ID
+		if relFrom > relTo {
+			relFrom, relTo = relTo, relFrom
+		}
+		_, err = store.LinkByEndpoints(ctx, relFrom, relTo, "related")
+		require.NoError(t, err, "%s: new task --related old task must survive", label)
+
+		relFrom, relTo = other.ID, gotEditedOld.ID
+		if relFrom > relTo {
+			relFrom, relTo = relTo, relFrom
+		}
+		_, err = store.LinkByEndpoints(ctx, relFrom, relTo, "related")
+		require.NoError(t, err, "%s: edited old task --related old task must survive", label)
+	}
+
+	assertLinks("hub", hub.DB)
+	assertLinks("spoke", copyEnv.DB)
+
+	// ReadyIssues on the hub must not offer either blocked task while oldBlocker is open.
+	ready, err := hub.DB.ReadyIssues(ctx, hubProject.ID, 20, db.ReadyIssuesFilter{})
+	require.NoError(t, err)
+	readyUIDs := make([]string, 0, len(ready))
+	for _, issue := range ready {
+		readyUIDs = append(readyUIDs, issue.UID)
+	}
+	require.NotContains(t, readyUIDs, newBlocked.UID, "blocked new task must not appear ready")
+	require.NotContains(t, readyUIDs, editedOld.UID, "blocked edited task must not appear ready")
+	require.Contains(t, readyUIDs, oldBlocker.UID)
+	require.Contains(t, readyUIDs, newRelated.UID)
+
+	// A second winning repeated adoption of editedOld carrying the same incoming
+	// links must not emit duplicate issue.linked events.
+	beforeSecond, err := hub.DB.MaxEventID(ctx)
+	require.NoError(t, err)
+	secondEnv := testenv.New(t)
+	secondLocal, err := secondEnv.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	secondBlocker, _, err := secondEnv.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondLocal.ID, UID: oldBlocker.UID, Title: oldBlocker.Title, Author: "worker"})
+	require.NoError(t, err)
+	secondOther, _, err := secondEnv.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondLocal.ID, UID: oldOther.UID, Title: oldOther.Title, Author: "worker"})
+	require.NoError(t, err)
+	secondEdited, _, err := secondEnv.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: secondLocal.ID, UID: editedOld.UID, Title: "Edited again", Author: "worker"})
+	require.NoError(t, err)
+	_, err = secondEnv.DB.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+		IssueID:      secondEdited.ID,
+		Actor:        "worker",
+		AddBlockedBy: []int64{secondBlocker.ID},
+		AddRelated:   []int64{secondOther.ID},
+	})
+	require.NoError(t, err)
+	_, err = secondEnv.DB.ExecContext(ctx, `UPDATE issues SET updated_at=? WHERE id=?`,
+		oldBlocker.UpdatedAt.UTC().Format(db.EventTimestampFormat), secondBlocker.ID)
+	require.NoError(t, err)
+	_, err = secondEnv.DB.ExecContext(ctx, `UPDATE issues SET updated_at=? WHERE id=?`,
+		oldOther.UpdatedAt.UTC().Format(db.EventTimestampFormat), secondOther.ID)
+	require.NoError(t, err)
+	_, err = secondEnv.DB.ExecContext(ctx, `UPDATE issues SET updated_at=? WHERE id=?`,
+		editedOld.UpdatedAt.UTC().Truncate(time.Millisecond).Add(2*time.Hour).Format(db.EventTimestampFormat), secondEdited.ID)
+	require.NoError(t, err)
+
+	secondGrant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: secondEnv.DB.InstanceUID(), ProjectID: &hubProject.ID,
+		Capabilities: "pull,push", Actor: "worker", AllowAdoptionSnapshotAuthors: true,
+	})
+	require.NoError(t, err)
+	var secondReplica api.CreateFederationReplicaResponseBody
+	postJSON(t, secondEnv.URL, "/api/v1/federation/replicas", map[string]any{
+		"hub_url": hub.URL, "hub_project_id": hubProject.ID, "hub_project_uid": hubProject.UID,
+		"project_name": secondLocal.Name, "replay_horizon_event_id": hubBinding.ReplayHorizonEventID,
+		"token": secondGrant.Token, "capabilities": "pull,push", "actor": "worker",
+		"push_enabled": true, "adopt_existing": true,
+	}, &secondReplica)
+	require.True(t, secondReplica.Adopted)
+	secondHome := repeatedAdoptionCopy{
+		env: secondEnv, projectID: secondReplica.Project.ID,
+		creds: config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: secondGrant.Token, Capabilities: "pull,push"},
+	}
+	secondHome.sync(t)
+
+	laterEvents, err := hub.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: hubProject.ID, AfterID: beforeSecond, Types: []string{"issue.linked"}, Limit: 20})
+	require.NoError(t, err)
+	require.Empty(t, laterEvents, "already-held incoming links must not emit duplicate issue.linked events")
+}

@@ -386,12 +386,16 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 }
 
 func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
+	// Include incoming same-project blocks and related links so a new or newer
+	// issue carries links pointing to it from an unchanged peer during repeated
+	// adoption. Parent links remain child-owned (AdoptionSnapshotPayload also
+	// strips incoming parent links).
 	rows, err := tx.QueryContext(ctx, `SELECT l.type,peer.short_id,peer.uid,FALSE,l.author,l.created_at
 FROM links l JOIN issues peer ON peer.id=l.to_issue_id WHERE l.from_issue_id=$1
 UNION ALL
 SELECT l.type,peer.short_id,peer.uid,CASE WHEN l.type='related' THEN FALSE ELSE TRUE END,l.author,l.created_at
 FROM links l JOIN issues peer ON peer.id=l.from_issue_id WHERE l.to_issue_id=$1
-AND peer.project_id<>(SELECT project_id FROM issues WHERE id=$1)
+AND (l.type IN ('blocks','related') OR peer.project_id<>(SELECT project_id FROM issues WHERE id=$1))
 ORDER BY 1 ASC,3 ASC,4 ASC`, issueID)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
