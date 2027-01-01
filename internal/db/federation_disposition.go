@@ -189,7 +189,18 @@ func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLi
 // pruneSkippedEventsForReset deletes skipped events in projectID that must not
 // survive a hub purge reset, evaluating against the live pre-reset projection
 // (issues, issue_labels, links) before clearFederatedProjection removes them.
-func pruneSkippedEventsForReset(ctx context.Context, tx *sql.Tx, projectID int64, origin string) error {
+// If the projection for projectID is already empty (for example, a second reset
+// running after an interrupted reset already cleared the projection), pruning
+// is skipped so previously retained skipped events survive until the new
+// baseline arrives.
+func pruneSkippedEventsForReset(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	var hasProjection bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM issues WHERE project_id=$1)`, projectID).Scan(&hasProjection); err != nil {
+		return err
+	}
+	if !hasProjection {
+		return nil
+	}
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, projectID).Scan(&projectUID); err != nil {
 		return err
@@ -222,7 +233,7 @@ func pruneSkippedEventsForReset(ctx context.Context, tx *sql.Tx, projectID int64
 		return err
 	}
 
-	state, err := loadSkippedResetState(ctx, tx, projectID, origin, issueUIDSet, candidates)
+	state, err := loadSkippedResetState(ctx, tx, projectID, issueUIDSet, candidates)
 	if err != nil {
 		return err
 	}
@@ -244,7 +255,6 @@ func loadSkippedResetState(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
-	origin string,
 	issueUIDSet map[string]struct{},
 	candidates []skippedResetCandidate,
 ) (skippedResetState, error) {
@@ -267,7 +277,7 @@ func loadSkippedResetState(
 	const chunkSize = 500
 	for start := 0; start < len(uids); start += chunkSize {
 		chunk := uids[start:min(start+chunkSize, len(uids))]
-		if err := loadSkippedResetStateChunk(ctx, tx, projectID, origin, chunk, &state); err != nil {
+		if err := loadSkippedResetStateChunk(ctx, tx, projectID, chunk, &state); err != nil {
 			return state, err
 		}
 	}
@@ -286,7 +296,6 @@ func loadSkippedResetStateChunk(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
-	origin string,
 	chunk []string,
 	state *skippedResetState,
 ) error {
@@ -338,9 +347,14 @@ func loadSkippedResetStateChunk(
 		return err
 	}
 
-	argsOrigin := append([]any{origin}, uidArgs2...)
+	// Compare against each task's creation origin (matching
+	// federationUnsentCreationSQL) so full restores with --new-instance keep
+	// skipped local creations.
 	//nolint:gosec // G202: only generated placeholders are joined; values are bound.
-	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT issue_uid FROM events WHERE issue_uid IN (`+in2+`) AND origin_instance_uid<>$1`, argsOrigin...)
+	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT e.issue_uid
+ FROM events e
+ JOIN events c ON c.issue_uid=e.issue_uid AND c.type='issue.created' AND c.project_id=$1
+ WHERE e.issue_uid IN (`+in2+`) AND e.origin_instance_uid<>c.origin_instance_uid`, argsMoved...)
 	if err != nil {
 		return err
 	}

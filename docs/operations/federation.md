@@ -3361,7 +3361,8 @@ version. It keeps some work that never reached the hub: events passed over with
 | Any work on a task that the hub purged | Gone from the task list; if you later enable push after a read-only rejoin, held edits to a purged task quarantine for you to skip without blocking other held tasks |
 | Any work on a task that ever moved between projects | Can be lost |
 
-If one skipped edit both adds and removes links, the reset drops all of it. If
+If one skipped edit adds and removes links, or adds several links and a later
+edit removes one of them, the reset drops that edit. If
 the hub received a new task but its reply got lost, and the hub then purges
 that task, your copy stays, and enabling push after a read-only rejoin creates
 the task on the hub again. Work skipped with an older version of Kata is lost.

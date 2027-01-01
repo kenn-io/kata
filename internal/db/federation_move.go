@@ -287,8 +287,8 @@ func CheckFederationKeptIssueMove(ctx context.Context, q MoveQuery, issueUID str
  OR EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$2 AND `+unshared+`)
  OR EXISTS(SELECT 1 FROM events e WHERE e.related_issue_uid=$2 AND `+unshared+`)
  OR EXISTS(SELECT 1 FROM links l JOIN events e ON e.issue_uid=CASE WHEN l.from_issue_uid=$2 THEN l.to_issue_uid ELSE l.from_issue_uid END
- WHERE (l.from_issue_uid=$2 OR l.to_issue_uid=$2) AND e.type='issue.links_changed' AND `+unshared+`
- AND EXISTS(SELECT 1 FROM (`+federationLinkChangedPeersSQL("e", postgres)+`) peer WHERE peer.uid=$2))`, FederationSkippedCommentPrefix+issueUID, issueUID).Scan(&blocked); err != nil {
+ WHERE (l.from_issue_uid=$2 OR l.to_issue_uid=$2) AND `+unshared+`
+ AND (e.type='issue.created' OR (e.type='issue.links_changed' AND EXISTS(SELECT 1 FROM (`+federationLinkChangedPeersSQL("e", postgres)+`) peer WHERE peer.uid=$2))))`, FederationSkippedCommentPrefix+issueUID, issueUID).Scan(&blocked); err != nil {
 		return err
 	}
 	if blocked {
@@ -316,7 +316,7 @@ func federationKeptDependentSQL(postgres bool) string {
 	if postgres {
 		definitionUID = `root.payload::jsonb->>'uid'=e.payload::jsonb->>'uid'`
 	}
-	return `EXISTS (SELECT 1 FROM events root WHERE root.project_id=e.project_id AND ` + federationKeptLocalSQL("root") + ` AND ((root.issue_uid=e.issue_uid AND root.type IN ('issue.created','issue.snapshot','issue.moved')) OR (((e.type IN ('cron.workflow.updated','cron.workflow.deleted','cron.workflow.restored') AND root.type IN ('cron.workflow.created','cron.workflow.snapshot')) OR (e.type IN ('cron.job.updated','cron.job.deleted','cron.job.restored') AND root.type IN ('cron.job.created','cron.job.snapshot')) OR (e.type='cron.run.observed' AND root.type IN ('cron.run.observed','cron.run.snapshot'))) AND ` + definitionUID + `)))`
+	return `EXISTS (SELECT 1 FROM events root WHERE root.project_id=e.project_id AND ((` + federationKeptLocalSQL("root") + ` AND ((root.issue_uid=e.issue_uid AND root.type IN ('issue.created','issue.snapshot','issue.moved')) OR (((e.type IN ('cron.workflow.updated','cron.workflow.deleted','cron.workflow.restored') AND root.type IN ('cron.workflow.created','cron.workflow.snapshot')) OR (e.type IN ('cron.job.updated','cron.job.deleted','cron.job.restored') AND root.type IN ('cron.job.created','cron.job.snapshot')) OR (e.type='cron.run.observed' AND root.type IN ('cron.run.observed','cron.run.snapshot'))) AND ` + definitionUID + `))) OR (` + federationDispositionInSQL("root", FederationDispositionSkipped) + ` AND root.issue_uid=e.issue_uid AND ` + federationUnsentCreationSQL("root") + `)))`
 }
 
 // KeepFederationDependentLocalTx records a hub refusal for local-only history.
@@ -1257,7 +1257,7 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 	if err := PreserveFederationProjectIdentityDependencies(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("preserve former project identity dependencies: %w", err)
 	}
-	if err := pruneSkippedEventsForReset(ctx, tx, projectID, originInstanceUID); err != nil {
+	if err := pruneSkippedEventsForReset(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("prune skipped events for reset: %w", err)
 	}
 	// Keep this spoke's rejoin local-only events, retained skipped events in

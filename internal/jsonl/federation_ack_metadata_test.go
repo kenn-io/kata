@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -160,4 +161,52 @@ func TestSingleProjectExportKeepsHeldOfflineTaskAcrossReset(t *testing.T) {
 	got, err := restored.IssueByUID(ctx, offline.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, "offline task", got.Title)
+}
+
+func TestFullRestoreWithNewInstanceKeepsSkippedCreationAcrossReset(t *testing.T) {
+	ctx := t.Context()
+	source, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = source.Close() })
+	project, err := source.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	_, err = source.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 1, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	localTask, created, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "skipped local", Author: "worker"})
+	require.NoError(t, err)
+	_, commentEv, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: localTask.ID, Author: "worker", Body: "local note"})
+	require.NoError(t, err)
+	quarantine, err := source.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
+		ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush,
+		FirstEventID: created.ID, LastEventID: commentEv.ID,
+		EventUIDs: []string{created.UID, commentEv.UID}, Error: "references unknown issue", CreatedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	_, err = source.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{
+		ID: quarantine.ID, ProjectID: project.ID, Actor: "operator",
+	})
+	require.NoError(t, err)
+
+	var backup bytes.Buffer
+	require.NoError(t, Export(ctx, source, &backup, ExportOptions{}))
+	restored, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "restored.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = restored.Close() })
+	require.NoError(t, ImportWithOptions(ctx, bytes.NewReader(backup.Bytes()), restored, ImportOptions{NewInstance: true}))
+	require.NotEqual(t, source.InstanceUID(), restored.InstanceUID())
+	restoredProject, err := restored.ProjectByUID(ctx, project.UID)
+	require.NoError(t, err)
+	binding, err := restored.FederationBindingByProject(ctx, restoredProject.ID)
+	require.NoError(t, err)
+	require.NoError(t, restored.ResetFederatedProjectIfNoPendingPush(ctx, restoredProject.ID, 1, 0, restored.InstanceUID(), binding.PushCursorEventID))
+	got, err := restored.IssueByUID(ctx, localTask.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "skipped local", got.Title)
+	comments, err := restored.CommentsByIssue(ctx, got.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "local note", comments[0].Body)
 }

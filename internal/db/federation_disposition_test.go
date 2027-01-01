@@ -93,24 +93,30 @@ func TestFederationPurgeResetMoveStateMachineInvariants(t *testing.T) {
 		commentGuardMeta bool
 		titleDisp        FederationEventDisposition // "" = none/unresolved
 		hasSkippedTitle  bool
+		// Independent ground-truth flags tracking whether the local projection
+		// holds content the hub has never received (decoupled from disposition
+		// guards so the leak assertion is not tautological).
+		unsharedCreation bool
+		unsharedComment  bool
+		unsharedTitle    bool
 		leakedUnshared   bool
 		purgedReturned   bool
 	}
 
-	moveBlocked := func(s modelState) bool {
+	moveBlocked := func(s modelState, checkTitleGuard bool) bool {
 		if !s.spokeHasTask {
 			return false
 		}
 		if s.commentGuardMeta {
 			return true
 		}
-		if s.creationDisp == FederationDispositionLocalOnly || s.creationDisp == FederationDispositionSkipped {
+		if s.creationDisp == FederationDispositionLocalOnly || s.creationDisp == FederationDispositionSkipped || s.creationDisp == FederationDispositionPrivate {
 			return true
 		}
 		if s.hasComment && (s.commentDisp == FederationDispositionLocalOnly || s.commentDisp == FederationDispositionSkipped) {
 			return true
 		}
-		if s.hasSkippedTitle && (s.titleDisp == FederationDispositionLocalOnly || s.titleDisp == FederationDispositionSkipped) {
+		if checkTitleGuard && s.hasSkippedTitle && (s.titleDisp == FederationDispositionLocalOnly || s.titleDisp == FederationDispositionSkipped) {
 			return true
 		}
 		return false
@@ -196,17 +202,25 @@ func TestFederationPurgeResetMoveStateMachineInvariants(t *testing.T) {
 		if !s.spokeHasTask {
 			s.hasComment = false
 			s.commentDisp = ""
+			s.unsharedComment = false
 			s.hasSkippedTitle = false
 			s.titleDisp = ""
+			s.unsharedTitle = false
 			s.creationDisp = ""
+			s.unsharedCreation = false
 		} else {
+			if !keepCreation {
+				s.unsharedCreation = false
+			}
 			if !keepComment {
 				s.hasComment = false
 				s.commentDisp = ""
+				s.unsharedComment = false
 			}
 			if !keepTitle {
 				s.hasSkippedTitle = false
 				s.titleDisp = ""
+				s.unsharedTitle = false
 			}
 		}
 		if s.hubPurged && s.spokeHasTask {
@@ -215,163 +229,210 @@ func TestFederationPurgeResetMoveStateMachineInvariants(t *testing.T) {
 		return s
 	}
 
-	step := func(s modelState) []modelState {
-		var next []modelState
-		// 1. Spoke adds comment or edits title (when writable & task exists).
-		if s.spokeHasTask && s.mode != modeReadOnly {
-			if !s.hasComment {
-				c := s
-				c.hasComment = true
-				c.commentDisp = ""
-				next = append(next, c)
-			}
-			if !s.hasSkippedTitle {
-				e := s
-				e.hasSkippedTitle = true
-				e.titleDisp = ""
-				next = append(next, e)
-			}
-		}
-		// 2. Quarantine skip (only when push-enabled and unresolved work exists).
-		if s.mode == modePush && s.spokeHasTask {
-			if s.creationDisp == "" && s.kind == kindSpokeUnsent || (s.hasComment && s.commentDisp == "") || (s.hasSkippedTitle && s.titleDisp == "") {
-				sk := s
-				if sk.creationDisp == "" && sk.kind == kindSpokeUnsent {
-					sk.creationDisp = FederationDispositionSkipped
+	runBFS := func(checkTitleGuard bool) (visitedCount int, foundLeak, foundPurgedReturn, reachedReadOnlyKeep, reachedSkipKeep, reachedLocalOnly, reachedPrivate, reachedUnblockedAfterReset bool) {
+		step := func(s modelState) []modelState {
+			var next []modelState
+			// 1. Spoke adds comment or edits title (when writable & task exists).
+			if s.spokeHasTask && s.mode != modeReadOnly {
+				if !s.hasComment {
+					c := s
+					c.hasComment = true
+					c.commentDisp = ""
+					c.unsharedComment = true
+					next = append(next, c)
 				}
-				if sk.hasComment && sk.commentDisp == "" {
-					sk.commentDisp = FederationDispositionSkipped
-					sk.commentGuardMeta = true
+				if !s.hasSkippedTitle {
+					e := s
+					e.hasSkippedTitle = true
+					e.titleDisp = ""
+					e.unsharedTitle = true
+					next = append(next, e)
 				}
-				if sk.hasSkippedTitle && sk.titleDisp == "" {
-					sk.titleDisp = FederationDispositionSkipped
-				}
-				next = append(next, sk)
 			}
-		}
-		// 3. Push accepted by hub (only unresolved work when push-enabled and hub accepts).
-		if s.mode == modePush && s.spokeHasTask && !s.hubPurged {
-			if s.kind == kindSpokeUnsent && s.creationDisp == "" {
+			// 2. Quarantine skip (only when push-enabled and unresolved work exists).
+			if s.mode == modePush && s.spokeHasTask {
+				if s.creationDisp == "" && s.kind == kindSpokeUnsent || (s.hasComment && s.commentDisp == "") || (s.hasSkippedTitle && s.titleDisp == "") {
+					sk := s
+					if sk.creationDisp == "" && sk.kind == kindSpokeUnsent {
+						sk.creationDisp = FederationDispositionSkipped
+					}
+					if sk.hasComment && sk.commentDisp == "" {
+						sk.commentDisp = FederationDispositionSkipped
+						sk.commentGuardMeta = true
+					}
+					if sk.hasSkippedTitle && sk.titleDisp == "" {
+						sk.titleDisp = FederationDispositionSkipped
+					}
+					next = append(next, sk)
+				}
+			}
+			// 3. Push accepted by hub (only unresolved work when push-enabled and hub accepts).
+			if s.mode == modePush && s.spokeHasTask && !s.hubPurged {
+				if s.kind == kindSpokeUnsent && s.creationDisp == "" {
+					p := s
+					p.kind = kindSpokeAcked
+					p.hubHasTask = true
+					p.creationDisp = FederationDispositionAccepted
+					p.unsharedCreation = false
+					next = append(next, p)
+				}
+				if s.hubHasTask && s.hasComment && s.commentDisp == "" {
+					p := s
+					p.commentDisp = FederationDispositionAccepted
+					p.unsharedComment = false
+					next = append(next, p)
+				}
+				if s.hubHasTask && s.hasSkippedTitle && s.titleDisp == "" {
+					p := s
+					p.titleDisp = FederationDispositionAccepted
+					p.unsharedTitle = false
+					next = append(next, p)
+				}
+			}
+			// 3b. Actor-change rejoin refusal marks unresolved work local-only, and moving to a private project marks it private.
+			if s.mode == modePush && s.spokeHasTask {
+				if (s.creationDisp == "" && s.kind == kindSpokeUnsent) || (s.hasComment && s.commentDisp == "") || (s.hasSkippedTitle && s.titleDisp == "") {
+					lo := s
+					if lo.creationDisp == "" && lo.kind == kindSpokeUnsent {
+						lo.creationDisp = FederationDispositionLocalOnly
+					}
+					if lo.hasComment && lo.commentDisp == "" {
+						lo.commentDisp = FederationDispositionLocalOnly
+						lo.commentGuardMeta = true
+					}
+					if lo.hasSkippedTitle && lo.titleDisp == "" {
+						lo.titleDisp = FederationDispositionLocalOnly
+					}
+					next = append(next, lo)
+				}
+				if s.kind == kindSpokeUnsent && s.creationDisp == "" && !s.hasComment && !s.hasSkippedTitle {
+					pr := s
+					pr.creationDisp = FederationDispositionPrivate
+					next = append(next, pr)
+				}
+			}
+			// 4. Leave / rejoin read-only / enable push.
+			if s.mode == modePush {
+				l := s
+				l.mode = modeDetached
+				next = append(next, l)
+			}
+			if s.mode == modeDetached {
+				ro := s
+				ro.mode = modeReadOnly
+				next = append(next, ro)
+				rw := s
+				rw.mode = modePush
+				next = append(next, rw)
+			}
+			if s.mode == modeReadOnly {
+				rw := s
+				rw.mode = modePush
+				next = append(next, rw)
+			}
+			// 5. Hub purges the task (if hub has it).
+			if s.hubHasTask {
 				p := s
-				p.kind = kindSpokeAcked
-				p.hubHasTask = true
-				p.creationDisp = FederationDispositionAccepted
+				p.hubHasTask = false
+				p.hubPurged = true
 				next = append(next, p)
 			}
-			if s.hubHasTask && s.hasComment && s.commentDisp == "" {
-				p := s
-				p.commentDisp = FederationDispositionAccepted
-				next = append(next, p)
+			// 6. Hub moves the task between projA (0) and projB (1).
+			if s.hubHasTask && s.spokeHasTask {
+				m := s
+				m.project = 1 - m.project
+				m.everMoved = true
+				next = append(next, m)
 			}
-			if s.hubHasTask && s.hasSkippedTitle && s.titleDisp == "" {
-				p := s
-				p.titleDisp = FederationDispositionAccepted
-				next = append(next, p)
+			// 7. Local move (only when push-enabled and not blocked by CheckFederationKeptIssueMove).
+			// Check the independent ground-truth unshared flags rather than mirroring moveBlocked.
+			if s.mode == modePush && s.spokeHasTask && !moveBlocked(s, checkTitleGuard) {
+				m := s
+				if (m.unsharedCreation && m.creationDisp != "") ||
+					(m.unsharedComment && m.commentDisp != "") ||
+					(m.unsharedTitle && m.titleDisp != "") {
+					m.leakedUnshared = true
+				}
+				m.project = 1 - m.project
+				m.everMoved = true
+				next = append(next, m)
 			}
+			// 8. Spoke resets project 0 or project 1.
+			next = append(next, applyReset(s, 0), applyReset(s, 1))
+			return next
 		}
-		// 4. Leave / rejoin read-only / enable push.
-		if s.mode == modePush {
-			l := s
-			l.mode = modeDetached
-			next = append(next, l)
+
+		starts := []modelState{
+			{kind: kindHub, mode: modePush, hubHasTask: true, spokeHasTask: true, creationDisp: FederationDispositionAccepted},
+			{kind: kindSpokeAcked, mode: modePush, hubHasTask: true, spokeHasTask: true, creationDisp: FederationDispositionAccepted},
+			{kind: kindSpokeUnsent, mode: modePush, hubHasTask: false, spokeHasTask: true, creationDisp: "", unsharedCreation: true},
 		}
-		if s.mode == modeDetached {
-			ro := s
-			ro.mode = modeReadOnly
-			next = append(next, ro)
-			rw := s
-			rw.mode = modePush
-			next = append(next, rw)
+		visited := map[modelState]bool{}
+		queue := append([]modelState(nil), starts...)
+		for _, s := range starts {
+			visited[s] = true
 		}
-		if s.mode == modeReadOnly {
-			rw := s
-			rw.mode = modePush
-			next = append(next, rw)
-		}
-		// 5. Hub purges the task (if hub has it).
-		if s.hubHasTask {
-			p := s
-			p.hubHasTask = false
-			p.hubPurged = true
-			next = append(next, p)
-		}
-		// 6. Hub moves the task between projA (0) and projB (1).
-		if s.hubHasTask && s.spokeHasTask {
-			m := s
-			m.project = 1 - m.project
-			m.everMoved = true
-			next = append(next, m)
-		}
-		// 7. Local move (only when push-enabled and not blocked by CheckFederationKeptIssueMove).
-		if s.mode == modePush && s.spokeHasTask && !moveBlocked(s) {
-			m := s
-			if (m.hasComment && (m.commentDisp == FederationDispositionSkipped || m.commentDisp == FederationDispositionLocalOnly)) ||
-				(m.hasSkippedTitle && (m.titleDisp == FederationDispositionSkipped || m.titleDisp == FederationDispositionLocalOnly)) ||
-				(m.creationDisp == FederationDispositionSkipped || m.creationDisp == FederationDispositionLocalOnly) {
-				m.leakedUnshared = true
+
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+
+			if cur.purgedReturned {
+				foundPurgedReturn = true
 			}
-			m.project = 1 - m.project
-			m.everMoved = true
-			next = append(next, m)
-		}
-		// 8. Spoke resets project 0 or project 1.
-		next = append(next, applyReset(s, 0), applyReset(s, 1))
-		return next
-	}
+			if cur.leakedUnshared {
+				foundLeak = true
+			}
+			if cur.kind == kindSpokeUnsent && cur.mode == modeReadOnly && cur.spokeHasTask && !cur.hubHasTask {
+				reachedReadOnlyKeep = true
+			}
+			if cur.kind == kindSpokeUnsent && cur.creationDisp == FederationDispositionSkipped && cur.spokeHasTask {
+				reachedSkipKeep = true
+			}
+			if cur.creationDisp == FederationDispositionLocalOnly || cur.commentDisp == FederationDispositionLocalOnly || cur.titleDisp == FederationDispositionLocalOnly {
+				reachedLocalOnly = true
+			}
+			if cur.creationDisp == FederationDispositionPrivate {
+				reachedPrivate = true
+			}
+			if cur.everMoved && cur.spokeHasTask && !moveBlocked(cur, checkTitleGuard) {
+				reachedUnblockedAfterReset = true
+			}
 
-	starts := []modelState{
-		{kind: kindHub, mode: modePush, hubHasTask: true, spokeHasTask: true, creationDisp: FederationDispositionAccepted},
-		{kind: kindSpokeAcked, mode: modePush, hubHasTask: true, spokeHasTask: true, creationDisp: FederationDispositionAccepted},
-		{kind: kindSpokeUnsent, mode: modePush, hubHasTask: false, spokeHasTask: true, creationDisp: ""},
-	}
-	visited := map[modelState]bool{}
-	queue := append([]modelState(nil), starts...)
-	for _, s := range starts {
-		visited[s] = true
-	}
+			// Invariant 3: When a hub-known task has only skipped work (no unresolved
+			// push blockers) and the hub resets its current project after a move,
+			// resetting unblocks local moves.
+			if checkTitleGuard && cur.hubHasTask && cur.spokeHasTask && cur.mode == modePush && cur.everMoved &&
+				moveBlocked(cur, true) &&
+				cur.commentDisp != FederationDispositionLocalOnly && cur.titleDisp != FederationDispositionLocalOnly &&
+				cur.commentDisp != "" && cur.titleDisp != "" {
+				after := applyReset(cur, cur.project)
+				require.False(t, moveBlocked(after, true), "moved task stayed move-blocked after current-project reset: before=%+v after=%+v", cur, after)
+			}
 
-	var reachedReadOnlyKeep, reachedSkipKeep, reachedUnblockedAfterReset bool
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-
-		// Invariant 1: Purged tasks never return.
-		require.False(t, cur.purgedReturned, "purged task returned in state %+v", cur)
-		// Invariant 2: Unshared skipped/local-only work never leaks via push or move.
-		require.False(t, cur.leakedUnshared, "unshared work leaked in state %+v", cur)
-
-		if cur.kind == kindSpokeUnsent && cur.mode == modeReadOnly && cur.spokeHasTask && !cur.hubHasTask {
-			reachedReadOnlyKeep = true
-		}
-		if cur.kind == kindSpokeUnsent && cur.creationDisp == FederationDispositionSkipped && cur.spokeHasTask {
-			reachedSkipKeep = true
-		}
-		if cur.everMoved && cur.spokeHasTask && !moveBlocked(cur) {
-			reachedUnblockedAfterReset = true
-		}
-
-		// Invariant 3: When a hub-known task has only skipped work (no unresolved
-		// push blockers) and the hub purges it (or resets its current project after
-		// a move), resetting unblocks local moves.
-		if cur.hubHasTask && cur.spokeHasTask && cur.mode == modePush && cur.everMoved &&
-			moveBlocked(cur) &&
-			cur.commentDisp != FederationDispositionLocalOnly && cur.titleDisp != FederationDispositionLocalOnly &&
-			cur.commentDisp != "" && cur.titleDisp != "" {
-			after := applyReset(cur, cur.project)
-			require.False(t, moveBlocked(after), "moved task stayed move-blocked after current-project reset: before=%+v after=%+v", cur, after)
-		}
-
-		for _, nxt := range step(cur) {
-			if !visited[nxt] {
-				visited[nxt] = true
-				queue = append(queue, nxt)
+			for _, nxt := range step(cur) {
+				if !visited[nxt] {
+					visited[nxt] = true
+					queue = append(queue, nxt)
+				}
 			}
 		}
+		return len(visited), foundLeak, foundPurgedReturn, reachedReadOnlyKeep, reachedSkipKeep, reachedLocalOnly, reachedPrivate, reachedUnblockedAfterReset
 	}
+
+	visitedCount, foundLeak, foundPurgedReturn, reachedReadOnlyKeep, reachedSkipKeep, reachedLocalOnly, reachedPrivate, reachedUnblockedAfterReset := runBFS(true)
+	require.False(t, foundPurgedReturn, "purged task returned")
+	require.False(t, foundLeak, "unshared work leaked via move")
 	require.True(t, reachedReadOnlyKeep, "model must reach read-only held task retention")
 	require.True(t, reachedSkipKeep, "model must reach skipped local task retention")
+	require.True(t, reachedLocalOnly, "model must reach local-only disposition")
+	require.True(t, reachedPrivate, "model must reach private disposition")
 	require.True(t, reachedUnblockedAfterReset, "model must reach unblocked moves after reset")
-	t.Logf("verified %d reachable states across purge/reset/skip/rejoin/move state space", len(visited))
+
+	// Negative control: removing the skipped-title guard must expose a leak.
+	_, controlLeak, _, _, _, _, _, _ := runBFS(false)
+	require.True(t, controlLeak, "negative control without skipped-title guard must detect unshared leak")
+	t.Logf("verified %d reachable states across purge/reset/skip/rejoin/private/move state space", visitedCount)
 }
 
 func TestFederationDispositionNamesAreDistinct(t *testing.T) {
