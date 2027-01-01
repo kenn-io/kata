@@ -19,8 +19,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata federation quarantine skip`, and tasks you created offline before joining
   again without `--push`. Comments, and labels and links you added to shared
   tasks, stay too. Work on tasks that ever moved between projects can still be
-  lost. After a skip, move tasks on the hub while surviving skipped work remains,
-  because your computer can refuse to move them. See
+  lost. After a skip, move affected tasks on the hub while surviving skipped
+  work remains, because your computer can refuse to move them. See
   [What a reset keeps](operations/federation.md#what-a-reset-keeps).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or

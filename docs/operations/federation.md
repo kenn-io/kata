@@ -3246,12 +3246,10 @@ resets and [only some of the skipped work stays](#what-a-reset-keeps).
 
 A skipped task that stays local never reaches the hub, and neither do later
 changes to it. To share it, create it again as a new task. A move sends the
-task's comments to the hub, so while a project holds surviving skipped or
-local-only work the spoke refuses to move tasks into or out of it, and refuses
-to move a task with a skipped or local-only comment, with
-`federated_move_unsupported`. Move the task on the hub instead. Once a hub purge
-removes the only tasks that had skipped work, unrelated moves in that project
-succeed again.
+task's comments and links to the hub, so the spoke refuses to move a task with
+surviving skipped work (or linked to one) with `federated_move_unsupported`.
+Move that task on the hub instead; unrelated tasks in the project can still move
+unless the project holds rejoin local-only work.
 
 If you moved the task to another shared project, fix the cause and retry instead
 of skipping. When you skip a comment edit, the hub never gets it, so that task
@@ -3365,7 +3363,9 @@ If one skipped edit adds and removes links, or adds several links and a later
 edit removes one of them, the reset drops that edit. If
 the hub received a new task but its reply got lost, and the hub then purges
 that task, your copy stays, and enabling push after a read-only rejoin creates
-the task on the hub again. Work skipped with an older version of Kata is lost.
+the task on the hub again. Restoring a backup with `--new-instance` assigns a
+new instance ID, so held offline tasks from the old instance are lost at the
+next purge reset. Work skipped with an older version of Kata is lost.
 Run `kata export` before the reset if you need any work that it does not keep.
 
 ## Consistency limitations

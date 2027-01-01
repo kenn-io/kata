@@ -51,9 +51,15 @@ func TestShouldKeepSkippedEventUnits(t *testing.T) {
 	require.False(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.links_changed", payload: jsontext.Value(`{"blocks_added_uids":["` + u2 + `"],"related_removed_uids":["` + u2 + `"]}`)}, state))
 	require.False(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.links_changed", payload: jsontext.Value(`{"parent_set_uid":"` + u2 + `"}`)}, state))
 
-	// Issue owned by another project is left alone during projA's reset; purged issue drops.
+	// Issue owned by another project is left alone during projA's reset; purged issue drops
+	// unless a prior reset already saved the keep decision (mid-download second reset).
 	require.True(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: uMov, typ: "issue.updated"}, state))
 	require.False(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: uGone, typ: "issue.commented"}, state))
+	require.True(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: uGone, typ: "issue.commented", keptByReset: true}, state))
+	// When the issue is present in the projection, a saved keep decision still drops a later-removed label.
+	require.False(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.labeled", payload: jsontext.Value(`{"label":"removed"}`), keptByReset: true}, state))
+	// A saved link to a peer not yet downloaded survives a mid-download second reset.
+	require.True(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.linked", payload: jsontext.Value(`{"from_uid":"` + u1 + `","to_uid":"` + uGone + `","type":"blocks"}`), keptByReset: true}, state))
 }
 
 // Exhaustively explores the purge / reset / quarantine-skip / read-only-rejoin /
@@ -442,6 +448,7 @@ func TestFederationDispositionNamesAreDistinct(t *testing.T) {
 		FederationDispositionLocalOnly,
 		FederationDispositionSkipped,
 		FederationDispositionPrivate,
+		federationDispositionSkippedKept,
 	} {
 		require.NotEmpty(t, d)
 		require.False(t, seen[d], fmt.Sprintf("duplicate disposition value %q", d))

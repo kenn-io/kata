@@ -34,6 +34,11 @@ const (
 	FederationDispositionLocalOnly FederationEventDisposition = "local"
 	FederationDispositionSkipped   FederationEventDisposition = "skipped"
 	FederationDispositionPrivate   FederationEventDisposition = "private"
+
+	// federationDispositionSkippedKept records a skipped event whose keep
+	// decision was already saved by a prior reset, so a follow-up reset mid-
+	// download does not drop it while its issue's baseline has not arrived.
+	federationDispositionSkippedKept FederationEventDisposition = "skipped_kept"
 )
 
 func federationDispositionInSQL(alias string, dispositions ...FederationEventDisposition) string {
@@ -42,6 +47,14 @@ func federationDispositionInSQL(alias string, dispositions ...FederationEventDis
 		quoted[i] = `'` + string(d) + `'`
 	}
 	return `EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid AND value IN (` + strings.Join(quoted, ",") + `))`
+}
+
+func federationSkippedDispositionSQL(alias string) string {
+	return federationDispositionInSQL(alias, FederationDispositionSkipped, federationDispositionSkippedKept)
+}
+
+func federationUnsharedDispositionSQL(alias string) string {
+	return federationDispositionInSQL(alias, FederationDispositionLocalOnly, FederationDispositionSkipped, federationDispositionSkippedKept)
 }
 
 // SkipFederationEvents marks the unresolved local-origin events listed in uids
@@ -88,11 +101,12 @@ func SkipFederationEvents(ctx context.Context, tx *sql.Tx, projectID int64, uids
 }
 
 type skippedResetCandidate struct {
-	id       int64
-	uid      string
-	issueUID string
-	typ      string
-	payload  jsontext.Value
+	id          int64
+	uid         string
+	issueUID    string
+	typ         string
+	payload     jsontext.Value
+	keptByReset bool
 }
 
 type skippedResetState struct {
@@ -115,7 +129,9 @@ func normalizeResetLinkKey(from, to, typ string) FoldLinkKey {
 // shouldKeepSkippedEvent decides at reset time whether one skipped event in the
 // resetting project should survive the reset. Events for issues currently owned
 // by another project are left alone here (the destination's own reset clears
-// them when it replaces that issue's projection).
+// them when it replaces that issue's projection). Events whose keep decision
+// was already saved by an earlier reset survive if their issue has not arrived
+// yet during a follow-up reset mid-download.
 func shouldKeepSkippedEvent(ev skippedResetCandidate, state skippedResetState) bool {
 	if ev.issueUID == "" {
 		return false
@@ -124,7 +140,10 @@ func shouldKeepSkippedEvent(ev skippedResetCandidate, state skippedResetState) b
 	if exists && ownerProject != state.projectID {
 		return true
 	}
-	if !exists || state.movedIssues[ev.issueUID] {
+	if !exists {
+		return ev.keptByReset
+	}
+	if state.movedIssues[ev.issueUID] {
 		return false
 	}
 	if state.unsentCreations[ev.issueUID] {
@@ -141,25 +160,49 @@ func shouldKeepSkippedEvent(ev skippedResetCandidate, state skippedResetState) b
 		from, fromOK := StringValue(payload["from_uid"])
 		to, toOK := StringValue(payload["to_uid"])
 		typ, typOK := StringValue(payload["type"])
-		return fromOK && toOK && typOK && state.currentLinks[normalizeResetLinkKey(from, to, typ)]
+		if !fromOK || !toOK || !typOK {
+			return false
+		}
+		if state.currentLinks[normalizeResetLinkKey(from, to, typ)] {
+			return true
+		}
+		if ev.keptByReset {
+			peer := to
+			if peer == ev.issueUID {
+				peer = from
+			}
+			_, peerExists := state.issueProjects[peer]
+			return !peerExists
+		}
+		return false
 	case "issue.links_changed":
-		return skippedLinksChangedStillLive(ev.issueUID, ev.payload, state.currentLinks)
+		return skippedLinksChangedStillLive(ev.issueUID, ev.payload, state.currentLinks, ev.keptByReset, state.issueProjects)
 	default:
 		return false
 	}
 }
 
-func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLinks map[FoldLinkKey]bool) bool {
+func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLinks map[FoldLinkKey]bool, keptByReset bool, issueProjects map[string]int64) bool {
 	payload := PayloadMap(raw)
 	for _, removedKey := range []string{"parent_removed_uid", "blocks_removed_uids", "blocked_by_removed_uids", "related_removed_uids"} {
 		if v, ok := payload[removedKey]; ok && len(v) > 0 && string(v) != "null" && string(v) != "[]" && string(v) != `""` {
 			return false
 		}
 	}
+	linkStillLive := func(from, to, typ, peer string) bool {
+		if currentLinks[normalizeResetLinkKey(from, to, typ)] {
+			return true
+		}
+		if keptByReset {
+			_, peerExists := issueProjects[peer]
+			return !peerExists
+		}
+		return false
+	}
 	added := 0
 	if parent, ok := StringValue(payload["parent_set_uid"]); ok && parent != "" {
 		added++
-		if !currentLinks[normalizeResetLinkKey(issueUID, parent, "parent")] {
+		if !linkStillLive(issueUID, parent, "parent", parent) {
 			return false
 		}
 	}
@@ -178,7 +221,7 @@ func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLi
 			if spec.reverse {
 				from, to = peer, issueUID
 			}
-			if !currentLinks[normalizeResetLinkKey(from, to, spec.typ)] {
+			if !linkStillLive(from, to, spec.typ, peer) {
 				return false
 			}
 		}
@@ -186,31 +229,53 @@ func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLi
 	return added > 0
 }
 
+func collectSkippedCandidateIssueUIDs(c skippedResetCandidate, dst map[string]struct{}) {
+	if c.issueUID != "" {
+		dst[c.issueUID] = struct{}{}
+	}
+	switch c.typ {
+	case "issue.linked":
+		payload := PayloadMap(c.payload)
+		if from, ok := StringValue(payload["from_uid"]); ok && from != "" {
+			dst[from] = struct{}{}
+		}
+		if to, ok := StringValue(payload["to_uid"]); ok && to != "" {
+			dst[to] = struct{}{}
+		}
+	case "issue.links_changed":
+		payload := PayloadMap(c.payload)
+		if parent, ok := StringValue(payload["parent_set_uid"]); ok && parent != "" {
+			dst[parent] = struct{}{}
+		}
+		for _, key := range []string{"blocks_added_uids", "blocked_by_added_uids", "related_added_uids"} {
+			for _, peer := range stringSlice(payload[key]) {
+				if peer != "" {
+					dst[peer] = struct{}{}
+				}
+			}
+		}
+	}
+}
+
 // pruneSkippedEventsForReset deletes skipped events in projectID that must not
 // survive a hub purge reset, evaluating against the live pre-reset projection
 // (issues, issue_labels, links) before clearFederatedProjection removes them.
-// If the projection for projectID is already empty (for example, a second reset
-// running after an interrupted reset already cleared the projection), pruning
-// is skipped so previously retained skipped events survive until the new
-// baseline arrives.
+// For surviving skipped events owned by projectID, it saves the keep decision
+// (federationDispositionSkippedKept) so a second reset while the baseline is
+// still downloading preserves them even when local-only tasks or earlier pages
+// make the project's projection non-empty.
 func pruneSkippedEventsForReset(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	var hasProjection bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM issues WHERE project_id=$1)`, projectID).Scan(&hasProjection); err != nil {
-		return err
-	}
-	if !hasProjection {
-		return nil
-	}
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, projectID).Scan(&projectUID); err != nil {
 		return err
 	}
 	prefix := FederationAcknowledgedEventPrefix + projectUID + "."
-	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.uid, COALESCE(e.issue_uid,''), e.type, e.payload
+	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.uid, COALESCE(e.issue_uid,''), e.type, e.payload, m.value
  FROM meta m
  JOIN events e ON +e.project_id=$1 AND e.uid=substr(m.key,length($2)+1)
- WHERE m.key>=$2 AND m.key<$3 AND m.value=$4`,
-		projectID, prefix, FederationAcknowledgedEventPrefix+projectUID+"z", string(FederationDispositionSkipped))
+ WHERE m.key>=$2 AND m.key<$3 AND m.value IN ($4,$5)`,
+		projectID, prefix, FederationAcknowledgedEventPrefix+projectUID+"z",
+		string(FederationDispositionSkipped), string(federationDispositionSkippedKept))
 	if err != nil {
 		return err
 	}
@@ -218,16 +283,15 @@ func pruneSkippedEventsForReset(ctx context.Context, tx *sql.Tx, projectID int64
 	issueUIDSet := map[string]struct{}{}
 	for rows.Next() {
 		var c skippedResetCandidate
-		var payload string
-		if err := rows.Scan(&c.id, &c.uid, &c.issueUID, &c.typ, &payload); err != nil {
+		var payload, val string
+		if err := rows.Scan(&c.id, &c.uid, &c.issueUID, &c.typ, &payload, &val); err != nil {
 			_ = rows.Close()
 			return err
 		}
 		c.payload = jsontext.Value(payload)
+		c.keptByReset = val == string(federationDispositionSkippedKept)
 		candidates = append(candidates, c)
-		if c.issueUID != "" {
-			issueUIDSet[c.issueUID] = struct{}{}
-		}
+		collectSkippedCandidateIssueUIDs(c, issueUIDSet)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(candidates) == 0 {
 		return err
@@ -239,12 +303,19 @@ func pruneSkippedEventsForReset(ctx context.Context, tx *sql.Tx, projectID int64
 	}
 	for _, ev := range candidates {
 		if shouldKeepSkippedEvent(ev, state) {
+			if !ev.keptByReset && state.issueProjects[ev.issueUID] == projectID {
+				if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2 AND value=$3`,
+					string(federationDispositionSkippedKept), prefix+ev.uid, string(FederationDispositionSkipped)); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id=$1`, ev.id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 AND value=$2`, prefix+ev.uid, string(FederationDispositionSkipped)); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 AND value IN ($2,$3)`,
+			prefix+ev.uid, string(FederationDispositionSkipped), string(federationDispositionSkippedKept)); err != nil {
 			return err
 		}
 	}
@@ -421,7 +492,7 @@ func clearDroppedSkippedCommentGuards(ctx context.Context, tx *sql.Tx, projectID
         SELECT 1 FROM events e
          WHERE e.issue_uid=i.uid
            AND e.type IN ('issue.commented','issue.comment_edited','issue.created','issue.snapshot','`+RepeatedImportEventType+`')
-           AND `+federationDispositionInSQL("e", FederationDispositionLocalOnly, FederationDispositionSkipped)+`
+           AND `+federationUnsharedDispositionSQL("e")+`
       )
  )`, FederationSkippedCommentPrefix, projectID)
 	return err

@@ -138,7 +138,7 @@ func (e *PrivateIssuesError) Is(target error) bool { return target == ErrPrivate
 // federationUnacceptedLocalSQL identifies local events the hub does not have:
 // those refused after a rejoin, those skipped, and those of private issues.
 func federationUnacceptedLocalSQL(alias string) string {
-	return federationDispositionInSQL(alias, FederationDispositionLocalOnly, FederationDispositionPrivate, FederationDispositionSkipped)
+	return federationDispositionInSQL(alias, FederationDispositionLocalOnly, FederationDispositionPrivate, FederationDispositionSkipped, federationDispositionSkippedKept)
 }
 
 // FederationPrivateEventSQL identifies local events kept off the hub because
@@ -151,7 +151,7 @@ func FederationPrivateEventSQL(alias string) string {
 // cursor: those accepted out of order, those kept local-only after a rejoin
 // refusal, and those an operator skipped.
 func FederationResolvedEventSQL(alias string) string {
-	return federationDispositionInSQL(alias, FederationDispositionAccepted, FederationDispositionLocalOnly, FederationDispositionSkipped)
+	return federationDispositionInSQL(alias, FederationDispositionAccepted, FederationDispositionLocalOnly, FederationDispositionSkipped, federationDispositionSkippedKept)
 }
 
 // privateEventIssueSQL reports whether another, unshared project holds the
