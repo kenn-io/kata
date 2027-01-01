@@ -52,7 +52,8 @@
     return saved.flatMap((value, index) => {
       const item = value as KataTaskChecklistItem | null
       if (typeof item?.id !== 'string' || typeof item.text !== 'string') return []
-      const key = keys[item.id] ? `${item.id}:${index}` : item.id
+      let key = item.id
+      while (keys[key]) key += `:${index}`
       keys[key] = true
       return [{ key, index, item }]
     })

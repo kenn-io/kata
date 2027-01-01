@@ -535,10 +535,8 @@ describe('kata task view builder', () => {
   })
 })
 
-test('ignores a saved date that is not text', () => {
-  const issue = {
-    metadata: { scheduled_on: 20270101, deadline_on: {} },
-  } as unknown as KataTaskSummary
-  expect(scheduledDate(issue)).toBeUndefined()
-  expect(deadlineDate(issue)).toBeUndefined()
+test.each([20270101, {}, 'soon', '2027-13-01'])('ignores the unreadable date %j', (saved) => {
+  const issue = { metadata: { scheduled_on: saved, deadline_on: '2027-01-02T09:00:00Z' } }
+  expect(scheduledDate(issue as unknown as KataTaskSummary)).toBeUndefined()
+  expect(deadlineDate(issue as unknown as KataTaskSummary)).toBe('2027-01-02')
 })

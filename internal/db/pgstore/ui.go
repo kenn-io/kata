@@ -722,10 +722,8 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 					string(issue.Metadata), readyAt,
 					scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone),
 				)
-				if err != nil {
-					return nil, fmt.Errorf("read UI issue %s schedule: %w", issue.UID, err)
-				}
-				if !due {
+				// An unreadable start date counts as absent, as it does in every view.
+				if err == nil && !due {
 					continue
 				}
 			}

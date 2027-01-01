@@ -39,5 +39,11 @@ func RunUISnapshotUnreadableDatesContract(t *testing.T, open func(*testing.T) db
 				require.ElementsMatch(t, []string{ordinary.UID, unreadable.UID}, uiIssueUIDs(snapshot.Issues), metadata)
 			}
 		}
+		ready, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+			View: "all-open", ProjectUID: project.UID, Statuses: []string{"ready"},
+			TimeZone: "UTC", DefaultTimezone: "UTC", LocalDate: "2026-09-02",
+		})
+		require.NoError(t, err, metadata)
+		require.ElementsMatch(t, []string{ordinary.UID, unreadable.UID}, uiIssueUIDs(ready.Issues), metadata)
 	}
 }

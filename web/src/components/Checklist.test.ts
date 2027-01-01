@@ -73,6 +73,18 @@ describe('Checklist', () => {
     expect(screen.getByRole('button', { name: 'Add item' })).toBeTruthy()
   })
 
+  it('removes the chosen row when a repeated ID looks like another row', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const items = [
+      { id: 'a:2', text: 'First', done: true },
+      { id: 'a', text: 'Second', done: false },
+      { id: 'a', text: 'Third', done: false },
+    ]
+    render(Checklist, { props: { issue: makeIssue(items), onPatchMetadata } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Third' }))
+    expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', { checklist: items.slice(0, 2) })
+  })
+
   it('full-replaces checklist metadata for add, toggle, and remove', async () => {
     const onPatchMetadata = vi.fn(async () => true)
 

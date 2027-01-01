@@ -2,7 +2,7 @@ import { authorName } from '@kenn-io/kata-ui'
 
 import { buildAttentionGroups, type AttentionViewer } from './attention'
 import type { UISnapshot } from '../state/snapshot'
-import { localDateString } from './dates'
+import { localDateString, validISODate } from './dates'
 import type {
   KataProjectSummary,
   KataTaskGroup,
@@ -34,9 +34,10 @@ export function httpURL(value: unknown): string | undefined {
   return undefined
 }
 
-// Another Kata server can store a date that is not text.
+// Another Kata server can store a date that cannot be read.
 function issueDate(value: unknown): string | undefined {
-  return typeof value === 'string' ? value.slice(0, 10) : undefined
+  const day = typeof value === 'string' ? value.slice(0, 10) : ''
+  return validISODate(day) ? day : undefined
 }
 
 export function agendaDateTitle(date: string, today: string): string {
