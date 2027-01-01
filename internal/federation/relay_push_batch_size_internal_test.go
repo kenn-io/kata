@@ -43,7 +43,7 @@ func testRelayArtifactPair(seq int64, payloadBytes int) (db.RelayEnvelope, embed
 			ProjectUID:        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			IssueUID:          "01ARZ3NDEKTSV4RRFFQ69G5FAW",
 			Provider:          "provider<a&b>",
-			Model:             "model<x&y>",
+			Model:             "model<x&y>\u2028\u2029",
 			ModelRevision:     "rev>1&2",
 			Normalization:     "l2",
 			Preprocessing:     "default<>&",

@@ -64,7 +64,7 @@ func nextRelayPushBatchEnvelopes(stream string, after int64, envelopes []db.Rela
 // escaping and nil-slice formatting to match the exact bytes oapi-codegen-dd
 // writes on the wire.
 func marshalRelayWireJSON(v any) ([]byte, error) {
-	return json.Marshal(v, jsontext.EscapeForHTML(true), json.FormatNilSliceAsNull(true))
+	return json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), json.FormatNilSliceAsNull(true))
 }
 
 func relayWireBatchOverhead(stream string, after int64) (int, error) {
