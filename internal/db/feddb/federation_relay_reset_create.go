@@ -152,7 +152,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		return db.RelayResetCheckpoint{}, err
 	}
 	if found {
-		result, refresh, err := p.retainedCheckpoint(ctx, create, cached)
+		result, refresh, err := p.retainedCheckpoint(ctx, create, cached, requestedEpoch)
 		if err != nil {
 			return db.RelayResetCheckpoint{}, err
 		}
@@ -190,7 +190,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 // reports whether it must be rebuilt: a later root purge or installed
 // upstream checkpoint made its snapshot obsolete, or history grew past a
 // checkpoint the grant has not activated yet.
-func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relayResetCreate, cached string) (db.RelayResetCheckpoint, bool, error) {
+func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relayResetCreate, cached string, requestedEpoch int64) (db.RelayResetCheckpoint, bool, error) {
 	var result db.RelayResetCheckpoint
 	if err := json.Unmarshal([]byte(cached), &result, json.RejectUnknownMembers(true)); err != nil {
 		return db.RelayResetCheckpoint{}, false, err
@@ -216,7 +216,12 @@ func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relay
 	if err != nil {
 		return db.RelayResetCheckpoint{}, false, err
 	}
-	if !refresh && result.Translation.Authority.Epoch == create.grant.RelayResetEpoch+1 {
+	// When an installing peer requests a fresh checkpoint (requestedEpoch == 0),
+	// rebuild if newer history arrived after the unactivated checkpoint was
+	// captured. When a peer already at epoch+1 explicitly requests epoch+1 to
+	// recover and activate the prepared checkpoint, reuse it without rebuilding
+	// past checkpoint capacity.
+	if !refresh && requestedEpoch != create.grant.RelayResetEpoch+1 && result.Translation.Authority.Epoch == create.grant.RelayResetEpoch+1 {
 		latest, err := p.Backend.LatestEventID(ctx, create.project.ID)
 		if err != nil {
 			return db.RelayResetCheckpoint{}, false, err
