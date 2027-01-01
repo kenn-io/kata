@@ -350,6 +350,28 @@ func TestDocbankSetupRejectsRunningDaemonUsingDifferentVault(t *testing.T) {
 	require.ErrorContains(t, err, teamHome)
 }
 
+func TestSameDocbankHomeDoesNotCollapseSymlinkParentOrTrimSpaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	root := t.TempDir()
+	otherParent := t.TempDir()
+	otherDir := filepath.Join(otherParent, "nested")
+	require.NoError(t, os.MkdirAll(otherDir, 0o700))
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Symlink(otherDir, link))
+
+	teamVault := filepath.Join(root, "vault")
+	require.NoError(t, os.MkdirAll(teamVault, 0o700))
+	otherVault := filepath.Join(otherParent, "vault")
+	require.NoError(t, os.MkdirAll(otherVault, 0o700))
+
+	// link/../vault resolves to otherParent/vault, NOT root/vault, even though filepath.Clean equates them.
+	require.False(t, sameDocbankHome(link+"/../vault", teamVault))
+	require.True(t, sameDocbankHome(link+"/../vault", otherVault))
+	require.False(t, sameDocbankHome(teamVault+" ", teamVault))
+}
+
 func TestDocbankSetupFailsWhenRunningDaemonHealthCannotConfirmVault(t *testing.T) {
 	for _, tc := range []struct {
 		name, health, wantErr string

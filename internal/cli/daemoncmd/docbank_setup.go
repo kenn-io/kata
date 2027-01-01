@@ -114,7 +114,7 @@ func NewDocbankSetupCmd() *cobra.Command {
 			}
 			hasSection := have != config.DocbankConfig{}
 			if hasSection {
-				if have, err = config.NormalizeDocbankConfig(have); err != nil || have != want {
+				if have, err = config.NormalizeDocbankConfig(have); err != nil || !sameDocbankSetupConfig(have, want) {
 					return fmt.Errorf("%s already has a different [docbank] section; edit or remove it, then rerun", path)
 				}
 			}
@@ -250,13 +250,13 @@ func verifyRunningDaemonDocbank(ctx context.Context, want config.DocbankConfig, 
 	cfg := res.JSON200.DocbankConfig
 	rawReportedHome := ""
 	if cfg.LocalHome != nil {
-		rawReportedHome = strings.TrimSpace(*cfg.LocalHome)
+		rawReportedHome = *cfg.LocalHome
 	}
-	displayReportedHome := textsafe.Line(rawReportedHome)
+	displayReportedHome := textsafe.Line(strings.TrimSpace(rawReportedHome))
 	if want.UsesLocal() {
 		switch cfg.State {
 		case generated.Local:
-			if rawReportedHome == "" {
+			if strings.TrimSpace(rawReportedHome) == "" {
 				return fmt.Errorf("the running Kata daemon did not report its local Docbank vault path; upgrade or restart the daemon to confirm it uses %s", want.Home)
 			}
 			if !sameDocbankHome(rawReportedHome, want.Home) {
@@ -294,10 +294,19 @@ func verifyRunningDaemonDocbank(ctx context.Context, want config.DocbankConfig, 
 	}
 }
 
-func sameDocbankHome(a, b string) bool {
-	if filepath.Clean(a) == filepath.Clean(b) {
+func sameDocbankSetupConfig(have, want config.DocbankConfig) bool {
+	if have == want {
 		return true
 	}
+	if have.UsesLocal() && want.UsesLocal() && have.Home != "" && want.Home != "" {
+		haveHome, wantHome := have.Home, want.Home
+		have.Home, want.Home = "", ""
+		return have == want && sameDocbankHome(haveHome, wantHome)
+	}
+	return false
+}
+
+func sameDocbankHome(a, b string) bool {
 	ra, errA := pathresolve.EvalSymlinksAllowMissing(a)
 	rb, errB := pathresolve.EvalSymlinksAllowMissing(b)
 	return errA == nil && errB == nil && filepath.Clean(ra) == filepath.Clean(rb)

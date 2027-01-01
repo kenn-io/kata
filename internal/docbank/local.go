@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -27,9 +28,14 @@ import (
 
 const docbankService = "docbank"
 
-// absoluteDocbankHome preserves parent traversal segments until symlinks are
-// resolved, avoiding lexical collapsing of symlink/../vault.
+// absoluteDocbankHome resolves relative paths against the working directory.
+// On Windows, filepath.Abs handles rooted and drive-relative paths (\vault,
+// C:vault) and matches Windows' lexical cleaning before junctions. On Unix, it
+// preserves .. segments so symlinks are resolved before parent traversal.
 func absoluteDocbankHome(h string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(h)
+	}
 	if filepath.IsAbs(h) {
 		return h, nil
 	}
@@ -68,8 +74,8 @@ type Local struct {
 
 // ResolveHome returns the pinned Home when set, else LocalHome.
 func (l Local) ResolveHome() (string, error) {
-	if h := strings.TrimSpace(l.Home); h != "" {
-		abs, err := absoluteDocbankHome(h)
+	if l.Home != "" {
+		abs, err := absoluteDocbankHome(l.Home)
 		if err != nil {
 			return "", fmt.Errorf("resolve docbank home: %w", err)
 		}

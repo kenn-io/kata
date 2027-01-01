@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -70,12 +70,10 @@ func (c DocbankConfig) ResolveKey() (string, error) {
 	return key, nil
 }
 func normalizeDocbank(c *DocbankConfig) error {
-	rawHome := c.Home
-	if strings.ContainsFunc(rawHome, unicode.IsControl) {
+	if strings.ContainsFunc(c.Home, unicode.IsControl) {
 		return fmt.Errorf("docbank.home must not contain control characters")
 	}
-	c.Home = strings.TrimSpace(rawHome)
-	if rawHome != "" && c.Home == "" {
+	if c.Home != "" && strings.TrimSpace(c.Home) == "" {
 		return fmt.Errorf("docbank.home must not be blank")
 	}
 	c.URL = strings.TrimSpace(c.URL)
@@ -97,9 +95,10 @@ func normalizeDocbank(c *DocbankConfig) error {
 		if !filepath.IsAbs(expanded) {
 			return fmt.Errorf("docbank.home must be an absolute path or start with ~/")
 		}
-		// Preserve parent traversal segments until symlinks are resolved at discovery time.
-		if !slices.Contains(strings.Split(filepath.ToSlash(expanded), "/"), "..") {
+		if runtime.GOOS == "windows" {
 			expanded = filepath.Clean(expanded)
+		} else if trimmed := strings.TrimRight(expanded, "/"); trimmed != "" {
+			expanded = trimmed
 		}
 		c.Home = expanded
 	}
