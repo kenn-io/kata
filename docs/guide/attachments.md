@@ -259,6 +259,12 @@ scoped_operation_forbidden`, and callers restricted by team visibility or
 `X-Kata-Project-Scope` receive `403 docbank_link_forbidden`. Restricted callers
 can still upload new files with `kata docbank attachments add`.
 
+In a shared project, upgrade Kata on your computer, any relay between, and the
+hub. When an older computer or relay shares only some of the hub's projects, an
+upgraded hub refuses its links, and the command fails with `502
+hub_credential_rejected`. The credential is fine; upgrade that computer or
+relay. Uploads and downloads keep working meanwhile.
+
 Kata refuses directories, trashed files, versions belonging to another node,
 and file names that fail the same rules as uploads. Names must be valid UTF-8,
 contain 1 to 255 bytes, and contain no `/`, `\`, or control characters; `.` and
