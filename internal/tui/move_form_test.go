@@ -176,6 +176,16 @@ func TestMovePickerShowsAreaToTellSameNamedProjectsApart(t *testing.T) {
 	require.Equal(t, []string{"solo"}, moveLabels(m), "the filter matches names")
 }
 
+func TestMovePickerFoldsAccentsInNamesAreasAndQueries(t *testing.T) {
+	api := &moveTestAPI{projects: []tuiclient.ProjectSummary{
+		moveProject(2, "Café ops", "", "Montréal"),
+		moveProject(3, "Café ops", "", "Paris"),
+	}}
+	m := openMove(t, moveModel(t, api))
+	m = typeString(m, "montreal óps cafe")
+	require.Equal(t, []string{"Café ops · Montréal"}, moveLabels(m))
+}
+
 func TestMovePreviewNamesTheMoveAndListsDescendants(t *testing.T) {
 	family := func(kids ...tuiclient.Issue) func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
 		return func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {

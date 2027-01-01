@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/tui/tuiclient"
+	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -246,14 +247,14 @@ func moveDestinationContexts(projects []tuiclient.ProjectSummary) map[string]str
 	return nameContext
 }
 
-// choices matches every filter word against the project name or its displayed context, in any order and case.
+// choices matches each word against the project name or displayed context, ignoring order, case, and accents.
 func (s moveState) choices() []moveChoice {
-	words := strings.Fields(strings.ToLower(s.filter.Value()))
+	words := strings.Fields(textmatch.Fold(s.filter.Value()))
 	var out []moveChoice
 projects:
 	for _, p := range s.projects {
 		extra := s.nameContext[p.UID]
-		name, detail := strings.ToLower(p.Name), strings.ToLower(extra)
+		name, detail := textmatch.Fold(p.Name), textmatch.Fold(extra)
 		for _, word := range words {
 			if !strings.Contains(name, word) && !strings.Contains(detail, word) {
 				continue projects
