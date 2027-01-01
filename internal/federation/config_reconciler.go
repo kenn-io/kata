@@ -1295,6 +1295,23 @@ func convergeLocalMapping(
 		return false, nil
 	}
 
+	// When an unbound active local project already shares the hub project's UID
+	// (the normal state after `kata federation leave`), rejoin it instead of
+	// re-adopting so local history stays intact and the hub is not sent a
+	// second adoption baseline. Existing bindings (which still need the
+	// binding-name check in adoptExistingReplica) and retained placeholders
+	// (including restored ones carrying the retained marker) keep AdoptExisting
+	// true without re-running AdoptProjectIntoFederation.
+	adoptExisting := preflight.hasBinding ||
+		preflight.localProject.UID != preflight.hubProject.UID ||
+		preflight.localProject.DeletedAt != nil
+	if !adoptExisting {
+		retained, err := store.IsFederationRetainedProject(ctx, preflight.localProject.UID)
+		if err != nil {
+			return false, reconcileError(ErrLocalStorage, "check retained federation project")
+		}
+		adoptExisting = retained
+	}
 	params := replica.EnsureFederationReplicaParams{
 		HubClientFactory:     CredentialHTTPClient,
 		HubURL:               preflight.hubBaseURL,
@@ -1304,7 +1321,7 @@ func convergeLocalMapping(
 		ReplayHorizonEventID: preflight.hubProject.ReplayHorizonEventID,
 		Credential:           credential,
 		PushEnabled:          true,
-		AdoptExisting:        true,
+		AdoptExisting:        adoptExisting,
 		ProjectEventSink:     projectEventSink,
 		ProjectResetSink:     projectResetSink,
 	}

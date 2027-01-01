@@ -2896,9 +2896,10 @@ sent through the pipe.
 Keep reading stdout until Kata exits. A write to a full pipe can block shutdown.
 Without the flag, closing stdin has no effect.
 
-`kata digest` groups recent activity by actor. Use `kata audit closes` to review
-close discipline and find lazy or duplicate closes. Each close has its own
-row, so reopening and closing an issue again preserves earlier sessions.
+`kata digest` groups recent activity by actor and shows each project's current
+name. Use `kata audit closes` to review close discipline and find lazy or
+duplicate closes. Each close has its own row, so reopening and closing an issue
+again preserves earlier sessions.
 
 ```sh
 kata audit closes --issue spoke-project#abc4 --json

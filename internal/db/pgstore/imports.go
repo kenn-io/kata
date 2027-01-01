@@ -328,7 +328,7 @@ func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen boo
 		return issue, time.Time{}, err
 	}
 	var stored string
-	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_id=$1 AND type='issue.reopened' ORDER BY created_at DESC LIMIT 1`, issueID).Scan(&stored)
+	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_uid=$1 AND type='issue.reopened' ORDER BY created_at DESC LIMIT 1`, issue.UID).Scan(&stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return issue, time.Time{}, nil
 	}

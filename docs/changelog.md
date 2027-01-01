@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Start the daemon even when the scheduled backup folder is unavailable, such
+  as an external drive that is not connected. Kata shows the error in Settings,
+  logs it, and retries at the next backup interval, creating the storage
+  subdirectory once the folder returns. See
+  [Scheduled backups](operations/backup-restore.md#scheduled-backups).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See
@@ -268,6 +273,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   accepts `event = "issue.moved"`. Existing hooks on `issue.*` or `*` start
   receiving this event too, once per moved issue, so check that their scripts
   handle it. See [issue lifecycle](reference/cli.md#issue-lifecycle).
+- Daemon hooks now receive the issue for changes synced from another computer,
+  with its title, owner, labels, and status. The issue is left out if it has
+  been purged or has moved to another project since the event. This also
+  applies to changes made on the same computer.
+- `KATA_PROJECT_NAME` in daemon hooks and the project names in `kata digest` are
+  now the project's current name on this computer. Before, they could show a
+  name from before a rename, or the name on another computer, which no command
+  accepted.
+- Keep an issue open when it was reopened on another computer after it was
+  closed in Beads, GitHub, GitLab, or another source. The next import on this
+  computer used to close it again.
 - Save a follow-up for later without a worker claiming it first.
   `kata create "Check upstream replies" --someday` parks the issue as it is
   created, so `kata ready` and `kata next` never offer it in between. See
@@ -356,6 +372,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep words such as `@maria` in the title when you publish an issue to Todoist.
+  Todoist used to turn them into labels and remove them from the title, and the
+  next sync then removed them from the Kata issue too.
 - Keep text you add in Kata to a [Notion](operations/notion-sync.md) task whose
   page has an uploaded image or file. Notion signs file addresses again on each
   read, and sync took that for an edit and deleted your text. Paragraphs, quotes,

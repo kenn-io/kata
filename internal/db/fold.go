@@ -183,6 +183,7 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 	setFoldStatus(&issue, in.Status, e, false)
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
+	clearOpenIssueCloseFields(&issue)
 	issue.DeletedAt = cloneStringPtr(in.DeletedAt)
 	if e.Type == "issue.snapshot" && issue.ProjectUID != "" && issue.ProjectUID != e.ProjectUID && in.ShortID != "" {
 		// A snapshot that relocates the issue carries the short ID the hub gave
@@ -247,6 +248,7 @@ func (p *FoldProjection) applyIssueUpdated(e FoldEvent, payload map[string]jsont
 	if closedAt, ok := optionalString(payload["closed_at"]); ok {
 		issue.ClosedAt = closedAt
 	}
+	clearOpenIssueCloseFields(&issue)
 	if deletedAt, ok := optionalString(payload["deleted_at"]); ok {
 		issue.DeletedAt = deletedAt
 	}
@@ -287,6 +289,7 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 	}
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
+	clearOpenIssueCloseFields(&issue)
 	issue.DeletedAt = cloneStringPtr(in.DeletedAt)
 	advanceIssueUpdatedAt(&issue, in.UpdatedAt)
 	p.Issues[uid] = issue
@@ -415,6 +418,13 @@ func setFoldAssignmentExpiry(issue *FoldIssue, expiresAt *string) {
 
 func clearFoldAssignmentExpiry(issue *FoldIssue) {
 	issue.AssignmentExpiresOn = nil
+}
+
+func clearOpenIssueCloseFields(issue *FoldIssue) {
+	if issue.Status != "closed" {
+		issue.ClosedReason = nil
+		issue.ClosedAt = nil
+	}
 }
 
 func foldStringPtrEqual(got *string, want string) bool {

@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-29
+last_edited: 2027-01-01
 ---
 
 # Migrating from Beads
@@ -201,8 +201,8 @@ and re-import to catch up.
 When the Beads copy has changed, a title, status, owner, priority, or label you
 changed only in Kata keeps your value. If both sides changed the same field,
 Beads wins, except that a reopen in Kata made after the Beads close keeps the
-issue open. Comments and labels you added in Kata stay and don't block the
-update.
+issue open, even if it was reopened on another computer that shares the project.
+Comments and labels you added in Kata stay and don't block the update.
 
 A deadline or scheduled date you changed in Kata also stays until Beads changes
 that date, and then Beads wins. If Beads clears a date, Kata clears it only if

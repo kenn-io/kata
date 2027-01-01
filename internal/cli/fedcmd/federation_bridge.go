@@ -143,11 +143,30 @@ func federationBridgeStatusCmd() *cobra.Command {
 		if err := json.Unmarshal(raw, &body); err != nil {
 			return err
 		}
-		if cli.CurrentOutputMode() == cli.OutputAgent {
-			return cli.WriteAgentOKLine(cmd.OutOrStdout(), "federation-bridge-status", cli.AgentRowField("project", body.ProjectName), cli.AgentRowField("state", body.State), cli.AgentRowField("direction", body.Direction), cli.AgentRowField("credential_status", body.CredentialStatus), cli.AgentRowField("hub", body.HubCatalog), cli.AgentRowField("upstream_account", body.UpstreamAccount), cli.AgentRowField("local_account", body.LocalAccount))
+		var lastError string
+		if body.Federation != nil && body.Federation.LastError != nil && *body.Federation.LastError != "" {
+			lastError = formatFederationStatusError(body.Federation.LastErrorAt, body.Federation.LastError)
 		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s (%s)\nhub: %s — account: %s; local account: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.State), textsafe.Line(body.Direction), textsafe.Line(body.HubCatalog), textsafe.Line(body.UpstreamAccount), textsafe.Line(body.LocalAccount))
-		return err
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			return cli.WriteAgentOKLine(cmd.OutOrStdout(), "federation-bridge-status",
+				cli.AgentRowField("project", body.ProjectName),
+				cli.AgentRowField("state", body.State),
+				cli.AgentRowField("direction", body.Direction),
+				cli.AgentRowField("credential_status", body.CredentialStatus),
+				cli.AgentRowField("hub", body.HubCatalog),
+				cli.AgentRowField("upstream_account", body.UpstreamAccount),
+				cli.AgentRowField("local_account", body.LocalAccount),
+				cli.AgentOptionalRowField("last_error", &lastError),
+			)
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s (%s)\nhub: %s — account: %s; local account: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.State), textsafe.Line(body.Direction), textsafe.Line(body.HubCatalog), textsafe.Line(body.UpstreamAccount), textsafe.Line(body.LocalAccount)); err != nil {
+			return err
+		}
+		if lastError != "" {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "last error: %s\n", lastError)
+			return err
+		}
+		return nil
 	}}
 }
 
