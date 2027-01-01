@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json/jsontext"
+	"strings"
 	"testing"
 	"time"
 
@@ -235,4 +236,155 @@ func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
 	_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: project.ID, Actor: "member"})
 	require.NoError(t, err)
 	require.False(t, hasSavedLink())
+}
+
+// RunFederationResetKeepsImportMappings checks that Beads import mappings for
+// issues, comments, labels, and links survive a hub purge reset — including
+// across multi-batch replay and a second reset mid-replay — so the next import
+// stays idempotent instead of duplicating every task, comment, and link.
+func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "beads-sync")
+	require.NoError(t, err)
+
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	batch := db.ImportBatchParams{
+		ProjectID: project.ID,
+		Source:    "beads",
+		Actor:     "importer",
+		Items: []db.ImportItem{
+			{
+				ExternalID: "bd-1",
+				Title:      "First imported task",
+				Body:       "Task body",
+				Author:     "alice",
+				Status:     "open",
+				CreatedAt:  base,
+				UpdatedAt:  base,
+				Labels:     []string{"backend"},
+				Comments: []db.ImportComment{
+					{ExternalID: "bd-c-1", Author: "alice", Body: "Initial note", CreatedAt: base.Add(time.Minute)},
+				},
+				Links: []db.ImportLink{
+					{Type: "blocks", TargetExternalID: "bd-2"},
+					{Type: "related", TargetExternalID: "bd-2"},
+				},
+			},
+			{
+				ExternalID: "bd-2",
+				Title:      "Second imported task",
+				Body:       "Blocked task",
+				Author:     "bob",
+				Status:     "open",
+				CreatedAt:  base.Add(2 * time.Minute),
+				UpdatedAt:  base.Add(2 * time.Minute),
+				Labels:     []string{"frontend"},
+			},
+			{
+				ExternalID: "bd-purged",
+				Title:      "Task later purged on hub",
+				Author:     "alice",
+				Status:     "open",
+				CreatedAt:  base.Add(3 * time.Minute),
+				UpdatedAt:  base.Add(3 * time.Minute),
+			},
+		},
+	}
+
+	first, importEvents, err := store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Equal(t, 3, first.Created)
+	require.Equal(t, 1, first.Comments)
+	require.Equal(t, 2, first.Links)
+
+	// Without a reset, a repeat import is idempotent.
+	repeat, _, err := store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Equal(t, 0, repeat.Created)
+	require.Equal(t, 3, repeat.Unchanged)
+	require.Equal(t, 0, repeat.Comments)
+	require.Equal(t, 0, repeat.Links)
+
+	mapping1, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "bd-1")
+	require.NoError(t, err)
+	mapping2, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "bd-2")
+	require.NoError(t, err)
+	issue1, err := store.IssueByID(ctx, *mapping1.IssueID)
+	require.NoError(t, err)
+	issue2, err := store.IssueByID(ctx, *mapping2.IssueID)
+	require.NoError(t, err)
+
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 42, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+
+	// Reset simulates a hub purge removing bd-purged and forcing a reload.
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+	_, err = store.IssueByUID(ctx, issue1.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound)
+
+	hub, err := uid.New()
+	require.NoError(t, err)
+	replayFor := func(issueUID string, baseHLC int64) {
+		t.Helper()
+		hlc := baseHLC
+		for _, ev := range importEvents {
+			if ev.IssueUID == nil || *ev.IssueUID != issueUID {
+				continue
+			}
+			remote := dbtest.NewRemoteEvent(t, project, ev.IssueUID, ev.Type, ev.Actor, hub, hlc, jsontext.Value(ev.Payload))
+			if ev.RelatedIssueUID != nil {
+				remote.RelatedIssueUID = ev.RelatedIssueUID
+				remote.ContentHash, err = db.RemoteEventContentHash(remote)
+				require.NoError(t, err)
+			}
+			_, err := store.InsertRemoteEvent(ctx, project.ID, remote)
+			require.NoError(t, err)
+			hlc++
+		}
+	}
+
+	// Replay issue 1 first (without issue 2 yet, so links cannot materialize yet).
+	replayFor(issue1.UID, 300)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+
+	// A second reset arrives mid-replay before issue 2 has returned.
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+
+	// Full replay brings back both remaining issues, comment, labels, and links.
+	replayFor(issue1.UID, 400)
+	replayFor(issue2.UID, 450)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+
+	// Repeat Beads import for the two surviving tasks must stay idempotent.
+	survivingBatch := batch
+	survivingBatch.Items = batch.Items[:2]
+	after, _, err := store.ImportBatch(ctx, survivingBatch)
+	require.NoError(t, err)
+	require.Equal(t, 0, after.Created, "re-importing after hub purge must not duplicate issues")
+	require.Equal(t, 2, after.Unchanged)
+	require.Equal(t, 0, after.Comments, "re-importing after hub purge must not duplicate comments")
+	require.Equal(t, 0, after.Links, "re-importing after hub purge must not duplicate links")
+
+	// Saved mapping metadata for the purged issue is cleaned up when the project is purged.
+	hasSavedMappings := func() bool {
+		t.Helper()
+		for row, err := range store.ExportMeta(ctx) {
+			require.NoError(t, err)
+			if strings.HasPrefix(row.Key, db.FederationImportMappingMetadataPrefix+project.UID+".") {
+				return true
+			}
+		}
+		return false
+	}
+	require.True(t, hasSavedMappings(), "unmatched purged issue mapping stays saved until project retirement")
+	_, err = store.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "member", Force: true})
+	require.NoError(t, err)
+	_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: project.ID, Actor: "member"})
+	require.NoError(t, err)
+	require.False(t, hasSavedMappings())
 }

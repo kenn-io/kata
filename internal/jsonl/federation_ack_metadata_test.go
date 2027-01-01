@@ -47,6 +47,10 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		_, err = store.ExecContext(ctx, query, recurrence, "1")
 		require.NoError(t, err)
 		keys = append(keys, recurrence)
+		importMapping := db.FederationImportMappingMetadataPrefix + project.UID + ".deadbeef"
+		_, err = store.ExecContext(ctx, query, importMapping, "{}")
+		require.NoError(t, err)
+		keys = append(keys, importMapping)
 	}
 	for _, cutover := range []bool{false, true} {
 		name := "storage"

@@ -571,6 +571,9 @@ func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql
 			return err
 		}
 	}
+	if err := feddb.RestoreFederationImportMappings(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if err := deleteUnreferencedFederatedIssues(ctx, tx, m.staleIssues); err != nil {
 		return err
 	}

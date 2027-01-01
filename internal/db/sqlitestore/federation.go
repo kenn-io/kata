@@ -1601,6 +1601,9 @@ func (d *Store) materializeFederatedProjectScopedTx(
 			return err
 		}
 	}
+	if err := feddb.RestoreFederationImportMappings(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if len(opts.issueScope) == 0 {
 		if err := pruneFederatedIssues(ctx, tx, projectID, issueIDs); err != nil {
 			return err
@@ -2552,6 +2555,9 @@ func projectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64) (string, err
 // pending-publication and integration guards succeed.
 func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	if err := feddb.SaveFederationRecurrences(ctx, tx, projectID); err != nil {
+		return err
+	}
+	if err := feddb.SaveFederationImportMappings(ctx, tx, projectID); err != nil {
 		return err
 	}
 	if err := publications.EnsureNoPending(ctx, tx, projectID, 0); err != nil {

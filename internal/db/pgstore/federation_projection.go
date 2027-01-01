@@ -1025,6 +1025,9 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			return err
 		}
 	}
+	if err := feddb.RestoreFederationImportMappings(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if err := pruneFederatedIssues(ctx, tx, m, issueIDs); err != nil {
 		return err
 	}

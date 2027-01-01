@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep Beads and other external import mappings intact when a hub purge resets
+  a shared project (for both `kata federation join` and
+  `kata federation bridge connect`), so running `kata import --source-format beads`
+  again stays idempotent instead of duplicating every issue, comment, and link.
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See
