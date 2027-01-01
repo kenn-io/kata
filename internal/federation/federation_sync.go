@@ -1257,9 +1257,11 @@ func pullDirectSpoke(
 			}
 			// Include unadvanced remote duplicates (such as events downloaded
 			// before a failed materialization and a leave/rejoin that cleared
-			// sync status), plus move and foreign-project envelopes, so
-			// materialization still applies them without repeating notifications.
-			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved" || (duplicate[i] && ev.OriginInstanceUID != localInstanceUID))) {
+			// sync status), duplicate closes (so a live close that replaced a
+			// historical copy materializes without refiring hooks), plus move
+			// and foreign-project envelopes, so materialization still applies
+			// them without repeating notifications.
+			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved" || (duplicate[i] && (ev.OriginInstanceUID != localInstanceUID || ev.Type == "issue.closed")))) {
 				materializeUIDs = append(materializeUIDs, ev.EventUID)
 			}
 		}

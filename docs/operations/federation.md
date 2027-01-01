@@ -3317,14 +3317,16 @@ sequence number that a downstream hub already holds.
 When a hub purge removes replay history, it records a reset boundary and writes
 a fresh federation baseline for the remaining project state, including each
 remaining closed issue's current close message, evidence, author, timestamp, and
-successor. A spoke whose pull cursor is below that boundary receives
-`reset_required` and re-bootstraps from the current federation horizon. Direct
-spokes need `baseline_closes_v1` support to restore those baseline close records
-(older spokes continue syncing without them). Relays recover from that boundary
-through a signed checkpoint. Purging issues also removes their history from that
-checkpoint, which is how a root hub brings a project back under the
-[relay checkpoint capacity](#relay-checkpoint-capacity). The purged events'
-receipts remain in the checkpoint.
+successor when that close was recorded in the same project. Closes recorded in
+another project before a move and baselines written before the hub upgraded are
+not backfilled into the baseline. A spoke whose pull cursor is below that
+boundary receives `reset_required` and re-bootstraps from the current federation
+horizon. Direct spokes need `baseline_closes_v1` support to restore those
+baseline close records (older spokes continue syncing without them). Relays
+recover from that boundary through a signed checkpoint. Purging issues also
+removes their history from that checkpoint, which is how a root hub brings a
+project back under the [relay checkpoint capacity](#relay-checkpoint-capacity).
+The purged events' receipts remain in the checkpoint.
 
 The baseline keeps the order of edits. The hub dates each issue's state at that
 issue's last change, not at the time of the purge. If you edited an issue on an

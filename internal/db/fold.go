@@ -181,6 +181,11 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 	setFoldAssignmentExpiry(&issue, in.AssignmentExpiresOn)
 	issue.Priority = cloneInt64Ptr(in.Priority)
 	setFoldStatus(&issue, in.Status, e, false)
+	if e.Type == "issue.snapshot" && in.Status == "closed" && in.EffectiveCloseUID != "" {
+		issue.baselineCloseUID = in.EffectiveCloseUID
+	} else if in.Status != "closed" {
+		issue.baselineCloseUID = ""
+	}
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
 	clearOpenIssueCloseFields(&issue)
@@ -471,15 +476,26 @@ func foldClosedAt(e FoldEvent, payload map[string]jsontext.Value) string {
 	return e.CreatedAt
 }
 
-// restoreImportedCloses names the imported close a closed issue rests on: the
-// one made at the time the issue says it was closed.
+// restoreImportedCloses names the imported close a closed issue rests on: either
+// the close explicitly selected by a hub baseline snapshot, or (for legacy and
+// adoption snapshots) the one made at the time the issue says it was closed.
 func (p *FoldProjection) restoreImportedCloses(ordered []FoldEvent) {
 	for _, e := range ordered {
 		if !IsImportedClose(e.Type, e.HLCPhysicalMS) {
 			continue
 		}
 		issue := p.Issues[e.IssueUID]
-		if issue.Status == "closed" && issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
+		if issue.Status != "closed" || issue.StatusIntentUID != "" {
+			continue
+		}
+		if issue.baselineCloseUID != "" {
+			if e.UID == issue.baselineCloseUID {
+				issue.StatusIntentUID = e.UID
+				p.Issues[e.IssueUID] = issue
+			}
+			continue
+		}
+		if issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
 			issue.StatusIntentUID = e.UID
 			p.Issues[e.IssueUID] = issue
 		}
@@ -520,8 +536,10 @@ func (p *FoldProjection) applyDeleted(e FoldEvent, payload map[string]jsontext.V
 func setFoldStatus(issue *FoldIssue, state string, event FoldEvent, explicit bool) {
 	if explicit {
 		issue.StatusIntentUID = event.UID
+		issue.baselineCloseUID = ""
 	} else if issue.Status != state {
 		issue.StatusIntentUID = ""
+		issue.baselineCloseUID = ""
 	}
 	issue.Status = state
 	issue.StatusClock = ClockOf(event)

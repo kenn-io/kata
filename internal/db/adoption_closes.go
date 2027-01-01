@@ -14,14 +14,15 @@ import (
 
 // AdoptionClose keeps the original close identity and ordering across adoption.
 type AdoptionClose struct {
-	IssueID    int64                     `json:"-"`
-	IssueUID   string                    `json:"-"`
-	UID        string                    `json:"close_uid"`
-	Author     string                    `json:"author"`
-	CreatedAt  time.Time                 `json:"created_at"`
-	PhysicalMS int64                     `json:"hlc_physical_ms"`
-	Counter    int64                     `json:"hlc_counter"`
-	Payload    map[string]jsontext.Value `json:",embed"`
+	IssueID           int64                     `json:"-"`
+	IssueUID          string                    `json:"-"`
+	UID               string                    `json:"close_uid"`
+	OriginInstanceUID string                    `json:"origin_instance_uid,omitempty"`
+	Author            string                    `json:"author"`
+	CreatedAt         time.Time                 `json:"created_at"`
+	PhysicalMS        int64                     `json:"hlc_physical_ms"`
+	Counter           int64                     `json:"hlc_counter"`
+	Payload           map[string]jsontext.Value `json:",embed"`
 }
 
 // A close follows its issue even when it was recorded in a former project.
@@ -41,13 +42,21 @@ const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND NOT 
 var MarkAdoptionClosesSQL = fmt.Sprintf(`UPDATE events SET hlc_physical_ms=hlc_physical_ms/1000 WHERE project_id=$1 AND `+adoptionCloseSQL+` AND hlc_physical_ms>=%d`, int64(ImportedCloseClockLimit))
 
 // ReplaceRetainedClose drops the retained copy of a close the hub sends as a
-// live event, which then decides status again.
-func ReplaceRetainedClose(ctx context.Context, tx Transaction, event RemoteEvent) error {
+// live event, which then decides status again. It reports whether a retained
+// copy was replaced.
+func ReplaceRetainedClose(ctx context.Context, tx Transaction, event RemoteEvent) (bool, error) {
 	if event.Type != "issue.closed" || IsImportedClose(event.Type, event.HLCPhysicalMS) {
-		return nil
+		return false, nil
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM events WHERE uid=$1 AND type='issue.closed' AND hlc_physical_ms>=$2 AND hlc_physical_ms<$3`, event.EventUID, importedCloseClockFloor, ImportedCloseClockLimit)
-	return err
+	res, err := tx.ExecContext(ctx, `DELETE FROM events WHERE uid=$1 AND type='issue.closed' AND hlc_physical_ms>=$2 AND hlc_physical_ms<$3`, event.EventUID, importedCloseClockFloor, ImportedCloseClockLimit)
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return rows > 0, nil
 }
 
 // IsRetainedCloseEcho reports whether the hub sent the live copy of a close
@@ -73,7 +82,7 @@ func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64)
 
 // AdoptionCloses includes earlier closes even if the issue was reopened.
 func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, hubFeatures string) ([]AdoptionClose, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, projectID)
+	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,origin_instance_uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +91,7 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 	for rows.Next() {
 		var created, payload string
 		var c AdoptionClose
-		if err := rows.Scan(&c.IssueID, &c.IssueUID, &c.UID, &c.Author, &created, &c.PhysicalMS, &c.Counter, &payload); err != nil {
+		if err := rows.Scan(&c.IssueID, &c.IssueUID, &c.UID, &c.OriginInstanceUID, &c.Author, &created, &c.PhysicalMS, &c.Counter, &payload); err != nil {
 			return nil, err
 		}
 		c.CreatedAt, err = ParseFederatedTimestamp(created)
@@ -160,12 +169,13 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 		return nil, fmt.Errorf("read baseline effective closes: %w", err)
 	}
 	type storedClose struct {
-		uid        string
-		actor      string
-		createdAt  string
-		physicalMS int64
-		counter    int64
-		payload    string
+		uid               string
+		originInstanceUID string
+		actor             string
+		createdAt         string
+		physicalMS        int64
+		counter           int64
+		payload           string
 	}
 	var foldEvents []FoldEvent
 	closesByUID := make(map[string]storedClose)
@@ -197,12 +207,13 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 		})
 		if kind == "issue.closed" && evProjectID == projectID {
 			closesByUID[evUID] = storedClose{
-				uid:        evUID,
-				actor:      actor,
-				createdAt:  createdAt,
-				physicalMS: physicalMS,
-				counter:    counter,
-				payload:    payload,
+				uid:               evUID,
+				originInstanceUID: originUID,
+				actor:             actor,
+				createdAt:         createdAt,
+				physicalMS:        physicalMS,
+				counter:           counter,
+				payload:           payload,
 			}
 		}
 	}
@@ -236,14 +247,15 @@ func BaselineEffectiveCloses(ctx context.Context, tx projectStreamResetQuery, pr
 			return nil, err
 		}
 		out = append(out, AdoptionClose{
-			IssueID:    issue.ID,
-			IssueUID:   issue.UID,
-			UID:        raw.uid,
-			Author:     raw.actor,
-			CreatedAt:  createdAt,
-			PhysicalMS: raw.physicalMS,
-			Counter:    raw.counter,
-			Payload:    payloadMap,
+			IssueID:           issue.ID,
+			IssueUID:          issue.UID,
+			UID:               raw.uid,
+			OriginInstanceUID: raw.originInstanceUID,
+			Author:            raw.actor,
+			CreatedAt:         createdAt,
+			PhysicalMS:        raw.physicalMS,
+			Counter:           raw.counter,
+			Payload:           payloadMap,
 		})
 	}
 	return out, nil
@@ -259,6 +271,12 @@ const (
 // IsImportedClose identifies historical closes by their clock units.
 func IsImportedClose(kind string, physicalMS int64) bool {
 	return kind == "issue.closed" && physicalMS >= importedCloseClockFloor && physicalMS < ImportedCloseClockLimit
+}
+
+// IsImportedCloseSQL returns a SQL predicate matching historical imported closes.
+func IsImportedCloseSQL(alias string) string {
+	return fmt.Sprintf("(%s.type='issue.closed' AND %s.hlc_physical_ms>=%d AND %s.hlc_physical_ms<%d)",
+		alias, alias, importedCloseClockFloor, alias, ImportedCloseClockLimit)
 }
 
 // HistoryPayload encodes the original close inside an adoption snapshot.
@@ -317,6 +335,12 @@ func AdoptionCloseEvent(item RemoteEvent) (RemoteEvent, error) {
 	var c AdoptionClose
 	if err := json.Unmarshal(item.Payload, &c); err != nil || !uid.Valid(c.UID) || strings.TrimSpace(c.Author) == "" || c.CreatedAt.IsZero() || c.PhysicalMS <= 0 || c.Counter < 0 {
 		return RemoteEvent{}, fmt.Errorf("%w: invalid adoption close %s", ErrFederationIngestValidation, item.EventUID)
+	}
+	if c.OriginInstanceUID != "" {
+		if !uid.Valid(c.OriginInstanceUID) {
+			return RemoteEvent{}, fmt.Errorf("%w: invalid adoption close origin %s", ErrFederationIngestValidation, item.EventUID)
+		}
+		item.OriginInstanceUID = c.OriginInstanceUID
 	}
 	if c.PhysicalMS >= ImportedCloseClockLimit {
 		c.PhysicalMS /= 1000

@@ -82,6 +82,10 @@ type FoldIssue struct {
 	// restatements. Newly accepted intent must outrank the previous projection's
 	// writer; an older delayed event cannot manufacture a pending pointer.
 	StatusClock FoldClock `json:"-"`
+	// baselineCloseUID carries an explicit effective close identity named by a
+	// baseline issue.snapshot so same-status updates that shift closed_at still
+	// resolve the restored historical close. Cleared on any later status change.
+	baselineCloseUID string
 }
 
 // FoldComment is the replayed comment state keyed by stable comment UID.

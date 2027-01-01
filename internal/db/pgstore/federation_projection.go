@@ -278,6 +278,20 @@ func (s *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, err
 	}
+	var (
+		baselineCloses        []db.AdoptionClose
+		effectiveCloseByIssue map[string]string
+	)
+	if !feddb.RelayStateCapture(ctx) {
+		baselineCloses, err = db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, true)
+		if err != nil {
+			return db.Event{}, err
+		}
+		effectiveCloseByIssue = make(map[string]string, len(baselineCloses))
+		for _, closeEvent := range baselineCloses {
+			effectiveCloseByIssue[closeEvent.IssueUID] = closeEvent.UID
+		}
+	}
 	for _, issue := range issues {
 		issueClock := issueClocks[issue.UID]
 		if feddb.RelayStateCapture(ctx) {
@@ -289,6 +303,11 @@ func (s *Store) insertFederationBaselineEventsTx(
 		if err != nil {
 			return db.Event{}, err
 		}
+		if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+			if snapshot, err = db.WithBaselineEffectiveClose(snapshot, closeUID); err != nil {
+				return db.Event{}, err
+			}
+		}
 		issueUID := issue.UID
 		if _, err := s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
@@ -298,24 +317,18 @@ func (s *Store) insertFederationBaselineEventsTx(
 			return db.Event{}, err
 		}
 	}
-	if !feddb.RelayStateCapture(ctx) {
-		closes, err := db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, true)
+	for _, closeEvent := range baselineCloses {
+		payload, err := closeEvent.HistoryPayload()
 		if err != nil {
 			return db.Event{}, err
 		}
-		for _, closeEvent := range closes {
-			payload, err := closeEvent.HistoryPayload()
-			if err != nil {
-				return db.Event{}, err
-			}
-			if _, err := s.insertEventTx(ctx, tx, eventInsert{
-				ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
-				IssueID: &closeEvent.IssueID, IssueUID: &closeEvent.IssueUID,
-				Type: "issue.close_history", Actor: actor, Payload: payload,
-				HLC: &boundary, CreatedAt: createdAt, SkipRelay: true,
-			}); err != nil {
-				return db.Event{}, err
-			}
+		if _, err := s.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+			IssueID: &closeEvent.IssueID, IssueUID: &closeEvent.IssueUID,
+			Type: "issue.close_history", Actor: actor, Payload: payload,
+			HLC: &boundary, CreatedAt: createdAt, SkipRelay: true,
+		}); err != nil {
+			return db.Event{}, err
 		}
 	}
 	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)
