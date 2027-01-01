@@ -32,5 +32,9 @@ func checkSnapshotReplayNULText(t *testing.T, store db.Storage, backend dbtest.B
 	require.ErrorContains(t, err, "comment "+commentUID)
 	require.ErrorContains(t, err, "example-project#d4ex")
 	require.ErrorContains(t, err, "NUL character")
+
+	records[1].(*db.ProjectExport).Metadata = jsontext.Value(`{"note":"cut\u0000off"}`)
+	err = store.ImportReplay(t.Context(), records, db.ImportOptions{})
+	require.ErrorContains(t, err, "project example-project")
 	return nil
 }

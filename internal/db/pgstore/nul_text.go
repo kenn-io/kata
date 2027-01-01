@@ -65,6 +65,8 @@ func nameNULRecord(err error, record db.ImportRecord, records []db.ImportRecord)
 		} else if rec.IssueUID != nil {
 			subject += " of issue " + *rec.IssueUID
 		}
+	case *db.ProjectExport:
+		subject = "project " + rec.Name
 	case *db.RecurrenceExport:
 		subject = "recurrence " + rec.UID
 	default:

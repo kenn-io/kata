@@ -3162,39 +3162,38 @@ pending work. Retrying a legacy pull quarantine returns
 
 #### Text with a NUL character
 
-Older Kata versions saved a NUL character (U+0000) in comments and descriptions
-on SQLite. SQLite hubs accept that text, but PostgreSQL can't store it, so a
-PostgreSQL hub refuses the change with `contains a NUL character (U+0000)`.
+Older Kata versions saved a NUL character (U+0000) in text on SQLite. A
+PostgreSQL hub can't store it and refuses the change. Update the hub and the
+computers that send to it. Version 0.28.0 and older quarantine the whole batch,
+so [retry that quarantine](#quarantine) once after the update. Kata then holds
+only the tasks with the character.
 
-Update the hub and the computers that send to it. A computer on version 0.28.0
-or older quarantines the whole batch and stops sending. After the update,
-[retry that quarantine](#quarantine) once before you skip anything. Kata then
-sends the rest and holds only the tasks with the character.
+**If you join with an existing project,** replace the text with
+`kata comment edit` or `kata edit` before you join. An old close message can't
+be edited; purge that task or keep the project off the hub. If you already
+joined, don't skip the quarantine:
 
-Retrying such a task can't succeed, because its saved change can't be edited.
-First find out whether the quarantine also holds the task's creation. The error
-names only one change, so look at all of them. For `events: 6-7`, start after 5
-and read two:
+- If the hub has none of the project's tasks, [leave](#leaving-a-federation),
+  replace the text, then enroll and join again, both with `--adopt-existing`.
+- If the hub has some of them, the rest can't be sent. Leave and join again
+  without `--adopt-existing`, create the missing tasks again, and then skip each
+  quarantine.
+
+**If a later change is held,** list what quarantine `3` holds, with `jq`:
 
 ```sh
-kata federation quarantine list
-kata events --after 5 --limit 2 --agent
+held=$(kata federation quarantine show 3 --json)
+first=$(printf '%s' "$held" | jq '.first_event_id - 1')
+kata events --after "$first" --limit 1000 --json | jq --argjson held "$held" \
+  '.events[] | select(.event_uid | IN($held.event_uids[])) | {type, payload}'
 ```
 
-- If `issue.created` is in the list, the hub doesn't have the task. Create a new
-  task without the character, then skip the quarantine. Use the new task from
-  then on: the hub never gets the old one and refuses later changes to it.
-- Otherwise, add a new comment without the character, or edit the description,
-  then skip the quarantine. The waiting changes to the task are then sent.
+If `issue.created` is listed, create a new task without the character and use it
+from then on. Otherwise, add a clean comment or edit the description. Skipping
+gives up every listed change, so enter the good ones again too. Then skip.
 
-When you join a hub with an existing project that holds such text, nothing from
-that project is sent. To fix this, [leave](#leaving-a-federation), replace the
-text with `kata comment edit` or `kata edit`, and join again. If you clean the
-text before you join, you avoid this.
-
-There is no quarantine in the other direction. When a PostgreSQL spoke pulls
-such a change from a SQLite hub, `kata federation status` shows the same error
-and the project stops pulling. It still sends its own changes.
+A PostgreSQL spoke that pulls such a change from a SQLite hub stops pulling that
+project, without a quarantine. It still sends its own changes.
 
 #### Direct-spoke history after an actor change
 
