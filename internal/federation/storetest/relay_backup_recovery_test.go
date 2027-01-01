@@ -729,6 +729,13 @@ func TestRelayInterruptedLeafActivationAcrossRepeatedRootRollbacks(t *testing.T)
 			require.NoError(t, err)
 			require.Equal(t, int64(2), leafBinding.RelayConfig.ResetEpoch)
 
+			// Leaf also creates a local task while activation is interrupted;
+			// installing manifest 3 must preserve and deliver this local task.
+			leafLocal, _, err := leaf.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf.Project.ID, Title: "Leaf local edit during interrupted activation", Author: leaf.Account,
+			})
+			require.NoError(t, err)
+
 			// Second rollback with an additional retained task advances relay to root manifest 3.
 			rootCtx2 := db.WithRootAttribution(ctx, root.Signer, root.Account)
 			rolled2, _, err := root.Store.CreateIssue(rootCtx2, db.CreateIssueParams{
@@ -754,16 +761,20 @@ func TestRelayInterruptedLeafActivationAcrossRepeatedRootRollbacks(t *testing.T)
 			_, err = relay.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 
-			// Leaf reconnects: it must install manifest 3 before activating epoch 2
-			// and converge on retainedTask.
+			// Leaf reconnects: it must install manifest 3 before activating epoch 2,
+			// converge on retainedTask, and push leafLocal to relay and root.
 			for range 3 {
 				federationtest.SyncRelayMatrixNode(t, leaf)
+				federationtest.SyncRelayMatrixNode(t, relay)
 			}
 			got, err := leaf.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
 			require.NoError(t, err, "leaf must receive retainedTask from manifest 3 instead of activating stale manifest 2")
 			require.Equal(t, "Retained after second rollback", got.Title)
 			_, err = leaf.Store.IssueByUID(ctx, rolled2.UID, db.IncludeDeletedYes)
 			require.ErrorIs(t, err, db.ErrNotFound)
+			gotLeafLocal, err := root.Store.IssueByUID(ctx, leafLocal.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "local task created during interrupted activation must reach root")
+			require.Equal(t, "Leaf local edit during interrupted activation", gotLeafLocal.Title)
 		})
 	}
 }
@@ -893,6 +904,70 @@ func TestRelayPostRollbackTaskKeepsVerifiedAttributionOnLeaf(t *testing.T) {
 			pin, err := leaf.Store.RootAuthority(ctx, root.Project.UID)
 			require.NoError(t, err)
 			require.NoError(t, db.VerifyRootReceipt(pin, proof))
+		})
+	}
+}
+
+func TestRelayHubRestoreSpokeBFirstStillRecoversSpokeAEpoch2Task(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spokeA := federationtest.NewRelayMatrixNode(t, backend, "spoke-a")
+			spokeB := federationtest.NewRelayMatrixNode(t, backend, "spoke-b")
+			federationtest.EnrollRelayMatrixReplica(t, root, spokeA, "spoke-a-project", false)
+			federationtest.EnrollRelayMatrixReplica(t, root, spokeB, "spoke-b-project", false)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+
+			// Purge a task so the hub requires epoch 2, then back up immediately after the purge.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			purged, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purge before backup", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+			_, err = root.Store.PurgeIssue(ctx, purged.ID, root.Account, new("trigger epoch 2"))
+			require.NoError(t, err)
+			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Spoke A advances to epoch 2 (manifest 2) and syncs a new task.
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			spokeATask, _, err := spokeA.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spokeA.Project.ID, Title: "Spoke A epoch-2 acknowledged task", Author: spokeA.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			_, err = root.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore hub to the post-purge backup and reconnect Spoke B FIRST
+			// (advancing root manifest epoch to 3 before Spoke A reconnects).
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+
+			// Spoke A reconnects after Spoke B: it already activated epoch 2, so it
+			// must rewind and replay its acknowledged task back to the restored hub
+			// instead of overwriting its epoch with manifest 3.
+			bindingA, err := spokeA.Store.FederationBindingByProject(ctx, spokeA.Project.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, spokeA.Store, bindingA, spokeA.Credential)
+			require.ErrorContains(t, err, "root hub lost")
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, spokeA)
+				federationtest.SyncRelayMatrixNode(t, spokeB)
+			}
+			gotRoot, err := root.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "Spoke A's acknowledged epoch-2 task must return to the restored hub even when Spoke B reconnected first")
+			require.Equal(t, "Spoke A epoch-2 acknowledged task", gotRoot.Title)
+			gotB, err := spokeB.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, "Spoke A epoch-2 acknowledged task", gotB.Title)
 		})
 	}
 }

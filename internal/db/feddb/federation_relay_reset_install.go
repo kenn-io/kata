@@ -400,8 +400,10 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 		if !ok {
 			return db.ErrFederationResetBlockedByPendingPush
 		}
-		if err := localBackend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch); err != nil {
-			return err
+		if install.retireOldEpoch != install.config.ResetEpoch {
+			if err := localBackend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch); err != nil {
+				return err
+			}
 		}
 		if len(install.preservedLocal) > 0 {
 			for _, event := range install.preservedLocal {

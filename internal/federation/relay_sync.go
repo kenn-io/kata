@@ -475,6 +475,16 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return 0, false, err
 	}
+	unactivated := false
+	if epoch == c.ResetEpoch {
+		if cursorStore, ok := store.(db.RelayCursorStore); ok {
+			local, err := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
+			if err != nil {
+				return 0, false, err
+			}
+			unactivated = local.EventEmitted == 0 && local.EventAcknowledged == 0 && local.EventAccepted == 0 && local.ReceiptAccepted == 0
+		}
+	}
 	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, epoch, 0)
 	if err != nil {
 		return 0, false, err
@@ -504,10 +514,12 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 			if metaErr != nil {
 				return n, false, metaErr
 			}
-			if installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch > installedRootEpoch {
-				// Upstream replaced the unactivated hop checkpoint with a newer
-				// signed root manifest (for example after a second rollback).
-				// Install that newer manifest locally before activating epoch.
+			if unactivated && installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch > installedRootEpoch {
+				// This hop never exchanged traffic in c.ResetEpoch (activation
+				// was interrupted) and upstream replaced its prepared checkpoint
+				// with a strictly newer signed root manifest. Install that newer
+				// manifest locally while preserving any unemitted local edits
+				// before activating epoch.
 				installer, ok := store.(db.RelayResetStore)
 				if !ok {
 					return n, false, ErrFederationResetRequired
@@ -515,7 +527,7 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 					return n, false, err
 				}
-				installCtx := db.WithRelayUnactivatedEpochSupersede(ctx)
+				installCtx := db.WithRelaySpokeRestorePreserveLocal(db.WithRelayUnactivatedEpochSupersede(ctx))
 				if rootRollback {
 					installCtx = db.WithRelayRootRollbackInstall(installCtx)
 				}
