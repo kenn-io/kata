@@ -86,16 +86,8 @@ func (s *Store) ActiveFederationQuarantine(
 
 // ActiveFederationQuarantinesByProject returns all unresolved quarantines for a project.
 func (s *Store) ActiveFederationQuarantinesByProject(ctx context.Context, projectID int64) ([]db.FederationQuarantine, error) {
-	return s.federationQuarantines(ctx, ` WHERE project_id=$1 AND skipped_at IS NULL ORDER BY id ASC`, projectID)
-}
-
-// ActiveFederationPushQuarantines returns the unresolved push quarantines of every project.
-func (s *Store) ActiveFederationPushQuarantines(ctx context.Context) ([]db.FederationQuarantine, error) {
-	return s.federationQuarantines(ctx, ` WHERE direction='push' AND skipped_at IS NULL ORDER BY id ASC`)
-}
-
-func (s *Store) federationQuarantines(ctx context.Context, where string, args ...any) ([]db.FederationQuarantine, error) {
-	rows, err := s.QueryContext(ctx, federationQuarantineSelect+where, args...)
+	rows, err := s.QueryContext(ctx, federationQuarantineSelect+
+		` WHERE project_id=$1 AND skipped_at IS NULL ORDER BY id ASC`, projectID)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}

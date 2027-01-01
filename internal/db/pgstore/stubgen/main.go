@@ -157,7 +157,6 @@ var alreadyImplemented = map[string]bool{
 	"ExportProjectAccess":                  true, // project_access.go
 	"ApplyExternalFieldProjection":         true, // external_roots.go
 	"ActiveFederationQuarantine":           true, // federation_quarantine.go
-	"ActiveFederationPushQuarantines":      true, // federation_quarantine.go
 	"ActiveFederationQuarantinesByProject": true, // federation_quarantine.go
 	"AdoptProjectIntoFederation":           true, // federation_adoption.go
 	"AdvanceFederationPullCursor":          true, // federation_control.go

@@ -60,33 +60,7 @@ func checkFederationQuarantineGroups(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, second.ID, oldest.ID)
 
-	neighbor, err := store.CreateProject(ctx, "neighbor-project")
-	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID: neighbor.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
-		HubProjectID: 43, HubProjectUID: neighbor.UID, Actor: "worker", Enabled: true, PushEnabled: true,
-	})
-	require.NoError(t, err)
-	var elsewhere db.FederationQuarantine
-	for _, direction := range []db.FederationQuarantineDirection{db.FederationQuarantineDirectionPull, db.FederationQuarantineDirectionPush} {
-		elsewhere, err = store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
-			ProjectID: neighbor.ID, Direction: direction, FirstEventID: 1, LastEventID: 1, Error: "refused", CreatedAt: time.Now().UTC(),
-		})
-		require.NoError(t, err)
-	}
-	active := func() (ids []int64) {
-		t.Helper()
-		rows, err := store.ActiveFederationPushQuarantines(ctx)
-		require.NoError(t, err)
-		for _, row := range rows {
-			ids = append(ids, row.ID)
-		}
-		return ids
-	}
-	require.Equal(t, []int64{second.ID, third.ID, elsewhere.ID}, active())
-
 	skip(third)
-	require.Equal(t, []int64{second.ID, elsewhere.ID}, active())
 	cursor, pending := state()
 	require.Zero(t, cursor)
 	require.Equal(t, []string{events[0].UID, events[1].UID, events[3].UID}, pending)

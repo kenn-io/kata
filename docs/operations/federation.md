@@ -3031,15 +3031,18 @@ active:
 
 - Later changes to the same task wait on the spoke. So do changes to tasks tied
   to it by a new link or by a comment that replies across tasks.
-- If you move the task to another project that you share with the same hub, the
-  move and the task's later changes wait too. The rest of that project syncs.
-  Resolve the quarantine in the project where it is listed.
 - All cron changes of a project wait together: definitions, runs, pauses, and
   the recurring tasks Kata creates.
 - `kata next --claim` and changes to native recurring jobs are refused, because
   they need the hub to have all of your earlier work. Claiming a named task
   works.
 - The hub can't [reset](#reset-recovery) the project on this spoke.
+
+A move to another shared project can arrive before the hub has the task's earlier
+changes. Then only that task waits in the new project, without a quarantine, and
+`kata federation status` says `a moved task waits`. Each sync tries the move
+again. A move carries the task as it is on your computer, so it can bring a
+change to the hub that a quarantine in the old project still holds.
 
 To find the refused task, the spoke sends at most 32 extra requests in one sync
 and continues in the next one. A project holds at most 20 quarantines. When the
@@ -3216,8 +3219,8 @@ it does not make skipped work appear on the hub. The last successful sync time
 does not change.
 
 If you moved the task to another shared project, fix the cause and retry instead
-of skipping. When you skip a comment edit, the hub then refuses the move with
-`move snapshot comment edit has not arrived`, and that project's push stops.
+of skipping. When you skip a comment edit, the hub never gets it, so that task
+keeps waiting in the new project. The rest of that project syncs.
 
 ### Withheld creations after a root checkpoint
 

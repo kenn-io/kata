@@ -468,9 +468,10 @@ cron controls, and the recurring tasks Kata creates form one group. Links inside
 tasks, because a hub accepts a link whose other end is missing. Refusals about the whole project, and
 adoption baselines, are never divided.
 
-A quarantine also holds its issue in the other projects that the spoke shares with the same hub,
-because a move carries the held change. Only events after the held one wait there: an earlier edit
-can be what a refused move still needs.
+A hub answers a move with 404 until it has the changes the move builds on. That answer changes by
+itself, so the spoke keeps no quarantine for it: the task waits for the rest of the pass, other tasks
+go out, and the pull still runs. The pass reports the 404, so once the old project has pushed, the
+same recovery as for any early move tries again.
 
 The spoke acknowledges accepted events one by one, and the push cursor passes only the resolved
 prefix. Every guard that protects unsent work therefore still sees the held events.

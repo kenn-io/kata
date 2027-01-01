@@ -497,7 +497,6 @@ type Storage interface {
 	RecordFederationQuarantine(ctx context.Context, p RecordFederationQuarantineParams) (FederationQuarantine, error)
 	ActiveFederationQuarantine(ctx context.Context, projectID int64, direction FederationQuarantineDirection) (FederationQuarantine, error)
 	ActiveFederationQuarantinesByProject(ctx context.Context, projectID int64) ([]FederationQuarantine, error)
-	ActiveFederationPushQuarantines(ctx context.Context) ([]FederationQuarantine, error)
 	CountActiveFederationEnrollments(ctx context.Context, projectID int64) (int64, error)
 	SkipFederationQuarantine(ctx context.Context, p SkipFederationQuarantineParams) (FederationQuarantine, error)
 	RetryFederationQuarantine(ctx context.Context, p RetryFederationQuarantineParams) (FederationQuarantine, error)

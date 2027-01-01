@@ -119,7 +119,7 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 			synctest.Wait()
 
 			// The hub has the awaited event, but the cursor stays behind it.
-			flight.deliverOutOfOrder()
+			flight.deliverOutOfOrder(ErrFederationPushQuarantined)
 			flight.notifyAcked(0, []int64{event.ID})
 			require.ErrorIs(t, <-waiterDone, ErrFederationPushQuarantined)
 			finishLeader(nil)
