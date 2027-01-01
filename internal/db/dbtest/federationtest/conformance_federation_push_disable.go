@@ -297,6 +297,11 @@ func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
 	_, _, err = store.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: other.ID, ToIssueID: purged.ID, Type: "blocks", Author: "bound-agent"},
 		db.LinkEventParams{EventType: "issue.linked", EventIssueID: other.ID, FromShortID: other.ShortID, FromUID: other.UID, ToShortID: purged.ShortID, ToUID: purged.UID, Actor: "bound-agent"})
 	require.NoError(t, err)
+	// The hub accepted this one although earlier edits still wait, so its own
+	// state replaces the local copy.
+	_, acceptedLater, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "bound-agent", Body: "accepted comment"})
+	require.NoError(t, err)
+	require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, project.ID, []string{acceptedLater.UID}))
 	stop := func() {
 		t.Helper()
 		binding, err := store.FederationBindingByProject(ctx, project.ID)
@@ -323,7 +328,8 @@ func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	comments, err := store.CommentsByIssue(ctx, back.ID)
 	require.NoError(t, err)
-	assert.Len(t, comments, 1, "the unrelated task keeps its unsent comment")
+	require.Len(t, comments, 1, "the unrelated task keeps only its unsent comment")
+	assert.Equal(t, "unsent comment", comments[0].Body)
 	_, err = store.IssueByUID(ctx, purged.UID, db.IncludeDeletedNo)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	waiting, _, err := store.PendingFederationPushStats(ctx, project.ID, store.InstanceUID(), 0)

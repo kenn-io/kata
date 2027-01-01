@@ -3098,7 +3098,8 @@ active:
 - `kata next --claim` and changes to native recurring jobs are refused, because
   they need the hub to have all of your earlier work. Claiming a named task
   works.
-- The hub can't [reset](#reset-recovery) the project on this spoke.
+- While push is on, the hub can't [reset](#reset-recovery) the project on this
+  spoke.
 
 A move to another shared project can arrive before the hub has the task's earlier
 changes. Then only that task waits in the new project, without a quarantine, and

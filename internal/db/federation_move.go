@@ -1219,11 +1219,14 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 	return err
 }
 
-// FederationHeldEventSQL selects local edits beyond a departed source's cursor.
+// FederationHeldEventSQL selects local edits beyond a departed source's cursor
+// that the hub has not accepted. It can accept later edits while an earlier one
+// waits; keeping those through a reset would hide newer hub values.
 func FederationHeldEventSQL(alias string) string {
 	return alias + `.type NOT IN ('issue.created','issue.moved',` + FederationSnapshotEventTypesSQL() + `)
  AND EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + FederationHeldCursorPrefix + `' || p.uid
- WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id)`
+ WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id
+ AND NOT EXISTS (SELECT 1 FROM meta ack WHERE ack.key='` + FederationAcknowledgedEventPrefix + `' || p.uid || '.' || ` + alias + `.uid AND ack.value='1'))`
 }
 
 // ClearFederatedProjectEvents retains source envelopes still contributing to
