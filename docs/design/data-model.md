@@ -309,6 +309,10 @@ for board search and task pickers while keeping its `unaccent` full-text search.
 Schema 75 adds the first event to the unique index on active federation
 quarantines, so a direct spoke can hold several refused groups at once.
 
+Schema 76 changes only PostgreSQL's search function, which now indexes the
+beginning of a text that exceeds PostgreSQL's limit on search data. SQLite
+records the new version.
+
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

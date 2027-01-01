@@ -847,3 +847,21 @@ Stop daemons and imports, back up the database, and run
 Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
 and matching older binary. SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 76: search data size
+
+PostgreSQL refuses search data over 1 MiB for one text, which a list of about
+10,500 links exceeds. The 75→76 migration replaces the function
+`kata_search_vector(text)`. A text that is too long is now saved with the
+words of its first 100,000 characters indexed, where the save used to fail with
+SQLSTATE 54000. That many characters always fit: `unaccent` turns one character
+into at most 5 bytes, and a hyphenated word is stored whole and in parts.
+
+The function returns the same result as before for every text already stored, so
+the migration rewrites no rows and rebuilds no index. It finishes at once.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 76. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite has no such limit and only records the new
+version, [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # CLI reference
@@ -1292,6 +1292,8 @@ For example, `session.go` finds `auth/session.go`, and `MenuService` finds
 On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
+
+PostgreSQL stores at most 1 MB of search data for one text. Kata saves a title and body, or a comment, that needs more, and indexes the words in its first 100,000 characters. A list of about 10,000 links can reach that limit. Search for words near the start of such a text.
 
 <a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
