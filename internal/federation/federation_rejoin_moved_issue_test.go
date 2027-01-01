@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -88,6 +89,61 @@ func TestRejoinLeavesMovedIssuesInPlace(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrNotFound)
 	_, err = hub.DB.IssueByUID(ctx, staying.UID, db.IncludeDeletedNo)
 	require.NoError(t, err, "tasks that stayed are still published")
+}
+
+// A private task can pass through a second disconnected project on its way to
+// its final one. The second project then rejoins and syncs as if the task had
+// never been there, whether or not the final project is shared in between.
+func TestRejoinSyncsProjectThatPrivateIssuePassedThrough(t *testing.T) {
+	for _, shareFinal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("final_shared=%t", shareFinal), func(t *testing.T) {
+			ctx := t.Context()
+			hub, projects := newMoveDeliveryHub(t, "home-project", "transit-project")
+			spoke := newMoveDeliverySpoke(t, hub, projects)
+			store, transit := spoke.env.DB, spoke.projects[1]
+			known, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "Known to the first hub project", Author: "worker"})
+			require.NoError(t, err)
+			for i, project := range spoke.projects {
+				require.NoError(t, spoke.sync(t, i))
+				_, err = store.LeaveFederationReplica(ctx, project.ID)
+				require.NoError(t, err)
+			}
+			final, err := store.CreateProject(ctx, "final-project")
+			require.NoError(t, err)
+			for _, move := range [][2]int64{{spoke.projects[0].ID, transit.ID}, {transit.ID, final.ID}} {
+				issue, err := store.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: move[0], ToProjectID: move[1], IfMatchRev: issue.Revision, Actor: "worker"})
+				require.NoError(t, err)
+			}
+			if shareFinal {
+				_, err = store.EnableProjectFederation(ctx, final.ID, "worker")
+				require.NoError(t, err)
+			}
+
+			hubBinding, err := hub.DB.FederationBindingByProject(ctx, projects[1].ID)
+			require.NoError(t, err)
+			credential := spoke.credentials[transit.UID]
+			var replica api.CreateFederationReplicaResponseBody
+			postJSON(t, spoke.env.URL, "/api/v1/federation/replicas", map[string]any{
+				"hub_url": hub.URL, "hub_project_id": projects[1].ID, "hub_project_uid": projects[1].UID, "project_name": transit.Name,
+				"replay_horizon_event_id": hubBinding.ReplayHorizonEventID, "token": credential.Token, "capabilities": "pull,push", "actor": "worker", "push_enabled": true,
+			}, &replica)
+			require.Empty(t, replica.MovedIssues)
+			later, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: transit.ID, Title: "Created after rejoining", Author: "worker"})
+			require.NoError(t, err)
+			require.NoError(t, spoke.sync(t, 1))
+
+			_, err = hub.DB.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			onHub, err := hub.DB.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, projects[0].ID, onHub.ProjectID)
+			held, err := store.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, final.ID, held.ProjectID)
+		})
+	}
 }
 
 // A hub accepts a spoke-pushed move between two hub projects even when the

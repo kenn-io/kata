@@ -287,6 +287,9 @@ func checkPrivateIssueBlocksSharing(t *testing.T, store db.Storage) {
 	_, err = store.LeaveFederationReplica(ctx, between.ID)
 	require.NoError(t, err)
 	moveLocally(t, store, transit.issue, transit.holder, between)
+	// A refused close leaves an audit record that never goes to a hub.
+	_, err = store.InsertCloseThrottledEvent(ctx, transit.issue.ID, "new-actor", db.CloseThrottledPayload{Reason: db.CloseThrottleReasonDuplicateMessage})
+	require.NoError(t, err)
 	final, err := store.CreateProject(ctx, "transit end")
 	require.NoError(t, err)
 	moveLocally(t, store, transit.issue, between, final)
