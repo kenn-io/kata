@@ -35,35 +35,11 @@ type savedResetImportMapping struct {
 // SaveFederationImportMappings snapshots a resetting project's import_mappings
 // (plus any cross-project link mappings whose link touches an issue in
 // projectID and will cascade-delete during reset) by immutable issue, comment,
-// and link UIDs into federation_reset_import_mappings.
+// and link UIDs into federation_reset_import_mappings. Queries drive from
+// issues(project_id) into import_mappings indexes to avoid scanning unrelated
+// projects.
 func SaveFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	_, err := tx.ExecContext(ctx, `
-INSERT INTO federation_reset_import_mappings(
-	project_id, owner_project_id, source, external_id, object_type,
-	issue_uid, comment_uid, link_from_uid, link_to_uid, link_type, label,
-	source_updated_at, imported_at, observed_status, observed_status_at,
-	pending_event_uid, remote_locator, source_snapshot
-)
-SELECT
-	$1, m.project_id, m.source, m.external_id, m.object_type,
-	i.uid, c.uid, l.from_issue_uid, l.to_issue_uid, l.type, m.label,
-	CAST(m.source_updated_at AS TEXT), CAST(m.imported_at AS TEXT),
-	m.observed_status, CAST(m.observed_status_at AS TEXT),
-	m.pending_event_uid, m.remote_locator, m.source_snapshot
-FROM import_mappings m
-JOIN issues i ON i.id = m.issue_id
-LEFT JOIN comments c ON c.id = m.comment_id
-LEFT JOIN links l ON l.id = m.link_id
-WHERE (
-    m.project_id = $1
-    OR (m.object_type = 'link' AND (
-      l.from_issue_id IN (SELECT id FROM issues WHERE project_id = $1)
-      OR l.to_issue_id IN (SELECT id FROM issues WHERE project_id = $1)
-    ))
-  )
-  AND (m.object_type <> 'comment' OR c.uid IS NOT NULL)
-  AND (m.object_type <> 'link' OR (l.from_issue_uid IS NOT NULL AND l.to_issue_uid IS NOT NULL AND l.type IS NOT NULL))
-  AND (m.object_type <> 'label' OR m.label IS NOT NULL)
+	const upsertTail = `
 ON CONFLICT(project_id, owner_project_id, source, external_id, object_type) DO UPDATE SET
 	issue_uid = excluded.issue_uid,
 	comment_uid = excluded.comment_uid,
@@ -77,9 +53,65 @@ ON CONFLICT(project_id, owner_project_id, source, external_id, object_type) DO U
 	observed_status_at = excluded.observed_status_at,
 	pending_event_uid = excluded.pending_event_uid,
 	remote_locator = excluded.remote_locator,
-	source_snapshot = excluded.source_snapshot`, projectID)
-	if err != nil {
+	source_snapshot = excluded.source_snapshot`
+
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO federation_reset_import_mappings(
+	project_id, owner_project_id, source, external_id, object_type,
+	issue_uid, comment_uid, link_from_uid, link_to_uid, link_type, label,
+	source_updated_at, imported_at, observed_status, observed_status_at,
+	pending_event_uid, remote_locator, source_snapshot
+)
+SELECT
+	$1, m.project_id, m.source, m.external_id, m.object_type,
+	i.uid, c.uid, l.from_issue_uid, l.to_issue_uid, l.type, m.label,
+	CAST(m.source_updated_at AS TEXT), CAST(m.imported_at AS TEXT),
+	m.observed_status, CAST(m.observed_status_at AS TEXT),
+	m.pending_event_uid, m.remote_locator, m.source_snapshot
+FROM issues i
+JOIN import_mappings m ON m.issue_id = i.id
+LEFT JOIN comments c ON c.id = m.comment_id
+LEFT JOIN links l ON l.id = m.link_id
+WHERE i.project_id = $1
+  AND m.project_id = $1
+  AND (m.object_type <> 'comment' OR c.uid IS NOT NULL)
+  AND (m.object_type <> 'link' OR (l.from_issue_uid IS NOT NULL AND l.to_issue_uid IS NOT NULL AND l.type IS NOT NULL))
+  AND (m.object_type <> 'label' OR m.label IS NOT NULL)`+upsertTail, projectID); err != nil {
 		return fmt.Errorf("save federation import mappings: %w", err)
+	}
+
+	// Also save cross-project link mappings owned by another project whose
+	// link references an issue in projectID (and will cascade-delete on reset).
+	const crossProjectLinkSelect = `
+INSERT INTO federation_reset_import_mappings(
+	project_id, owner_project_id, source, external_id, object_type,
+	issue_uid, comment_uid, link_from_uid, link_to_uid, link_type, label,
+	source_updated_at, imported_at, observed_status, observed_status_at,
+	pending_event_uid, remote_locator, source_snapshot
+)
+SELECT
+	$1, m.project_id, m.source, m.external_id, m.object_type,
+	mi.uid, NULL, l.from_issue_uid, l.to_issue_uid, l.type, m.label,
+	CAST(m.source_updated_at AS TEXT), CAST(m.imported_at AS TEXT),
+	m.observed_status, CAST(m.observed_status_at AS TEXT),
+	m.pending_event_uid, m.remote_locator, m.source_snapshot
+FROM issues i `
+	const crossProjectLinkTail = `
+JOIN import_mappings m ON m.link_id = l.id
+JOIN issues mi ON mi.id = m.issue_id
+WHERE i.project_id = $1
+  AND m.project_id <> $1
+  AND m.object_type = 'link'
+  AND l.from_issue_uid IS NOT NULL
+  AND l.to_issue_uid IS NOT NULL
+  AND l.type IS NOT NULL` + upsertTail
+	for _, query := range []string{
+		crossProjectLinkSelect + `JOIN links l ON l.from_issue_id = i.id` + crossProjectLinkTail,
+		crossProjectLinkSelect + `JOIN links l ON l.to_issue_id = i.id` + crossProjectLinkTail,
+	} {
+		if _, err := tx.ExecContext(ctx, query, projectID); err != nil {
+			return fmt.Errorf("save cross-project link import mappings: %w", err)
+		}
 	}
 	return nil
 }
@@ -90,7 +122,13 @@ ON CONFLICT(project_id, owner_project_id, source, external_id, object_type) DO U
 // restored when baseline replay completes, and immediate backups stay valid.
 func PruneClaimRetainedImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM import_mappings WHERE project_id = $1 AND object_type = 'label'`,
+		`DELETE FROM import_mappings
+		  WHERE id IN (
+		    SELECT m.id
+		      FROM issues i
+		      JOIN import_mappings m ON m.issue_id = i.id
+		     WHERE i.project_id = $1 AND m.project_id = $1 AND m.object_type = 'label'
+		  )`,
 		projectID); err != nil {
 		return fmt.Errorf("prune claim-retained label import mappings: %w", err)
 	}
@@ -173,11 +211,17 @@ func clearStaleImportPendingEvents(ctx context.Context, tx *sql.Tx, projectID in
 	if _, err := tx.ExecContext(ctx, `
 UPDATE import_mappings
    SET pending_event_uid = NULL
- WHERE project_id = $1
-   AND pending_event_uid IS NOT NULL
-   AND NOT EXISTS (
-     SELECT 1 FROM events e WHERE e.project_id = $1 AND e.uid = import_mappings.pending_event_uid
-   )`, projectID); err != nil {
+ WHERE id IN (
+   SELECT m.id
+     FROM issues i
+     JOIN import_mappings m ON m.issue_id = i.id
+    WHERE i.project_id = $1
+      AND m.project_id = $1
+      AND m.pending_event_uid IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM events e WHERE e.project_id = $1 AND e.uid = m.pending_event_uid
+      )
+ )`, projectID); err != nil {
 		return fmt.Errorf("clear stale import mapping pending events: %w", err)
 	}
 	return nil

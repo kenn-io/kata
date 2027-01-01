@@ -1084,8 +1084,11 @@ func pullDirectSpoke(
 		if resetErr != nil {
 			return recordPullError(resetErr)
 		}
-		binding.ReplayHorizonEventID = meta.ReplayHorizonEventID
-		binding.PullCursorEventID = cursor
+		reloaded, err := store.FederationBindingByProject(ctx, binding.ProjectID)
+		if err != nil {
+			return recordPullError(err)
+		}
+		binding = reloaded
 		body, err = client.PollProjectEvents(ctx, hubProjectID, binding.PullCursorEventID, federationPollLimit)
 		if err != nil {
 			return recordPullError(err)
@@ -1115,10 +1118,14 @@ func pullDirectSpoke(
 		if err != nil {
 			return err
 		}
-		if currentBinding.ReplayHorizonEventID != binding.ReplayHorizonEventID {
+		if currentBinding.ReplayHorizonEventID != binding.ReplayHorizonEventID || currentBinding.ReplayGeneration != binding.ReplayGeneration {
 			return ErrFederationResetRequired
 		}
-		horizonCtx := db.WithFederationExpectedReplayHorizon(ctx, binding.ReplayHorizonEventID)
+		guard := db.FederationReplayGuard{
+			ReplayHorizonEventID: binding.ReplayHorizonEventID,
+			ReplayGeneration:     binding.ReplayGeneration,
+		}
+		horizonCtx := db.WithFederationReplayGuard(ctx, guard)
 		shouldDeliverPage := len(body.Events) > 0 && body.NextAfterID > currentBinding.PullCursorEventID
 		recovery := newPulledDuplicateRecovery(store, currentBinding, body.Events, resumePull)
 		localInstanceUID := store.InstanceUID()
@@ -1269,20 +1276,11 @@ func pullDirectSpoke(
 		}
 		cursorCtx := horizonCtx
 		if rawPageLen < federationPollLimit {
-			var lastProjectEventUID string
-			for _, ev := range body.Events {
-				if ev.ProjectUID == binding.HubProjectUID {
-					lastProjectEventUID = ev.EventUID
-				}
-			}
 			completion := db.FederationBaselineCompletion{
 				ReplayHorizonEventID: binding.ReplayHorizonEventID,
-				ExpectedCursor:       body.NextAfterID,
-				LastEventUID:         lastProjectEventUID,
-				RequireCursorMatch:   lastProjectEventUID == "",
-			}
-			if lastProjectEventUID == "" {
-				completion.ExpectedCursor = binding.PullCursorEventID
+				ReplayGeneration:     binding.ReplayGeneration,
+				ExpectedCursor:       binding.PullCursorEventID,
+				RequireCursorMatch:   len(body.Events) == 0,
 			}
 			cursorCtx = db.WithFederationBaselineComplete(horizonCtx, completion)
 		}

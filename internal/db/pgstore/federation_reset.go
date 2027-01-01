@@ -31,7 +31,7 @@ func (s *Store) ResetFederatedProject(
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE federation_bindings SET
-replay_horizon_event_id=$1,pull_cursor_event_id=$2,
+replay_horizon_event_id=$1,replay_generation=replay_generation+1,pull_cursor_event_id=$2,
 updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 WHERE project_id=$3`, replayHorizonEventID, pullCursorEventID, projectID)
 		return mapSQLError(err, nil)
@@ -78,7 +78,7 @@ WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+
 			return db.ErrFederationResetBlockedByPendingPush
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE federation_bindings SET
-replay_horizon_event_id=$1,pull_cursor_event_id=$2,
+replay_horizon_event_id=$1,replay_generation=replay_generation+1,pull_cursor_event_id=$2,
 updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 WHERE project_id=$3`, replayHorizonEventID, pullCursorEventID, projectID); err != nil {
 			return mapSQLError(err, nil)

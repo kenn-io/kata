@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "2f7203e6659a28d0b99a6d224ece7dca70c4a45f3b0142ff94981ac18c924e1a"
+	canonicalColumnFingerprint     = "6717e9e507cd5ce2aef738a61c71a501f225f665c0a253614aea870735139d6d"
 	canonicalConstraintFingerprint = "51519b9366cdc8be6bdbbf4e238c305d2a889f6c2216b84aa1a230437fd67c49"
 	canonicalIndexFingerprint      = "c9f9facf42aca4bc4979c0fcb249a4083fcda6c8b0d87dd6edba44c2682e9d3e"
 	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
@@ -47,7 +47,7 @@ var canonicalTableColumns = map[string]string{
 	"external_field_mappings":          "id,connector_instance,kata_field,external_field_id,external_field_name,accepted_kinds_json,nullable,writable,schema_revision,active,created_at,updated_at",
 	"external_field_states":            "binding_id,mapping_id,baseline_json,conflicted,conflict_kata,conflict_external,conflict_at,updated_at",
 	"external_root_bindings":           "id,uid,project_id,issue_id,root_mapping_id,connector_instance,external_root_key,external_account_key,active,enabled,paused_reason,receive_comments,receive_comments_after,publish_comments,publish_comments_after,complete_external,claim_token,claim_started_at,last_external_state,last_external_revision,pending_comment_uid,pending_comment_started_at,last_attempt_at,last_success_at,last_error_at,last_error,consecutive_failures,next_attempt_at,created_at,updated_at,unbound_at",
-	"federation_bindings":              "project_id,role,hub_url,hub_project_id,hub_project_uid,replay_horizon_event_id,pull_cursor_event_id,push_enabled,push_cursor_event_id,bound_actor,allow_insecure,enabled,created_at,updated_at,last_sync_at,relay_config",
+	"federation_bindings":              "project_id,role,hub_url,hub_project_id,hub_project_uid,replay_horizon_event_id,pull_cursor_event_id,push_enabled,push_cursor_event_id,bound_actor,allow_insecure,enabled,created_at,updated_at,last_sync_at,relay_config,replay_generation",
 	"federation_enrollments":           "id,token_hash,spoke_instance_uid,project_id,capabilities,bound_actor,allow_adoption_snapshot_authors,adoption_baseline_open,adoption_baseline_next_source_event_id,adoption_baseline_end_source_event_id,created_at,updated_at,revoked_at,relay_binding_uid,relay_protocol_version,parent_token_id,relay_reset_epoch,relay_serve_downstream",
 	"federation_quarantine":            "id,project_id,direction,first_event_id,last_event_id,event_uids,error,created_at,skipped_at,skipped_by,skip_reason",
 	"federation_reset_import_mappings": "project_id,owner_project_id,source,external_id,object_type,issue_uid,comment_uid,link_from_uid,link_to_uid,link_type,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot",

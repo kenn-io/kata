@@ -323,10 +323,11 @@ func (p *hubLongPolls) stopAll() {
 // heldAnswer is a held poll the hub answered with nothing new: a successful
 // pull at cursor that the watcher records once it can check the binding again.
 type heldAnswer struct {
-	cursor        int64
-	replayHorizon int64
-	target        string
-	at            time.Time
+	cursor           int64
+	replayHorizon    int64
+	replayGeneration int64
+	target           string
+	at               time.Time
 }
 
 // watch holds polls for one binding until ctx ends. Errors and refusals back
@@ -403,6 +404,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 		credential = config.FederationTransportCredential(binding.HubURL, binding.HubProjectID, binding.AllowInsecure, credential)
 		cursor := binding.PullCursorEventID
 		replayHorizon := binding.ReplayHorizonEventID
+		replayGeneration := binding.ReplayGeneration
 		p.setProbed(poll, binding.HubURL)
 		if unread >= 0 {
 			if cursor == unread {
@@ -438,8 +440,8 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 		}
 		target := client.heldPollTarget(credential.HubProjectID)
 		if answered != nil {
-			if answered.cursor == cursor && answered.replayHorizon == replayHorizon && answered.target == target {
-				p.recordHeldAnswer(ctx, projectID, answered.at, answered.replayHorizon, answered.cursor)
+			if answered.cursor == cursor && answered.replayHorizon == replayHorizon && answered.replayGeneration == replayGeneration && answered.target == target {
+				p.recordHeldAnswer(ctx, projectID, answered.at, answered.replayHorizon, answered.replayGeneration, answered.cursor)
 			}
 			answered = nil
 		}
@@ -608,7 +610,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			supported = advertised
 			backoff = p.interval
 			checkedAt := p.now()
-			answered = &heldAnswer{cursor: cursor, replayHorizon: replayHorizon, target: target, at: checkedAt.UTC()}
+			answered = &heldAnswer{cursor: cursor, replayHorizon: replayHorizon, replayGeneration: replayGeneration, target: target, at: checkedAt.UTC()}
 			grace := min(max(p.interval/2, 500*time.Millisecond), 5*time.Second)
 			p.finishHeldQuiet(poll, cursor, target, checkedAt.Add(held.sleep+grace))
 			if !sleepContext(ctx, held.sleep) {
@@ -622,7 +624,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			// double-poll the same cursor, and retry holding less often with jitter.
 			supported = 0
 			checkedAt := p.now()
-			answered = &heldAnswer{cursor: cursor, replayHorizon: replayHorizon, target: target, at: checkedAt.UTC()}
+			answered = &heldAnswer{cursor: cursor, replayHorizon: replayHorizon, replayGeneration: replayGeneration, target: target, at: checkedAt.UTC()}
 			p.finishHeldQuiet(poll, cursor, target, checkedAt.Add(p.interval))
 			if !sleepContext(ctx, p.jitteredDelay(backoff)) {
 				return
@@ -633,15 +635,16 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 		p.clearHeld(poll)
 		supported = advertised
 		backoff = p.interval
-		answered = &heldAnswer{cursor: cursor, replayHorizon: replayHorizon, target: target, at: time.Now().UTC()}
+		answered = &heldAnswer{cursor: cursor, replayHorizon: replayHorizon, replayGeneration: replayGeneration, target: target, at: time.Now().UTC()}
 	}
 }
 
 // recordHeldAnswer records a held poll the hub answered with nothing new as a
 // successful pull, unless a pass started or finished a pull since.
-func (p *hubLongPolls) recordHeldAnswer(ctx context.Context, projectID int64, at time.Time, replayHorizon, cursor int64) {
+func (p *hubLongPolls) recordHeldAnswer(ctx context.Context, projectID int64, at time.Time, replayHorizon, replayGeneration, cursor int64) {
 	completion := db.FederationBaselineCompletion{
 		ReplayHorizonEventID: replayHorizon,
+		ReplayGeneration:     replayGeneration,
 		ExpectedCursor:       cursor,
 		RequireCursorMatch:   true,
 	}

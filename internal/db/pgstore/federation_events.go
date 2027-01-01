@@ -151,12 +151,12 @@ func (s *Store) InsertRemoteEvents(ctx context.Context, projectID int64, events 
 	// Each retried attempt overwrites every entry.
 	inserted := make([]bool, len(events))
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		if expectedHorizon, ok := db.FederationExpectedReplayHorizon(ctx); ok {
-			var currentHorizon int64
+		if guard, ok := db.FederationReplayGuardFromContext(ctx); ok {
+			var currentHorizon, currentGeneration int64
 			err := tx.QueryRowContext(ctx,
-				`SELECT replay_horizon_event_id FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
-				projectID).Scan(&currentHorizon)
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && currentHorizon != expectedHorizon) {
+				`SELECT replay_horizon_event_id, replay_generation FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
+				projectID).Scan(&currentHorizon, &currentGeneration)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && (currentHorizon != guard.ReplayHorizonEventID || currentGeneration != guard.ReplayGeneration)) {
 				return db.ErrFederationReplayHorizonChanged
 			}
 			if err != nil {

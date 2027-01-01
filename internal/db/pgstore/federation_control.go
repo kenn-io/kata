@@ -16,7 +16,7 @@ import (
 )
 
 const federationBindingSelect = `SELECT project_id, role, hub_url, hub_project_id,
-       hub_project_uid, replay_horizon_event_id, pull_cursor_event_id, push_enabled,
+       hub_project_uid, replay_horizon_event_id, replay_generation, pull_cursor_event_id, push_enabled,
        push_cursor_event_id, bound_actor, allow_insecure, enabled, created_at,
        updated_at, last_sync_at, relay_config FROM federation_bindings`
 
@@ -280,43 +280,35 @@ func (s *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueU
 // AdvanceFederationPullCursor records the highest consumed hub event id.
 func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
 	completion, complete := db.FederationBaselineComplete(ctx)
-	expectedHorizon, hasHorizon := db.FederationExpectedReplayHorizon(ctx)
-	if !complete && !hasHorizon {
+	guard, hasGuard := db.FederationReplayGuardFromContext(ctx)
+	if !complete && !hasGuard {
 		return s.updateFederationCursor(ctx, projectID, nextCursor, false)
 	}
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		var currentHorizon, currentCursor int64
+		var currentHorizon, currentGeneration, currentCursor int64
 		if err := tx.QueryRowContext(ctx,
-			`SELECT replay_horizon_event_id, pull_cursor_event_id FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
-			projectID).Scan(&currentHorizon, &currentCursor); err != nil {
+			`SELECT replay_horizon_event_id, replay_generation, pull_cursor_event_id FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
+			projectID).Scan(&currentHorizon, &currentGeneration, &currentCursor); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return db.ErrNotFound
 			}
 			return mapSQLError(err, nil)
 		}
-		if hasHorizon && currentHorizon != expectedHorizon {
+		if hasGuard && (currentHorizon != guard.ReplayHorizonEventID || currentGeneration != guard.ReplayGeneration) {
 			return db.ErrFederationReplayHorizonChanged
 		}
 		if complete {
-			if currentHorizon != completion.ReplayHorizonEventID {
+			if currentHorizon != completion.ReplayHorizonEventID || currentGeneration != completion.ReplayGeneration {
 				return db.ErrFederationReplayHorizonChanged
 			}
-			if completion.LastEventUID != "" {
-				var exists bool
-				if err := tx.QueryRowContext(ctx,
-					`SELECT EXISTS(SELECT 1 FROM events WHERE project_id=$1 AND uid=$2)`,
-					projectID, completion.LastEventUID).Scan(&exists); err != nil {
-					return mapSQLError(err, nil)
-				}
-				if !exists {
-					return db.ErrFederationReplayHorizonChanged
-				}
+			if completion.RequireCursorMatch && currentCursor != completion.ExpectedCursor {
+				return db.ErrFederationReplayHorizonChanged
 			}
 		}
 		if err := updateFederationCursor(ctx, tx, projectID, nextCursor, false); err != nil {
 			return mapSQLError(err, nil)
 		}
-		if complete && nextCursor >= currentCursor && (!completion.RequireCursorMatch || currentCursor == completion.ExpectedCursor) {
+		if complete && nextCursor >= currentCursor {
 			return mapSQLError(feddb.CompleteFederationImportMappings(ctx, tx, projectID), nil)
 		}
 		return nil
@@ -694,17 +686,17 @@ WHERE (federation_sync_status.last_pull_started_at IS NULL OR (federation_sync_s
 AND (federation_sync_status.last_pull_success_at IS NULL OR federation_sync_status.last_pull_success_at < EXCLUDED.last_pull_success_at)`, projectID, storedTime(at)); err != nil {
 			return mapSQLError(err, nil)
 		}
-		var currentHorizon, currentCursor int64
+		var currentHorizon, currentGeneration, currentCursor int64
 		err := tx.QueryRowContext(ctx,
-			`SELECT replay_horizon_event_id, pull_cursor_event_id FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
-			projectID).Scan(&currentHorizon, &currentCursor)
+			`SELECT replay_horizon_event_id, replay_generation, pull_cursor_event_id FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
+			projectID).Scan(&currentHorizon, &currentGeneration, &currentCursor)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return mapSQLError(err, nil)
 		}
-		if currentHorizon != completion.ReplayHorizonEventID || (completion.RequireCursorMatch && currentCursor != completion.ExpectedCursor) {
+		if currentHorizon != completion.ReplayHorizonEventID || currentGeneration != completion.ReplayGeneration || (completion.RequireCursorMatch && currentCursor != completion.ExpectedCursor) {
 			return nil
 		}
 		var interrupted bool
@@ -1130,7 +1122,7 @@ func scanFederationBinding(row rowScanner) (db.FederationBinding, error) {
 	var lastSyncAt storedNullTime
 	var relayConfig *string
 	err := row.Scan(&binding.ProjectID, &role, &binding.HubURL, &binding.HubProjectID,
-		&binding.HubProjectUID, &binding.ReplayHorizonEventID, &binding.PullCursorEventID,
+		&binding.HubProjectUID, &binding.ReplayHorizonEventID, &binding.ReplayGeneration, &binding.PullCursorEventID,
 		(*storedBool)(&binding.PushEnabled), &binding.PushCursorEventID, &binding.Actor,
 		(*storedBool)(&binding.AllowInsecure), (*storedBool)(&binding.Enabled),
 		(*storedTime)(&binding.CreatedAt), (*storedTime)(&binding.UpdatedAt), &lastSyncAt, &relayConfig)
