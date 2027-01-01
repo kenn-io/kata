@@ -78,7 +78,8 @@ func buildHostAccessRules() map[string]hostAccessRule {
 	registerHostAccessRules(rules, hostAccessRule{RequiresAllProjects: true},
 		"purgeIssue", "purgeProject", "closeIssue", "readyIssues", "showIssueByUID",
 		"importIssues", "pollProjectEvents", "streamEvents", "auditCloses",
-		"digestProject", "deleteLink", "rewriteAuthorIdentity", "mcpEventsSubscribe")
+		"digestProject", "deleteLink", "rewriteAuthorIdentity", "mcpEventsSubscribe",
+		"linkAttachment")
 	registerHostAccessRules(rules, hostAccessRule{NoProjectData: true},
 		"ping", "health", "probeDocbank", "instance", "captureTelemetryEvent", "doctor",
 		"mcpEventsList", "mcpEventsUnsubscribe", "mcpEventSubscriptions")

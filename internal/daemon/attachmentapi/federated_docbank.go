@@ -193,6 +193,8 @@ func docbankForwardRequest(ctx context.Context, cfg httpd.Config, binding db.Fed
 		return nil, api.NewError(resp.StatusCode, "docbank_hub_not_configured", "docbank not configured on the project's hub", "run `kata docbank setup` on the project's root hub", nil)
 	case "docbank_outside_scope":
 		return nil, api.NewError(resp.StatusCode, code, "file is outside the configured Docbank folder", "move the file into the configured folder", nil)
+	case "docbank_link_forbidden":
+		return nil, httpd.DocbankLinkForbiddenError()
 	case "attachment_issue_not_synced":
 		return nil, api.NewError(resp.StatusCode, code, "issue is not available at the upstream yet", "sync the project and retry", nil)
 	case "claim_denied":

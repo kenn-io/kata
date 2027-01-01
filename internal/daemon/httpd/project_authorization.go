@@ -560,3 +560,79 @@ func ProjectPolicyHidesProjects(ctx context.Context) (bool, error) {
 	}
 	return false, nil
 }
+
+// DocbankLinkForbiddenError reports that the caller cannot link existing
+// Docbank files or write raw attachment references because their grant does
+// not cover every project on this daemon.
+func DocbankLinkForbiddenError() error {
+	return api.NewError(
+		http.StatusForbidden,
+		"docbank_link_forbidden",
+		"linking existing Docbank files requires access to every project on this daemon",
+		"upload a new attachment with `kata docbank attachments add` instead",
+		nil,
+	)
+}
+
+// AuthorizeDocbankVaultReference checks whether the caller may create a new
+// reference to an existing Docbank file or version (via attachments/links or
+// non-null attachment.* metadata). Because one Docbank vault is shared across
+// the daemon without per-issue or per-project ACLs, issue-scoped credentials,
+// explicit X-Kata-Project-Scope requests, and callers hidden from any project
+// are refused. Non-owner full-access callers receive a transaction fence that
+// rechecks all-project visibility under the policy lock before committing.
+func AuthorizeDocbankVaultReference(ctx context.Context, store db.Storage) (context.Context, error) {
+	if IssueScopeFromContext(ctx) != nil {
+		return ctx, api.NewError(
+			http.StatusForbidden,
+			"scoped_operation_forbidden",
+			"operation is not available to an issue-scoped credential",
+			"",
+			nil,
+		)
+	}
+	decision, _ := ctx.Value(ProjectAccessContextKey{}).(*ProjectAccessDecision)
+	if decision != nil && decision.FixedUIDs != nil {
+		return ctx, DocbankLinkForbiddenError()
+	}
+	if decision != nil && !decision.Owner {
+		if err := AuthorizeActorAllProjects(ctx, store, decision.Actor); err != nil {
+			return ctx, err
+		}
+		if store != nil {
+			actor := decision.Actor
+			ctx = db.WithAdditionalTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
+				err := store.AllProjectsAccessTransactionFence(actor)(fenceCtx, tx)
+				if errors.Is(err, db.ErrNotFound) {
+					return DocbankLinkForbiddenError()
+				}
+				return err
+			})
+		}
+		return ctx, nil
+	}
+	hides, err := ProjectPolicyHidesProjects(ctx)
+	if err != nil {
+		return ctx, InternalAPIError(err)
+	}
+	if hides {
+		return ctx, DocbankLinkForbiddenError()
+	}
+	return ctx, nil
+}
+
+// AuthorizeActorAllProjects checks whether actor can see every project on this
+// daemon (including archived projects) in a single atomic storage query.
+func AuthorizeActorAllProjects(ctx context.Context, store db.Storage, actor string) error {
+	if store == nil {
+		return nil
+	}
+	allowed, err := store.AllProjectsAccessibleToActor(ctx, actor)
+	if err != nil {
+		return InternalAPIError(err)
+	}
+	if !allowed {
+		return DocbankLinkForbiddenError()
+	}
+	return nil
+}
