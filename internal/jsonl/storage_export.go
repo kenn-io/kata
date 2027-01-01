@@ -2,6 +2,7 @@ package jsonl
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"iter"
@@ -95,8 +96,20 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 			return err
 		}
 	}
-	if err := streamExport(enc, KindProject, store.ExportProjects(ctx, f)); err != nil {
-		return err
+	for project, err := range store.ExportProjects(ctx, f) {
+		if err != nil {
+			return err
+		}
+		if opts.ProjectID > 0 && len(project.Metadata) > 0 {
+			cleaned, err := db.FederatedProjectMetadata(db.JSONBlob(project.Metadata))
+			if err != nil {
+				return err
+			}
+			project.Metadata = jsontext.Value(cleaned)
+		}
+		if err := writeRecord(enc, KindProject, project); err != nil {
+			return err
+		}
 	}
 	if err := streamExport(enc, KindProjectAlias, store.ExportProjectAliases(ctx, f)); err != nil {
 		return err

@@ -779,10 +779,11 @@ type ReconcileDueNotificationOut struct {
 // PatchProjectMetadataIn carries inputs for PatchProjectMetadata.
 // IfMatchRev nil means unconditional, as in PatchIssueMetadataIn.
 type PatchProjectMetadataIn struct {
-	ProjectID  int64
-	IfMatchRev *int64
-	Actor      string
-	Patch      map[string]jsontext.Value
+	ProjectID           int64
+	IfMatchRev          *int64
+	Actor               string
+	Patch               map[string]jsontext.Value
+	RejectCombinedInbox bool
 }
 
 // PatchProjectMetadataOut carries results from a successful PatchProjectMetadata call.

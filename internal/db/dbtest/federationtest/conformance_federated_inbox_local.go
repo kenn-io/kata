@@ -153,7 +153,38 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 		require.NoError(t, err)
 		require.JSONEq(t, `{"role":"inbox"}`, string(afterReset.Metadata))
 
+		// Direct push spoke local Inbox events preserve the local caller actor.
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: spoke.ID, Role: db.FederationRoleSpoke,
+			HubURL: "http://hub.example", HubProjectID: 7, HubProjectUID: spoke.UID,
+			Enabled: true, PushEnabled: true, Actor: "bound-enrollment-actor",
+		})
+		require.NoError(t, err)
+		clearedPush, err := store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+			ProjectID: spoke.ID, Actor: "local-member",
+			Patch: map[string]jsontext.Value{"role": jsontext.Value("null")},
+		})
+		require.NoError(t, err)
+		require.Equal(t, "local-member", clearedPush.Event.Actor)
+		desActor, err := store.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: spoke.ID, Actor: "local-member"})
+		require.NoError(t, err)
+		require.Len(t, desActor.Events, 1)
+		require.Equal(t, "local-member", desActor.Events[0].Actor)
+
+		// Combined patch rejection is enforced inside the write transaction.
+		_, err = store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+			ProjectID: spoke.ID, Actor: "local-member", RejectCombinedInbox: true,
+			Patch: map[string]jsontext.Value{"role": jsontext.Value("null"), "area": jsontext.Value(`"Work"`)},
+		})
+		require.ErrorIs(t, err, db.ErrInvalidInboxDesignation)
+
 		// Read-only spoke can also clear its local Inbox.
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: spoke.ID, Role: db.FederationRoleSpoke,
+			HubURL: "http://hub.example", HubProjectID: 7, HubProjectUID: spoke.UID,
+			Enabled: true, PushEnabled: false,
+		})
+		require.NoError(t, err)
 		cleared, err := store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
 			ProjectID: spoke.ID, Actor: "operator",
 			Patch: map[string]jsontext.Value{"role": jsontext.Value("null")},
@@ -171,11 +202,18 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 
 		hubUID, err := katauid.New()
 		require.NoError(t, err)
-		_, err = store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+		adoptParams := db.AdoptProjectIntoFederationParams{
 			ProjectID: local.ID, HubURL: "http://hub.example", HubProjectID: 99,
 			HubProjectUID: hubUID, ReplayHorizonEventID: 1, Actor: "operator", EmptyOnly: true,
-		})
+		}
+		adoptedRes, err := store.AdoptProjectIntoFederation(ctx, adoptParams)
 		require.NoError(t, err, "EmptyOnly attachment must allow a project whose only state is local Inbox")
+		require.JSONEq(t, `{"role":"inbox"}`, string(adoptedRes.Project.Metadata))
+
+		// Idempotent retry also returns the overlaid local Inbox metadata.
+		retryRes, err := store.AdoptProjectIntoFederation(ctx, adoptParams)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"role":"inbox"}`, string(retryRes.Project.Metadata))
 
 		adopted, err := store.ProjectByID(ctx, local.ID)
 		require.NoError(t, err)

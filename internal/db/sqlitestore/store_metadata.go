@@ -234,6 +234,13 @@ func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 	clearInbox := isCurrentInbox && hasRole && !setInbox
 	localOnly := (setInbox || (isCurrentInbox && clearRole)) && len(in.Patch) == 1
 
+	if in.RejectCombinedInbox && (setInbox || clearInbox) && len(in.Patch) != 1 {
+		return out, db.ErrInvalidInboxDesignation
+	}
+	authorizedProjects, restricted := db.AuthorizedProjects(ctx)
+	if (setInbox || clearInbox) && restricted && !slices.Contains(authorizedProjects, projectUID) {
+		return out, db.ErrNotFound
+	}
 	if !localOnly {
 		if err := ensureProjectWritableTx(ctx, tx, in.ProjectID); err != nil {
 			return out, err
@@ -305,6 +312,47 @@ func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 	newRev := curRevision + 1
 	finalInboxUID := curInboxUID
 	if setInbox {
+		if !isCurrentInbox && curInboxUID != "" {
+			var prev struct {
+				id       int64
+				uid      string
+				name     string
+				metadata string
+				revision int64
+			}
+			err := tx.QueryRowContext(ctx, `
+				SELECT id, uid, name, metadata, revision
+				  FROM projects
+				 WHERE uid = ?`, curInboxUID).Scan(&prev.id, &prev.uid, &prev.name, &prev.metadata, &prev.revision)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return out, err
+			}
+			if err == nil {
+				if restricted && !slices.Contains(authorizedProjects, prev.uid) {
+					return out, db.ErrNotFound
+				}
+				prevCleaned, _, err := db.StripLegacyInboxRole(db.JSONBlob(prev.metadata))
+				if err != nil {
+					return out, fmt.Errorf("decode previous inbox %d metadata: %w", prev.id, err)
+				}
+				prevNewRev := prev.revision + 1
+				if _, err := tx.ExecContext(ctx,
+					`UPDATE projects SET metadata = ?, revision = ? WHERE id = ?`,
+					string(prevCleaned), prevNewRev, prev.id); err != nil {
+					return out, fmt.Errorf("clear previous inbox metadata: %w", err)
+				}
+				prevPayload, err := db.MarshalProjectInboxDiffPayload(jsontext.Value(`"inbox"`), jsontext.Value("null"), prevNewRev)
+				if err != nil {
+					return out, err
+				}
+				if _, err := d.insertEventTx(ctx, tx, eventInsert{
+					ProjectID: prev.id, ProjectName: prev.name, Type: db.ProjectInboxUpdatedEventType,
+					Actor: in.Actor, Payload: prevPayload, SkipRelay: true,
+				}); err != nil {
+					return out, err
+				}
+			}
+		}
 		if err := db.SetInboxProjectUIDTx(ctx, tx, projectUID); err != nil {
 			return out, err
 		}
@@ -475,7 +523,7 @@ func (d *Store) designateInboxProject(ctx context.Context, in db.DesignateInboxP
 	var affected []projectState
 	for _, project := range projects {
 		isTarget := project.id == in.ProjectID
-		wasInbox := (curInboxUID != "" && project.uid == curInboxUID) || db.ProjectHasInboxRole(db.JSONBlob(project.metadata))
+		wasInbox := curInboxUID != "" && project.uid == curInboxUID
 		if !isTarget && !wasInbox {
 			continue
 		}

@@ -60,6 +60,10 @@ func (s *Store) AdoptProjectIntoFederation(
 			federationBindingSelect+` WHERE project_id=$1 FOR UPDATE`, params.ProjectID))
 		if err == nil {
 			if existing.Role == db.FederationRoleSpoke && existing.HubProjectUID == params.HubProjectUID {
+				project, err = attachLocalInbox(ctx, tx, project, nil)
+				if err != nil {
+					return err
+				}
 				output = db.AdoptProjectIntoFederationResult{Project: project, Binding: existing}
 				return nil
 			}
@@ -296,6 +300,10 @@ push_cursor_event_id,bound_actor,allow_insecure,enabled
 		}
 		project, err = scanProject(tx.QueryRowContext(ctx,
 			projectSelect+` WHERE id=$1`, project.ID))
+		if err != nil {
+			return err
+		}
+		project, err = attachLocalInbox(ctx, tx, project, nil)
 		if err != nil {
 			return err
 		}

@@ -197,6 +197,12 @@ func PrepareProjectMergeRecords(
 			}
 		case *ProjectExport:
 			payload.ID = offsets.TargetProjectID
+			if len(payload.Metadata) > 0 {
+				var cleaned JSONBlob
+				if cleaned, err = FederatedProjectMetadata(JSONBlob(payload.Metadata)); err == nil {
+					payload.Metadata = jsontext.Value(cleaned)
+				}
+			}
 		case *AliasExport:
 			if err = requireMergeProjectID(payload.ProjectID, projectID, payload.ImportKind()); err == nil {
 				payload.ID, err = addMergeOffset(payload.ID, offsets.Alias, payload.ImportKind())

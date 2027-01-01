@@ -232,14 +232,22 @@ func patchProjectMetadataHandler(cfg httpd.Config) func(context.Context, *api.Pa
 			return out, nil
 		}
 		res, err := cfg.DB.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
-			ProjectID:  in.ProjectID,
-			IfMatchRev: rev,
-			Actor:      actor,
-			Patch:      in.Body.Patch,
+			ProjectID:           in.ProjectID,
+			IfMatchRev:          rev,
+			Actor:               actor,
+			Patch:               in.Body.Patch,
+			RejectCombinedInbox: true,
 		})
 		if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
 			return nil, api.NewError(412, "revision_conflict",
 				fmt.Sprintf("project revision is %d", conflict.CurrentRevision), "", nil)
+		}
+		if errors.Is(err, db.ErrInvalidInboxDesignation) {
+			return nil, api.NewError(400, "invalid_inbox_designation",
+				"Inbox designation cannot be combined with other metadata changes", "", nil)
+		}
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, httpd.ProjectAccessDenied()
 		}
 		if errors.Is(err, metadata.ErrInvalidValue) {
 			return nil, api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)

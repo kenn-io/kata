@@ -14,14 +14,22 @@ import (
 // into one cutoff for each moved job. Run on the source and the merged target,
 // dropped names what the merge lost.
 func MergeProjectMetadata(source, target JSONBlob) (copied, dropped map[string]jsontext.Value, err error) {
-	diff, err := metadata.Diff(jsontext.Value(source), jsontext.Value(target))
+	cleanSource, _, err := StripLegacyInboxRole(source)
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanTarget, _, err := StripLegacyInboxRole(target)
+	if err != nil {
+		return nil, nil, err
+	}
+	diff, err := metadata.Diff(jsontext.Value(cleanSource), jsontext.Value(cleanTarget))
 	if err != nil {
 		return nil, nil, err
 	}
 	copied, dropped = map[string]jsontext.Value{}, map[string]jsontext.Value{}
 	for key, change := range diff {
 		switch {
-		case change.From == nil || cronPassoverKey(key) || (key == ProjectInboxRoleMetadataKey && IsProjectInboxRoleValue(change.From)):
+		case change.From == nil || cronPassoverKey(key):
 			continue
 		case change.To != nil || CronControlKey(key) || key == ProjectEmbeddingMetadataKey:
 			dropped[key] = change.From

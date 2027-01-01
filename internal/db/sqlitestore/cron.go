@@ -98,12 +98,7 @@ func (d *Store) ExplainRecurringCron(ctx context.Context, projectID int64, jobUI
 
 // SetCronProjectPause changes root-owned policy in the cron project transaction.
 func (d *Store) SetCronProjectPause(ctx context.Context, in db.SetCronProjectPauseIn) (db.PatchProjectMetadataOut, error) {
-	out, err := d.cronSQL().SetProjectPause(ctx, in)
-	if err != nil {
-		return db.PatchProjectMetadataOut{}, err
-	}
-	out.Project, err = attachLocalInbox(ctx, d, out.Project, nil)
-	return out, err
+	return d.cronSQL().SetProjectPause(ctx, in)
 }
 
 // RequestCron admits a root request or returns an immutable exact replay.

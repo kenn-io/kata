@@ -3884,6 +3884,10 @@ func (d *Store) adoptProjectIntoFederation(
 		federationBindingSelect+` WHERE project_id = ?`, p.ProjectID))
 	if err == nil {
 		if existing.Role == db.FederationRoleSpoke && existing.HubProjectUID == p.HubProjectUID {
+			project, err = attachLocalInbox(ctx, tx, project, nil)
+			if err != nil {
+				return db.AdoptProjectIntoFederationResult{}, err
+			}
 			if err := tx.Commit(); err != nil {
 				return db.AdoptProjectIntoFederationResult{}, fmt.Errorf("commit idempotent federation adoption: %w", err)
 			}
@@ -4147,6 +4151,10 @@ func (d *Store) adoptProjectIntoFederation(
 	}
 	project, err = scanProject(tx.QueryRowContext(ctx,
 		projectSelect+` WHERE id = ?`, project.ID))
+	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	project, err = attachLocalInbox(ctx, tx, project, nil)
 	if err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}

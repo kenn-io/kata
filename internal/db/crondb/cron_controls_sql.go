@@ -74,7 +74,15 @@ func (a CronSQL) SetProjectPause(ctx context.Context, in db.SetCronProjectPauseI
 			patch[db.CronProjectPauseMetadataKey] = jsontext.Value("null")
 		}
 		out, err = a.writeCronProjectMetadataTx(ctx, tx, project, actor, patch)
-		return err
+		if err != nil {
+			return err
+		}
+		inboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, a.Postgres)
+		if err != nil {
+			return err
+		}
+		db.OverlayLocalInboxMetadata(&out.Project, inboxUID)
+		return nil
 	})
 	if err != nil {
 		return db.PatchProjectMetadataOut{}, err

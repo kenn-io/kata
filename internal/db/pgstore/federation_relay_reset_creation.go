@@ -55,7 +55,9 @@ func (b relayResetBackend) RelayCheckpointNeedsRefresh(ctx context.Context, proj
 
 func (b relayResetBackend) LatestEventID(ctx context.Context, projectID int64) (int64, error) {
 	var latest int64
-	err := b.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events WHERE project_id=$1`, projectID).Scan(&latest)
+	err := b.tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(id),0) FROM events WHERE project_id=$1 AND type NOT IN ($2, $3)`,
+		projectID, db.ProjectScopeResetEventType, db.ProjectInboxUpdatedEventType).Scan(&latest)
 	return latest, err
 }
 

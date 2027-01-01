@@ -25,6 +25,10 @@ const ProjectInboxRoleMetadataKey = "role"
 // attribution receipts.
 const ProjectInboxUpdatedEventType = "project.inbox_updated"
 
+// ErrInvalidInboxDesignation is returned when an HTTP metadata patch tries to
+// combine changing or clearing the local Inbox with other metadata keys.
+var ErrInvalidInboxDesignation = errors.New("inbox designation cannot be combined with other metadata changes")
+
 // IsProjectInboxRoleValue reports whether raw decodes to the JSON string "inbox".
 func IsProjectInboxRoleValue(raw jsontext.Value) bool {
 	var s string
@@ -49,6 +53,16 @@ type inboxQuery interface {
 
 type inboxExec interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// EffectiveInboxProjectUIDSubquery returns a scalar SQL expression resolving
+// the daemon-local Inbox project UID within a single statement snapshot.
+func EffectiveInboxProjectUIDSubquery(postgres bool) string {
+	legacy := `(SELECT CASE WHEN COUNT(*) = 1 THEN COALESCE(MAX(uid), '') ELSE '' END FROM (SELECT uid FROM projects WHERE json_extract(metadata, '$.role') = 'inbox' LIMIT 2) AS legacy)`
+	if postgres {
+		legacy = `(SELECT CASE WHEN COUNT(*) = 1 THEN COALESCE(MAX(uid), '') ELSE '' END FROM (SELECT uid FROM projects WHERE metadata::jsonb ->> 'role' = 'inbox' LIMIT 2) AS legacy)`
+	}
+	return `COALESCE((SELECT value FROM meta WHERE key = '` + MetaKeyInboxProjectUID + `'), ` + legacy + `)`
 }
 
 // EffectiveInboxProjectUID returns the daemon's local Inbox project UID.

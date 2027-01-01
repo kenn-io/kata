@@ -442,7 +442,7 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 		createdAt = nowStoredTimestamp()
 	}
 	actor := input.Actor
-	if input.ContentHash == "" && originInstanceUID == s.instanceUID && input.Type != db.ProjectScopeResetEventType {
+	if input.ContentHash == "" && originInstanceUID == s.instanceUID && input.Type != db.ProjectScopeResetEventType && input.Type != db.ProjectInboxUpdatedEventType {
 		actor, err = effectiveLocalEventActorTx(ctx, tx, input.ProjectID, actor)
 		if err != nil {
 			return db.Event{}, err

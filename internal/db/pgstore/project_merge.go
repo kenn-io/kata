@@ -94,6 +94,19 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		}
 		sourceHadLegacyInbox := db.ProjectHasInboxRole(source.Metadata)
 		transferInbox := curInboxUID == source.UID
+		if db.ProjectHasInboxRole(target.Metadata) {
+			if err := db.EnsureInboxProjectUIDInitializedTx(ctx, tx, curInboxUID); err != nil {
+				return mapSQLError(err, nil)
+			}
+			cleanedTarget, _, err := db.StripLegacyInboxRole(target.Metadata)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE projects SET metadata = $1 WHERE id = $2`, string(cleanedTarget), target.ID); err != nil {
+				return mapSQLError(err, nil)
+			}
+			target.Metadata = cleanedTarget
+		}
 		metadataEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
 		if err != nil {
 			return err
