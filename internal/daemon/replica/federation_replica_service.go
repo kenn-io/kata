@@ -114,6 +114,8 @@ type EnsureFederationReplicaParams struct {
 	// StopPush turns push off on an attached replica. Without it, PushEnabled
 	// false leaves the replica's push setting as it is.
 	StopPush bool
+	// drained reports that no sync of the attached replica is running.
+	drained bool
 	// ReplacesBoundActor names the bound actor an approval for a changed
 	// intent replaces. Only that exact actor moves to Credential.Actor, and
 	// only once no work tied to it remains open. Every other caller leaves it
@@ -1395,15 +1397,17 @@ func ensureFederationReplicaState(
 	}
 
 	// Taken before the replica mutex, the same order as rebind.
-	finishDrain := func() {}
-	if releaseAdoption == nil {
-		var err error
-		finishDrain, err = drainSyncForAccessChange(ctx, store, p)
+	p.drained = releaseAdoption != nil || p.Relay != nil
+	if !p.drained {
+		finishDrain, err := drainSyncForAccessChange(ctx, store, p)
 		if err != nil {
 			return EnsureFederationReplicaResult{}, err
 		}
+		if finishDrain != nil {
+			p.drained = true
+			defer finishDrain()
+		}
 	}
-	defer finishDrain()
 	EnsureFederationReplicaMu.Lock()
 	defer EnsureFederationReplicaMu.Unlock()
 	if revalidateProject {
@@ -1595,24 +1599,22 @@ func ensureFederationReplicaState(
 // turn reads the binding once; one that started read-only resets the project
 // without checking for local changes, which would delete changes made after
 // writes turn on. A request to stop pushing always waits, because another join
-// can turn push on before it finishes. Everything after the drain rereads the
-// binding. A relay binding drains later, after its binding is ensured.
+// can turn push on before it finishes. It returns nil when the join need not
+// wait. Everything after the drain rereads the binding. A relay binding drains
+// later, after its binding is ensured.
 func drainSyncForAccessChange(ctx context.Context, store db.Storage, p EnsureFederationReplicaParams) (func(), error) {
-	if p.Relay != nil {
-		return func() {}, nil
-	}
 	// The binding is ensured by the hub project's UID, even when the request
 	// names another local project.
 	project, err := store.ProjectByUID(ctx, p.HubProjectUID)
 	if errors.Is(err, db.ErrNotFound) {
-		return func() {}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	if errors.Is(err, db.ErrNotFound) {
-		return func() {}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
@@ -1622,7 +1624,7 @@ func drainSyncForAccessChange(ctx context.Context, store db.Storage, p EnsureFed
 	// drain for this one.
 	if binding.HubProjectUID != p.HubProjectUID ||
 		!p.StopPush && !startsPush && strings.TrimSpace(binding.Actor) == strings.TrimSpace(p.Credential.Actor) {
-		return func() {}, nil
+		return nil, nil
 	}
 	return federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
 }
@@ -2421,6 +2423,9 @@ func ensureReplicaBinding(
 				"existing federation binding differs from the requested hub: "+strings.Join(details, ", "),
 				"",
 			)
+		}
+		if !p.drained && (p.StopPush || p.PushEnabled && !existing.PushEnabled) {
+			return ensuredReplicaBinding{}, NewFederationReplicaError(ErrFederationReplicaBindingConflict, "another join changed this project at the same time", "run the join again")
 		}
 		if existing.PushEnabled && p.StopPush {
 			if existing.RelayConfig != nil {

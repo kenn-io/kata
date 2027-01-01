@@ -251,13 +251,15 @@ func FederationPushWaitsAfterSQL() string {
 }
 
 // CheckHeldFederationReset refuses a reset that would delete issues created in
-// or moved into the project that wait for a push that is off. The reset keeps
-// other waiting edits.
+// or moved into the project that wait for a push that is off. It applies only
+// when a push cursor is held, so never to a project that did not push before.
+// The reset keeps other waiting edits.
 func CheckHeldFederationReset(ctx context.Context, tx *sql.Tx, projectID int64, origin string, postgres bool) error {
 	var pending bool
 	//nolint:gosec // G202: the SQL fragments use a fixed alias; values are bound.
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e JOIN federation_bindings b ON b.project_id=e.project_id
- WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND b.push_enabled=0 AND e.id>b.push_cursor_event_id
+ JOIN projects p ON p.id=e.project_id JOIN meta held ON held.key='`+FederationHeldCursorPrefix+`' || p.uid
+ WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>b.push_cursor_event_id
  AND e.id>`+FederationPushWaitsAfterSQL()+` AND `+FederationResetOwedEventSQL("e", postgres)+`)`, projectID, origin).Scan(&pending)
 	if err == nil && pending {
 		err = fmt.Errorf("%w: push is off and the hub has not received an issue created in or moved into this project; join again with --push, or leave, move that issue to a project that is not shared, and join again", ErrFederationResetBlockedByPendingPush)
