@@ -77,37 +77,36 @@ func stripLinksChanged(event Event, outside func(issueUID string) bool) (jsontex
 	if err := json.Unmarshal([]byte(event.Payload), &changes); err != nil {
 		return nil, fmt.Errorf("decode link changes of event %s: %w", event.UID, err)
 	}
-	left := false
-	for _, parent := range []struct{ shortID, uid **string }{
-		{&changes.ParentSet, &changes.ParentSetUID},
-		{&changes.ParentRemoved, &changes.ParentRemovedUID},
-	} {
-		if *parent.uid != nil && outside(**parent.uid) {
-			*parent.shortID, *parent.uid = nil, nil
+	var left bool
+	parent := func(shortID, uid *string) (*string, *string) {
+		if uid == nil || outside(*uid) {
+			return nil, nil
 		}
-		left = left || *parent.uid != nil
+		left = true
+		return shortID, uid
 	}
-	for _, peers := range []struct{ shortIDs, uids *[]string }{
-		{&changes.BlocksAdded, &changes.BlocksAddedUIDs},
-		{&changes.BlocksRemoved, &changes.BlocksRemovedUIDs},
-		{&changes.BlockedByAdded, &changes.BlockedByAddedUIDs},
-		{&changes.BlockedByRemoved, &changes.BlockedByRemovedUIDs},
-		{&changes.RelatedAdded, &changes.RelatedAddedUIDs},
-		{&changes.RelatedRemoved, &changes.RelatedRemovedUIDs},
-	} {
-		var shortIDs, uids []string
-		for i, peer := range *peers.uids {
-			if outside(peer) {
+	peers := func(shortIDs, uids []string) ([]string, []string) {
+		var keptShortIDs, kept []string
+		for i, uid := range uids {
+			if outside(uid) {
 				continue
 			}
-			uids = append(uids, peer)
-			if len(*peers.shortIDs) == len(*peers.uids) {
-				shortIDs = append(shortIDs, (*peers.shortIDs)[i])
+			left = true
+			kept = append(kept, uid)
+			if len(shortIDs) == len(uids) {
+				keptShortIDs = append(keptShortIDs, shortIDs[i])
 			}
 		}
-		*peers.shortIDs, *peers.uids = shortIDs, uids
-		left = left || len(uids) > 0
+		return keptShortIDs, kept
 	}
+	changes.ParentSet, changes.ParentSetUID = parent(changes.ParentSet, changes.ParentSetUID)
+	changes.ParentRemoved, changes.ParentRemovedUID = parent(changes.ParentRemoved, changes.ParentRemovedUID)
+	changes.BlocksAdded, changes.BlocksAddedUIDs = peers(changes.BlocksAdded, changes.BlocksAddedUIDs)
+	changes.BlocksRemoved, changes.BlocksRemovedUIDs = peers(changes.BlocksRemoved, changes.BlocksRemovedUIDs)
+	changes.BlockedByAdded, changes.BlockedByAddedUIDs = peers(changes.BlockedByAdded, changes.BlockedByAddedUIDs)
+	changes.BlockedByRemoved, changes.BlockedByRemovedUIDs = peers(changes.BlockedByRemoved, changes.BlockedByRemovedUIDs)
+	changes.RelatedAdded, changes.RelatedAddedUIDs = peers(changes.RelatedAdded, changes.RelatedAddedUIDs)
+	changes.RelatedRemoved, changes.RelatedRemovedUIDs = peers(changes.RelatedRemoved, changes.RelatedRemovedUIDs)
 	if !left {
 		return nil, nil
 	}
