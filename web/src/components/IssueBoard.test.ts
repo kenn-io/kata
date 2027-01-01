@@ -1319,9 +1319,7 @@ describe('IssueBoard density, collapsing, and comments', () => {
   })
 
   it('shows the year on starts and deadlines outside the current year', async () => {
-    const issues = [
-      { ...triage, scheduled_on_date: '2027-02-01', deadline_on_date: '2026-08-31' },
-    ]
+    const issues = [{ ...triage, scheduled_on_date: '2027-02-01', deadline_on_date: '2026-08-31' }]
     const view = render(IssueBoard, { props: baseProps({ issues, today: '2026-12-31' }) })
     expect(screen.getByText("Starts Feb 1 '27")).toBeTruthy()
     expect(screen.getByText('Aug 31')).toBeTruthy()
