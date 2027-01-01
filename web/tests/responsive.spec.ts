@@ -180,6 +180,17 @@ test.describe('on a phone', () => {
     await page.goto(kata.origin + '/kata?view=today')
 
     const date = page.locator('.cell-date').filter({ hasText: "Scheduled Nov 28 '20" })
+    // How far the date spills past its cell's width or its row's height.
+    const overflow = () =>
+      date.evaluate((el) => {
+        const cell = el.getBoundingClientRect()
+        const row = el.closest('.row')!.getBoundingClientRect()
+        return Math.max(
+          el.scrollWidth - el.clientWidth,
+          row.top - cell.top,
+          cell.bottom - row.bottom,
+        )
+      })
     // Upright, then turned sideways.
     for (const viewport of [
       { width: 390, height: 800 },
@@ -188,8 +199,15 @@ test.describe('on a phone', () => {
       await page.setViewportSize(viewport)
       await expect(date).toBeVisible()
       await page.evaluate(() => document.fonts.ready)
-      expect(await date.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      expect(await overflow()).toBeLessThanOrEqual(0)
     }
+
+    // Sideways, with the Date column saved at its narrowest.
+    await page.evaluate(() => localStorage.setItem('kata:column-widths/v1', '{"date":48}'))
+    await page.reload()
+    await expect(date).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    expect(await overflow()).toBeLessThanOrEqual(0)
   })
 
   for (const layout of ['list', 'board']) {

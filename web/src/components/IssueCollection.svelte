@@ -311,7 +311,8 @@
           if (layout === 'phone') return '96px'
           return columnWidths.date === undefined
             ? 'minmax(96px, 128px)'
-            : `minmax(48px, ${columnWidths.date}px)`
+            : // Any narrower and a date with its year no longer fits the row.
+              `minmax(96px, ${columnWidths.date}px)`
         }
         if (column.kind === 'closed') {
           if (layout === 'phone') return '110px'
