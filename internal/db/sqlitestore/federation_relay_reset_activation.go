@@ -40,8 +40,13 @@ func (b relayResetBackend) RootPin(ctx context.Context, projectUID, keyID string
 }
 
 func (b relayResetBackend) RelayUnacknowledgedEnvelopes(ctx context.Context, bindingUID string, epoch int64, keepStream string, boundaryID int64) ([]string, error) {
-	rows, err := b.tx.QueryContext(ctx, `SELECT o.envelope
+	rows, err := b.tx.QueryContext(ctx, `SELECT o.stream, o.envelope, p.receipt
 FROM federation_relay_outbox o
+LEFT JOIN federation_event_provenance p
+  ON o.stream='receipts'
+ AND p.project_uid=o.project_uid
+ AND p.event_uid=o.source_uid
+ AND p.content_hash=o.source_hash
 WHERE o.binding_uid=? AND o.reset_epoch=?
   AND (
     (o.acknowledged=0 AND (o.stream=? OR o.id>?))
@@ -62,9 +67,19 @@ ORDER BY o.id`, bindingUID, epoch, keepStream, boundaryID, keepStream, boundaryI
 	defer func() { _ = rows.Close() }()
 	var envelopes []string
 	for rows.Next() {
-		var envelope string
-		if err := rows.Scan(&envelope); err != nil {
+		var stream, envelope string
+		var liveReceipt sql.NullString
+		if err := rows.Scan(&stream, &envelope, &liveReceipt); err != nil {
 			return nil, err
+		}
+		if stream == db.RelayStreamReceipt {
+			keep, err := feddb.RelayReceiptEnvelopeMatchesLive(envelope, liveReceipt)
+			if err != nil {
+				return nil, err
+			}
+			if !keep {
+				continue
+			}
 		}
 		envelopes = append(envelopes, envelope)
 	}

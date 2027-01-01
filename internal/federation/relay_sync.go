@@ -518,12 +518,16 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 			if metaErr != nil {
 				return n, false, metaErr
 			}
+			superseded := false
 			if unactivated && installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch > installedRootEpoch {
 				// This hop never exchanged traffic in c.ResetEpoch (activation
 				// was interrupted) and upstream replaced its prepared checkpoint
 				// with a strictly newer signed root manifest. Install that newer
 				// manifest locally while preserving any unemitted local edits
-				// before activating epoch.
+				// before activating epoch. Intermediate relays with active
+				// downstream enrollments and pending pushes cannot preserve
+				// edits during an in-place supersede, so fall through to
+				// activate epoch and push pending edits first when refused.
 				installer, ok := store.(db.RelayResetStore)
 				if !ok {
 					return n, false, ErrFederationResetRequired
@@ -536,9 +540,14 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 					installCtx = db.WithRelayRootRollbackInstall(installCtx)
 				}
 				if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
-					return n, false, err
+					if !errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
+						return n, false, err
+					}
+				} else {
+					superseded = true
 				}
-			} else {
+			}
+			if !superseded {
 				_, provenance, err := db.DecodeRootResetPayload(historical, checkpoint.Snapshot)
 				if err != nil {
 					return n, false, err

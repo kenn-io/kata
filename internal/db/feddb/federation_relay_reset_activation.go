@@ -2,10 +2,36 @@ package feddb
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 
 	"go.kenn.io/kata/internal/db"
 )
+
+// RelayReceiptEnvelopeMatchesLive reports whether an unacknowledged receipt
+// outbox envelope still matches the project's live provenance receipt. Rolled-
+// back or purged receipts absent from provenance, and older receipts replaced
+// at a new root position, must not be carried into an activated reset epoch.
+func RelayReceiptEnvelopeMatchesLive(rawEnvelope string, liveReceipt sql.NullString) (bool, error) {
+	if !liveReceipt.Valid {
+		return false, nil
+	}
+	var env db.RelayEnvelope
+	if err := json.Unmarshal([]byte(rawEnvelope), &env, json.RejectUnknownMembers(true)); err != nil {
+		return false, err
+	}
+	var queued, live db.AttributionReceipt
+	if err := json.Unmarshal(env.Body, &queued); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal([]byte(liveReceipt.String), &live); err != nil {
+		return false, err
+	}
+	return queued.ResetEpoch == live.ResetEpoch &&
+		queued.Sequence == live.Sequence &&
+		queued.KeyID == live.KeyID &&
+		queued.ContentHash == live.ContentHash, nil
+}
 
 // SupersededDeliveries loads the record of deliveries a root or forwarded reset
 // superseded for one downstream grant. Absence means nothing is hidden.

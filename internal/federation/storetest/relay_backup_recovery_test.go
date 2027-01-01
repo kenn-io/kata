@@ -891,16 +891,23 @@ func TestRelayInterruptedLeafActivationAfterFailedFirstPush(t *testing.T) {
 			_, err = relay.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 
-			// Leaf reconnects: despite EventEmitted > 0 from the failed push, it must
-			// supersede stale manifest 2 with manifest 3, receive retainedTask, AND
-			// deliver leafLocal all the way to root.
-			for range 3 {
+			// Leaf reconnects: despite EventEmitted > 0 from the failed push, its
+			// VERY FIRST reconnect must immediately supersede stale manifest 2 with
+			// manifest 3 (receiving retainedTask right away), AND deliver leafLocal
+			// all the way to root.
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			got, err := leaf.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "leaf must immediately install manifest 3 on its first reconnect after a failed first push")
+			require.Equal(t, "Retained after failed-push rollback", got.Title)
+
+			installedRootEpoch, _, err := cursorStore.RelayCheckpointMetadata(ctx, leaf.Project.UID)
+			require.NoError(t, err)
+			require.Equal(t, int64(3), installedRootEpoch, "leaf must install root manifest 3 on its very first reconnect")
+
+			for range 2 {
 				federationtest.SyncRelayMatrixNode(t, leaf)
 				federationtest.SyncRelayMatrixNode(t, relay)
 			}
-			got, err := leaf.Store.IssueByUID(ctx, retainedTask.UID, db.IncludeDeletedNo)
-			require.NoError(t, err, "leaf must supersede stale manifest 2 after failed first push")
-			require.Equal(t, "Retained after failed-push rollback", got.Title)
 			gotLeafLocal, err := root.Store.IssueByUID(ctx, leafLocal.UID, db.IncludeDeletedNo)
 			require.NoError(t, err, "local task from failed first push must reach root")
 			require.Equal(t, "Local task after failed first push", gotLeafLocal.Title)
@@ -1097,6 +1104,85 @@ func TestRelayHubRestoreSpokeBFirstStillRecoversSpokeAEpoch2Task(t *testing.T) {
 			gotB, err := spokeB.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			require.Equal(t, "Spoke A epoch-2 acknowledged task", gotB.Title)
+		})
+	}
+}
+
+func TestRelayHubRestoreSpokeBFirstIntermediateRelayFailedFirstPush(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spokeA := federationtest.NewRelayMatrixNode(t, backend, "spoke-a-relay")
+			childA := federationtest.NewRelayMatrixNode(t, backend, "spoke-a-child")
+			spokeB := federationtest.NewRelayMatrixNode(t, backend, "spoke-b")
+			federationtest.EnrollRelayMatrixReplica(t, root, spokeA, "spoke-a-project", true)
+			federationtest.EnrollRelayMatrixReplica(t, root, spokeB, "spoke-b-project", false)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+			federationtest.EnrollRelayMatrixReplica(t, spokeA, childA, "child-a-project", false)
+			federationtest.SyncRelayMatrixNode(t, childA)
+
+			// Purge a task to require epoch 2, then back up root immediately after the purge.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			purged, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purge before intermediate relay backup", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			federationtest.SyncRelayMatrixNode(t, childA)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+			_, err = root.Store.PurgeIssue(ctx, purged.ID, root.Account, new("trigger epoch 2"))
+			require.NoError(t, err)
+			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Spoke A advances to epoch 2 (manifest 2) and syncs its child, creates a
+			// local task, and fails its first push to root with HTTP 503 (leaving
+			// EventEmitted > 0, EventAcknowledged == 0, EventAccepted == 0, ReceiptAccepted == 0).
+			federationtest.SyncRelayMatrixNode(t, spokeA)
+			federationtest.SyncRelayMatrixNode(t, childA)
+			spokeATask, _, err := spokeA.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spokeA.Project.ID, Title: "Intermediate relay failed-push task", Author: spokeA.Account,
+			})
+			require.NoError(t, err)
+
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/relay:accept") {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"status":503,"error":{"code":"unavailable","message":"transient push failure"}}`))
+					return
+				}
+				root.HTTP.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			bindingA, err := spokeA.Store.FederationBindingByProject(ctx, spokeA.Project.ID)
+			require.NoError(t, err)
+			proxyCred := spokeA.Credential
+			proxyCred.HubURL = proxy.URL
+			require.Error(t, federation.SyncFederationOnce(ctx, spokeA.Store, bindingA, proxyCred))
+
+			// Restore hub to the post-purge backup and reconnect Spoke B first
+			// (advancing root manifest epoch to 3 before Spoke A reconnects).
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+			federationtest.SyncRelayMatrixNode(t, spokeB)
+
+			// Spoke A (an intermediate relay with an active child enrollment and
+			// pending local edit) must NOT stall with federation reset blocked by
+			// pending push: it activates epoch 2, pushes its pending task, and
+			// converges across root, Spoke A, child A, and Spoke B.
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, spokeA)
+				federationtest.SyncRelayMatrixNode(t, childA)
+				federationtest.SyncRelayMatrixNode(t, spokeB)
+			}
+			for _, node := range []*federationtest.RelayMatrixNode{root, spokeA, childA, spokeB} {
+				got, gotErr := node.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
+				require.NoError(t, gotErr, "node %s must receive intermediate relay task after recovery", node.Account)
+				require.Equal(t, "Intermediate relay failed-push task", got.Title)
+			}
 		})
 	}
 }
