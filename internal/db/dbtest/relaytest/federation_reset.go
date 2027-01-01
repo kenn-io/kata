@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json/jsontext"
-	"strings"
 	"testing"
 	"time"
 
@@ -372,21 +371,22 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
 
 	// Completing the baseline pull discards any remaining unmatched mappings
-	// (such as bd-purged's body) so purged content does not linger in metadata.
+	// (such as bd-purged's body) so purged content does not linger.
+	sqlStore := store.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
 	hasSavedMappings := func() bool {
 		t.Helper()
-		for row, err := range store.ExportMeta(ctx) {
-			require.NoError(t, err)
-			if strings.HasPrefix(row.Key, db.FederationImportMappingMetadataPrefix+project.UID+".") ||
-				row.Key == db.FederationImportMappingPendingPrefix+project.UID {
-				return true
-			}
-		}
-		return false
+		var n int
+		require.NoError(t, sqlStore.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1`, project.ID).Scan(&n))
+		return n > 0
 	}
 	require.True(t, hasSavedMappings(), "unmatched purged issue mapping waits until baseline completes")
-	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), project.ID, 500))
-	require.False(t, hasSavedMappings(), "completed baseline must discard purged issue mapping metadata")
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 500}),
+		project.ID, 500))
+	require.False(t, hasSavedMappings(), "completed baseline must discard purged issue mappings")
 
 	// Assert restored mappings point at the materialized issues, comment, labels, and links.
 	restoredMappings, err := store.ImportMappingsByProjectSource(ctx, project.ID, "beads")
@@ -411,12 +411,37 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	require.Equal(t, 0, after.Comments, "re-importing after hub purge must not duplicate comments")
 	require.Equal(t, 0, after.Links, "re-importing after hub purge must not duplicate links")
 
-	// Leaving or purging while a reset is pending also cleans up saved metadata.
+	// Leaving while a reset is pending cleans up saved mappings.
 	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
 	require.True(t, hasSavedMappings())
 	_, err = store.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
 	require.False(t, hasSavedMappings())
+
+	// Archiving while a reset is pending also cleans up saved mappings.
+	archProject, err := store.CreateProject(ctx, "beads-archive-cleanup")
+	require.NoError(t, err)
+	archIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: archProject.ID, Title: "Archived task", Author: "alice"})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "arch-1", ObjectType: "issue", ProjectID: archProject.ID, IssueID: &archIssue.ID,
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: archProject.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 44, HubProjectUID: archProject.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, archProject.ID, 1, 0))
+	var archSaved int
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1`, archProject.ID).Scan(&archSaved))
+	require.Equal(t, 1, archSaved)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archProject.ID, Force: true, Actor: "admin"})
+	require.NoError(t, err)
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1`, archProject.ID).Scan(&archSaved))
+	require.Zero(t, archSaved, "archiving a project must clear saved reset import mappings")
 
 	runFederationResetRemovedLabelsAndLinks(t, store)
 	runFederationResetCrossProjectLinkMappings(t, store)
@@ -490,7 +515,9 @@ func runFederationResetRemovedLabelsAndLinks(t *testing.T, store db.Storage) {
 	_, err = store.InsertRemoteEvent(ctx, project.ID, unlabel)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
-	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), project.ID, 650))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 650}),
+		project.ID, 650))
 
 	// Removed label and removed link must NOT have restored mappings.
 	mappings, err := store.ImportMappingsByProjectSource(ctx, project.ID, "beads")
@@ -577,13 +604,17 @@ func runFederationResetCrossProjectLinkMappings(t *testing.T, store db.Storage) 
 	_, err = store.InsertRemoteEvent(ctx, projA.ID, linkRemote)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, projA.ID))
-	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), projA.ID, 702))
-
-	// Now replay B: group link reconciliation recreates A->B and restores A's link mapping.
+	// Replay B before completing A so group link reconciliation recreates A->B
+	// and restores A's saved link mapping before A discards unmatched rows.
 	_, err = store.InsertRemoteEvent(ctx, projB.ID, dbtest.NewRemoteEvent(t, projB, &issueB.UID, evB.Type, evB.Actor, hub, 703, jsontext.Value(evB.Payload)))
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, projB.ID))
-	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), projB.ID, 704))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 702}),
+		projA.ID, 702))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 704}),
+		projB.ID, 704))
 
 	restoredLinkMapping, err := store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
 	require.NoError(t, err)
@@ -675,7 +706,9 @@ func runFederationResetPendingStatusAndRestore(t *testing.T, store db.Storage) {
 	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &issue.UID, createdEv.Type, createdEv.Actor, hub, 800, jsontext.Value(createdEv.Payload)))
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
-	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), project.ID, 801))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 801}),
+		project.ID, 801))
 
 	restored, err := store.ImportMappingBySource(ctx, project.ID, "github:org/repo", "issue", "42")
 	require.NoError(t, err)
@@ -691,22 +724,14 @@ func runFederationResetPendingStatusAndRestore(t *testing.T, store db.Storage) {
 	postResetRecords := exportAll()
 	require.NoError(t, store.ImportReplay(ctx, postResetRecords, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
 
-	// Ordinary JSONL restore of the mid-replay snapshot must sanitize saved meta
-	// so replaying afterwards does not restore private status observations.
+	// Ordinary JSONL restore of the mid-replay snapshot must not restore
+	// instance-private status observations because transient reset mappings do
+	// not travel in meta or ordinary exports.
 	require.NoError(t, store.ImportReplay(ctx, midReplayRecords, db.ImportOptions{PreserveIssueSyncBindingEnabled: false}))
-	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &issue.UID, createdEv.Type, createdEv.Actor, hub, 810, jsontext.Value(createdEv.Payload)))
-	require.NoError(t, err)
-	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
-	sanitized, err := store.ImportMappingBySource(ctx, project.ID, "github:org/repo", "issue", "42")
-	require.NoError(t, err)
-	gotRaw, gotAt, gotPending, gotLocator = sql.NullString{}, sql.NullString{}, sql.NullString{}, sql.NullString{}
+	var midSaved int
 	require.NoError(t, sqlStore.QueryRowContext(ctx,
-		`SELECT observed_status, CAST(observed_status_at AS TEXT), pending_event_uid, remote_locator FROM import_mappings WHERE id=$1`,
-		sanitized.ID).Scan(&gotRaw, &gotAt, &gotPending, &gotLocator))
-	require.False(t, gotRaw.Valid)
-	require.False(t, gotAt.Valid)
-	require.False(t, gotPending.Valid)
-	require.False(t, gotLocator.Valid)
+		`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1`, project.ID).Scan(&midSaved))
+	require.Zero(t, midSaved)
 }
 
 func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Storage) {
@@ -790,13 +815,18 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 	require.NoError(t, store.AdvanceFederationPullCursor(ctx, project.ID, 901))
 
 	// Still pending after an exact-limit page; quiet held poll must finish replay.
-	require.NoError(t, store.RecordFederationHeldPullSuccess(ctx, project.ID, time.Now().UTC()))
+	require.NoError(t, store.RecordFederationHeldPullSuccess(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{
+			ReplayHorizonEventID: 1,
+			ExpectedCursor:       901,
+			RequireCursorMatch:   true,
+		}),
+		project.ID, time.Now().UTC()))
 
-	for row, err := range store.ExportMeta(ctx) {
-		require.NoError(t, err)
-		require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMetadataPrefix+project.UID+"."), "quiet held poll must clear purged mapping: %s", row.Key)
-		require.NotEqual(t, db.FederationImportMappingPendingPrefix+project.UID, row.Key)
-	}
+	var lingering int
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1`, project.ID).Scan(&lingering))
+	require.Zero(t, lingering, "quiet held poll must clear purged mappings")
 	var gotPending sql.NullString
 	require.NoError(t, sqlStore.QueryRowContext(ctx,
 		`SELECT pending_event_uid FROM import_mappings WHERE id=$1`, mapping.ID).Scan(&gotPending))
@@ -840,14 +870,10 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 	})
 	require.NoError(t, err)
 
-	// Start an earlier pull with tokOld before the reset occurs.
-	tokOld := "pull-before-reset"
-	require.NoError(t, store.RecordFederationSyncPullStarted(db.WithFederationPullToken(ctx, tokOld), project.ID, time.Now().UTC()))
+	// Start an earlier pull at horizon 1 before a newer reset advances to horizon 2.
+	require.NoError(t, store.RecordFederationSyncPullStarted(ctx, project.ID, time.Now().UTC()))
 	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 2, 0))
-
-	// A newer pull starts after the reset, arming tokNew.
-	tokNew := "pull-after-reset"
-	require.NoError(t, store.RecordFederationSyncPullStarted(db.WithFederationPullToken(ctx, tokNew), project.ID, time.Now().UTC()))
+	require.NoError(t, store.RecordFederationSyncPullStarted(ctx, project.ID, time.Now().UTC()))
 
 	// Page 1 replays only other (not claimed yet), while claimed is still a
 	// claim-retained placeholder.
@@ -855,23 +881,27 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
 
-	// The older pull finishing with an empty page must NOT finalize the newer reset.
-	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(db.WithFederationPullToken(ctx, tokOld)), project.ID, 950))
+	// The older pull finishing for horizon 1 must NOT finalize the horizon-2 reset.
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 950}),
+		project.ID, 950))
 
 	// Rejecting ALL pending claims (leaving zero open claims) before claimed's
 	// replay page arrives deletes the placeholder issue row on materialization;
-	// saved mapping must still remain in meta instead of being consumed first.
+	// saved mapping must still remain in federation_reset_import_mappings.
 	require.NoError(t, store.RejectPendingClaim(ctx, claim1.RequestUID, "rejected alice mid-replay", time.Now().UTC()))
 	require.NoError(t, store.RejectPendingClaim(ctx, claim2.RequestUID, "rejected bob mid-replay", time.Now().UTC()))
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
 	_, err = store.IssueByUID(ctx, claimed.UID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound, "placeholder must be pruned after last pending claim rejection")
 
-	// Page 2 finally replays claimed and tokNew finishes replay.
+	// Page 2 finally replays claimed and the horizon-2 pull finishes replay.
 	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &claimed.UID, createdEv.Type, createdEv.Actor, hub, 951, jsontext.Value(createdEv.Payload)))
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
-	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(db.WithFederationPullToken(ctx, tokNew)), project.ID, 951))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ExpectedCursor: 951}),
+		project.ID, 951))
 
 	// Reimporting claimed-99 must match the restored mapping with zero duplicates.
 	afterReject, _, err := store.ImportBatch(ctx, db.ImportBatchParams{

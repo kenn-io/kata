@@ -64,6 +64,9 @@ func (s *Store) RemoveProject(ctx context.Context, params db.RemoveProjectParams
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET deleted_at = $1 WHERE id = $2`, archivedAt, project.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
+		if err := feddb.ClearFederationImportMappings(ctx, tx, project.ID); err != nil {
+			return mapSQLError(err, nil)
+		}
 		if err := bumpProjectAccess(ctx, tx); err != nil {
 			return fmt.Errorf("advance project access revision after project archive: %w", err)
 		}

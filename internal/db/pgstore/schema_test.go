@@ -86,6 +86,7 @@ var expectedTables = []string{
 	"federation_bindings",
 	"federation_enrollments",
 	"federation_quarantine",
+	"federation_reset_import_mappings",
 	"federation_sync_status",
 	"import_mappings",
 	"issue_claims",
@@ -122,26 +123,27 @@ var expectedTriggers = []string{
 // caught without forcing name parity.
 var expectedFKCounts = map[string]int{
 	"teams": 0, "team_memberships": 1, "project_access_policies": 1, "project_access_teams": 2, "cron_access_policies": 1, "cron_access_teams": 2,
-	"project_aliases":          1, // -> projects
-	"recurrences":              1, // -> projects (CASCADE)
-	"issues":                   2, // -> projects, -> recurrences
-	"comments":                 1, // -> issues
-	"links":                    2, // -> issues x2 (project-independent edges, storage v16)
-	"issue_labels":             1, // -> issues
-	"events":                   3, // -> projects, -> issues, -> issues (related)
-	"federation_bindings":      1, // -> projects
-	"federation_sync_status":   1, // -> projects
-	"federation_quarantine":    1, // -> projects
-	"federation_enrollments":   2, // -> projects, api_tokens
-	"federation_relay_outbox":  1,
-	"federation_relay_inbox":   1,
-	"federation_relay_cursors": 1,
-	"issue_claims":             2, // -> projects, -> issues
-	"pending_claim_requests":   2, // -> projects, -> issues
-	"issues_search":            1, // -> issues (CASCADE)
-	"import_mappings":          4, // -> projects, issues, comments, links
-	"external_root_bindings":   3, // -> projects, issues, import_mappings
-	"external_field_states":    2, // -> external_root_bindings, external_field_mappings
+	"project_aliases":                  1, // -> projects
+	"recurrences":                      1, // -> projects (CASCADE)
+	"issues":                           2, // -> projects, -> recurrences
+	"comments":                         1, // -> issues
+	"links":                            2, // -> issues x2 (project-independent edges, storage v16)
+	"issue_labels":                     1, // -> issues
+	"events":                           3, // -> projects, -> issues, -> issues (related)
+	"federation_bindings":              1, // -> projects
+	"federation_sync_status":           1, // -> projects
+	"federation_quarantine":            1, // -> projects
+	"federation_reset_import_mappings": 1, // -> projects
+	"federation_enrollments":           2, // -> projects, api_tokens
+	"federation_relay_outbox":          1,
+	"federation_relay_inbox":           1,
+	"federation_relay_cursors":         1,
+	"issue_claims":                     2, // -> projects, -> issues
+	"pending_claim_requests":           2, // -> projects, -> issues
+	"issues_search":                    1, // -> issues (CASCADE)
+	"import_mappings":                  4, // -> projects, issues, comments, links
+	"external_root_bindings":           3, // -> projects, issues, import_mappings
+	"external_field_states":            2, // -> external_root_bindings, external_field_mappings
 }
 
 // TestSchema_BaselineMatchesExpectedSurface opens a real PG and asserts the

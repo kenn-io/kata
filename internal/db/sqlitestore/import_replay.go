@@ -623,18 +623,10 @@ func importMeta(ctx context.Context, tx *sql.Tx, m *db.MetaKV, opts db.ImportOpt
 		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT ?,'' WHERE EXISTS (SELECT 1 FROM meta WHERE key='instance_uid' AND value<>?) ON CONFLICT(key) DO NOTHING`, db.FormerInstanceUIDMetaPrefix+m.Value, m.Value)
 		return wrapImportErr(db.ImportKindMeta, err)
 	}
-	value := m.Value
-	if (strings.HasPrefix(m.Key, db.FederationImportMappingMetadataPrefix) || strings.HasPrefix(m.Key, db.FederationImportMappingMovePrefix)) && (!opts.PreserveIssueSyncBindingEnabled || opts.MergeProject) {
-		sanitized, err := db.SanitizeFederationImportMappingMeta(value)
-		if err != nil {
-			return wrapImportErr(db.ImportKindMeta, err)
-		}
-		value = sanitized
-	}
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO meta(key, value) VALUES(?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-		m.Key, value)
+		m.Key, m.Value)
 	return wrapImportErr(db.ImportKindMeta, err)
 }
 

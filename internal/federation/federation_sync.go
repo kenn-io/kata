@@ -27,7 +27,6 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/lazyre"
-	"go.kenn.io/kata/internal/uid"
 )
 
 const federationPollLimit = 1000
@@ -1002,23 +1001,14 @@ func pullDirectSpoke(
 				return err
 			}
 			if !interrupted {
-				moveHandoffPending, err := federationImportMappingMovePending(ctx, store, binding.HubProjectUID)
-				if err != nil {
-					return err
-				}
-				if moveHandoffPending {
-					pollReason = "pending import mapping handoff"
-				} else {
-					// A poll at this cursor, or an older one, is out at the hub,
-					// which answers it as soon as anything new is visible, and
-					// that answer wakes the runner. An ordinary poll now would
-					// return an empty page. The watcher records the pull when the
-					// hub answers.
-					return nil
-				}
-			} else {
-				pollReason = "pull interrupted"
+				// A poll at this cursor, or an older one, is out at the hub,
+				// which answers it as soon as anything new is visible, and
+				// that answer wakes the runner. An ordinary poll now would
+				// return an empty page. The watcher records the pull when the
+				// hub answers.
+				return nil
 			}
+			pollReason = "pull interrupted"
 		}
 	}
 	hubPull := hubPullRetriesFromContext(ctx)
@@ -1028,12 +1018,7 @@ func pullDirectSpoke(
 		return nil
 	}
 	defer releaseProbe()
-	pullToken, err := uid.New()
-	if err != nil {
-		return err
-	}
-	pullCtx := db.WithFederationPullToken(ctx, pullToken)
-	resumePull, pullStartedAt, err := startFederationPull(pullCtx, store, binding.ProjectID)
+	resumePull, pullStartedAt, err := startFederationPull(ctx, store, binding.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -1092,9 +1077,9 @@ func pullDirectSpoke(
 		var resetErr error
 		if binding.PushEnabled {
 			resetErr = store.ResetFederatedProjectIfNoPendingPush(
-				pullCtx, binding.ProjectID, meta.ReplayHorizonEventID, cursor, store.InstanceUID(), binding.PushCursorEventID)
+				ctx, binding.ProjectID, meta.ReplayHorizonEventID, cursor, store.InstanceUID(), binding.PushCursorEventID)
 		} else {
-			resetErr = store.ResetFederatedProject(pullCtx, binding.ProjectID, meta.ReplayHorizonEventID, cursor)
+			resetErr = store.ResetFederatedProject(ctx, binding.ProjectID, meta.ReplayHorizonEventID, cursor)
 		}
 		if resetErr != nil {
 			return recordPullError(resetErr)
@@ -1275,9 +1260,12 @@ func pullDirectSpoke(
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		cursorCtx := pullCtx
+		cursorCtx := ctx
 		if rawPageLen < federationPollLimit {
-			cursorCtx = db.WithFederationBaselineComplete(pullCtx)
+			cursorCtx = db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{
+				ReplayHorizonEventID: binding.ReplayHorizonEventID,
+				ExpectedCursor:       body.NextAfterID,
+			})
 		}
 		return store.AdvanceFederationPullCursor(cursorCtx, binding.ProjectID, body.NextAfterID)
 	}); err != nil {
@@ -1333,17 +1321,6 @@ func storedPullStart(ctx context.Context, store db.Storage, projectID int64, sta
 
 // federationPullInterrupted reports whether the binding's last pull started
 // and never completed.
-func federationImportMappingMovePending(ctx context.Context, store db.Storage, projectUID string) (bool, error) {
-	if projectUID == "" {
-		return false, nil
-	}
-	moveStore, ok := store.(db.FederationImportMappingMoveStore)
-	if !ok {
-		return false, nil
-	}
-	return moveStore.HasPendingFederationImportMappingMove(ctx, projectUID)
-}
-
 func federationPullInterrupted(ctx context.Context, store db.Storage, projectID int64) (bool, error) {
 	status, err := store.FederationSyncStatusByProject(ctx, projectID)
 	if errors.Is(err, db.ErrNotFound) {

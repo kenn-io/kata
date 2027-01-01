@@ -140,50 +140,15 @@ func (d *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 		 WHERE project_id = ?`, projectID))
 }
 
-// HasPendingFederationImportMappingMove reports whether projectUID has a
-// pending sibling move-mapping handoff sentinel in meta.
-func (d *Store) HasPendingFederationImportMappingMove(ctx context.Context, projectUID string) (bool, error) {
-	var exists bool
-	err := d.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?)`, db.FederationImportMappingMoveAnyPrefix+projectUID).Scan(&exists)
-	return exists, err
-}
-
-// ArmFederationImportMappingPendingPull records token on an already-pending
-// reset marker for projectID so a held poll started after a reset can finalize
-// an exact-page replay while one started before cannot.
-func (d *Store) ArmFederationImportMappingPendingPull(ctx context.Context, projectID int64, token string) error {
-	return d.RetryTransient(ctx, func() error {
-		tx, err := d.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		if err := feddb.ArmFederationImportMappingPendingPull(ctx, tx, projectID, token); err != nil {
-			return err
-		}
-		return tx.Commit()
-	})
-}
-
 // RecordFederationSyncPullStarted records the start after any held-poll success.
 func (d *Store) RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error {
 	return d.RetryTransient(ctx, func() error {
-		tx, err := d.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
+		_, err := d.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
 SELECT ?,? WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=?)
 ON CONFLICT(project_id) DO UPDATE SET last_pull_started_at=MAX(excluded.last_pull_started_at,
 COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',last_pull_started_at,'+0.001 seconds'),excluded.last_pull_started_at),
-COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',last_pull_success_at,'+0.001 seconds'),excluded.last_pull_started_at))`, projectID, at.UTC().Format(sqliteTimeFormat), projectID); err != nil {
-			return err
-		}
-		if err := feddb.ArmFederationImportMappingMoves(ctx, tx, projectID); err != nil {
-			return err
-		}
-		return tx.Commit()
+COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',last_pull_success_at,'+0.001 seconds'),excluded.last_pull_started_at))`, projectID, at.UTC().Format(sqliteTimeFormat), projectID)
+		return err
 	})
 }
 
@@ -194,6 +159,17 @@ func (d *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 
 // RecordFederationHeldPullSuccess records an idle poll without hiding an unfinished pull.
 func (d *Store) RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
+	completion, complete := db.FederationBaselineComplete(ctx)
+	if !complete {
+		return d.RetryTransient(ctx, func() error {
+			_, err := d.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id, last_pull_success_at)
+				SELECT ?, ? WHERE EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = ?)
+				ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at = excluded.last_pull_success_at
+				WHERE (last_pull_started_at IS NULL OR (last_pull_success_at IS NOT NULL AND last_pull_started_at <= last_pull_success_at))
+				AND (last_pull_success_at IS NULL OR last_pull_success_at < excluded.last_pull_success_at)`, projectID, at.UTC().Format(sqliteTimeFormat), projectID)
+			return err
+		})
+	}
 	return d.RetryTransient(ctx, func() error {
 		tx, err := d.BeginTx(ctx, nil)
 		if err != nil {
@@ -207,18 +183,30 @@ func (d *Store) RecordFederationHeldPullSuccess(ctx context.Context, projectID i
 			AND (last_pull_success_at IS NULL OR last_pull_success_at < excluded.last_pull_success_at)`, projectID, at.UTC().Format(sqliteTimeFormat), projectID); err != nil {
 			return err
 		}
-		var interrupted bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-			SELECT 1 FROM federation_sync_status
-			 WHERE project_id = ?
-			   AND last_pull_started_at IS NOT NULL
-			   AND (last_pull_success_at IS NULL OR last_pull_started_at > last_pull_success_at)
-		)`, projectID).Scan(&interrupted); err != nil {
+		var currentHorizon, currentCursor int64
+		err = tx.QueryRowContext(ctx,
+			`SELECT replay_horizon_event_id, pull_cursor_event_id FROM federation_bindings WHERE project_id = ?`,
+			projectID).Scan(&currentHorizon, &currentCursor)
+		if errors.Is(err, sql.ErrNoRows) {
+			return tx.Commit()
+		}
+		if err != nil {
 			return err
 		}
-		if !interrupted {
-			if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
+		if currentHorizon == completion.ReplayHorizonEventID && (!completion.RequireCursorMatch || currentCursor == completion.ExpectedCursor) {
+			var interrupted bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+				SELECT 1 FROM federation_sync_status
+				 WHERE project_id = ?
+				   AND last_pull_started_at IS NOT NULL
+				   AND (last_pull_success_at IS NULL OR last_pull_started_at > last_pull_success_at)
+			)`, projectID).Scan(&interrupted); err != nil {
 				return err
+			}
+			if !interrupted {
+				if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
+					return err
+				}
 			}
 		}
 		return tx.Commit()
@@ -876,6 +864,7 @@ func (d *Store) effectiveLocalEventActorTx(
 // AdvanceFederationPullCursor records the highest hub events.id consumed by a
 // spoke binding.
 func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
+	completion, complete := db.FederationBaselineComplete(ctx)
 	return d.RetryTransient(ctx, func() error {
 		const updateSQL = `
 			UPDATE federation_bindings
@@ -883,7 +872,7 @@ func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
 			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE project_id = ?`
-		if !db.FederationBaselineComplete(ctx) {
+		if !complete {
 			res, err := d.ExecContext(ctx, updateSQL, nextCursor, projectID)
 			if err != nil {
 				return fmt.Errorf("advance federation pull cursor: %w", err)
@@ -902,19 +891,22 @@ func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 			return fmt.Errorf("begin advance federation pull cursor: %w", err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		res, err := tx.ExecContext(ctx, updateSQL, nextCursor, projectID)
-		if err != nil {
+		var currentHorizon, currentCursor int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT replay_horizon_event_id, pull_cursor_event_id FROM federation_bindings WHERE project_id = ?`,
+			projectID).Scan(&currentHorizon, &currentCursor); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return db.ErrNotFound
+			}
+			return fmt.Errorf("read federation binding before cursor advance: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, updateSQL, nextCursor, projectID); err != nil {
 			return fmt.Errorf("advance federation pull cursor: %w", err)
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("advance federation pull cursor rows affected: %w", err)
-		}
-		if n == 0 {
-			return db.ErrNotFound
-		}
-		if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
-			return err
+		if currentHorizon == completion.ReplayHorizonEventID && nextCursor >= currentCursor {
+			if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	})
@@ -2680,7 +2672,7 @@ func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) 
 			return fmt.Errorf("clear federated projection: %w", err)
 		}
 	}
-	return feddb.PruneResetFederationImportMappings(ctx, tx, projectID)
+	return feddb.PruneClaimRetainedImportMappings(ctx, tx, projectID)
 }
 
 func reconcileFederatedIssues(

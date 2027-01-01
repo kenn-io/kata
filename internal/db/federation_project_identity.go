@@ -27,11 +27,6 @@ func IsFederationLocalMetaKey(key string) bool {
 		strings.HasPrefix(key, FederationLeaveFencePrefix) ||
 		strings.HasPrefix(key, PrivateIssuePrefix) ||
 		strings.HasPrefix(key, FederationRecurrenceMetadataPrefix) ||
-		strings.HasPrefix(key, FederationImportMappingMetadataPrefix) ||
-		strings.HasPrefix(key, FederationImportMappingPendingPrefix) ||
-		strings.HasPrefix(key, FederationImportMappingMovePrefix) ||
-		strings.HasPrefix(key, FederationImportMappingMovePendingPrefix) ||
-		strings.HasPrefix(key, FederationImportMappingMoveAnyPrefix) ||
 		strings.HasPrefix(key, CronPrunedEventMetadataPrefix)
 }
 

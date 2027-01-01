@@ -784,6 +784,27 @@ CREATE INDEX idx_import_mappings_issue ON import_mappings(issue_id);
 CREATE INDEX idx_import_mappings_comment ON import_mappings(comment_id);
 CREATE INDEX idx_import_mappings_link ON import_mappings(link_id);
 
+CREATE TABLE federation_reset_import_mappings (
+  project_id         BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source             TEXT NOT NULL,
+  external_id        TEXT NOT NULL,
+  object_type        TEXT NOT NULL,
+  issue_uid          TEXT NOT NULL,
+  comment_uid        TEXT,
+  link_from_uid      TEXT,
+  link_to_uid        TEXT,
+  link_type          TEXT,
+  label              TEXT,
+  source_updated_at  TEXT,
+  imported_at        TEXT NOT NULL,
+  observed_status    TEXT,
+  observed_status_at TEXT,
+  pending_event_uid  TEXT,
+  remote_locator     TEXT,
+  source_snapshot    TEXT,
+  PRIMARY KEY (project_id, source, external_id, object_type)
+);
+
 CREATE TABLE external_root_bindings (
   id                       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   uid                      TEXT NOT NULL UNIQUE,

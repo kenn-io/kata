@@ -271,6 +271,11 @@ another encoding, [convert it to UTF-8](#convert-a-database-to-utf-8) instead of
 running `migrate`. See
 [schema 74 migration requirements](../development/postgres-migrations.md#schema-74-search-folding).
 
+Schema 76 adds `federation_reset_import_mappings` so external import mappings
+survive federation resets. Apply the runtime grants below if default privileges
+did not cover the new table. See
+[schema 76 migration requirements](../development/postgres-migrations.md#schema-76-federation-reset-import-mappings).
+
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
 

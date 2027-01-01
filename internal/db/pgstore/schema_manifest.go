@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "1a377184b35cacf763eed30854ca8d874a73919bef08511acd72268f7334aab1"
-	canonicalConstraintFingerprint = "213ea92fe4e18e8bdf05dcbe43fa780c4a8ca7b9a3eca319a077ff6aa37b0ed5"
-	canonicalIndexFingerprint      = "0d423893f8516e01fcdbc5b11487b0147c299c040ee1d79b959d765defb35f1e"
+	canonicalColumnFingerprint     = "5bcd9bbdbe11f6c14fff591a86e687a5b4947d1a568c88d53a974e3d729cff7d"
+	canonicalConstraintFingerprint = "e7dd945f1a716abb004ca9f3a4ba278aead63b459a11c53aa2a4e322dce3b39b"
+	canonicalIndexFingerprint      = "e17d9081f738bea3054edec93d2121718106ee69f513676809f5d59f13cf09ba"
 	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
 	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
 	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
@@ -24,48 +24,49 @@ const (
 
 //nolint:gosec // This manifest lists canonical schema columns, including credential column names, not secret values.
 var canonicalTableColumns = map[string]string{
-	"mcp_event_subscriptions":        "id,principal_authority,principal_subject,principal_key,actor,event_name,arguments,callback_url,secret_enc,previous_secret_enc,previous_secret_until,verified_at,incarnation,generation,state,end_reason,expires_at,dirty,catalog_version,pending_kind,pending_message_id,pending_body,attempt_count,next_attempt_at,claim_token,claim_until,failed_since,failed_attempts,last_delivery_at,last_error,dead_letter_count,ended_at,created_at,updated_at",
-	"cron_runs":                      "id,uid,project_id,job_uid,definition_event_uid,workflow_uid,workflow_definition_event_uid,occurrence_key,issue_uid,actor,teammate,executor_label,status,summary_json,revision,created_at,started_at,ended_at,updated_at",
-	"cron_workflows":                 "id,uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at",
-	"cron_jobs":                      "id,uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at",
-	"federation_embedding_artifacts": "project_uid,digest,issue_uid,input_hash,recipe_fingerprint,vector_byte_size,manifest,artifact,staging_expires_at",
-	"federation_relay_outbox":        "id,project_uid,binding_uid,stream,reset_epoch,source_uid,source_hash,envelope,emitted,acknowledged",
-	"federation_relay_inbox":         "project_uid,binding_uid,stream,reset_epoch,sequence,source_uid,source_hash,envelope_digest,envelope,accepted",
-	"federation_relay_cursors":       "project_uid,binding_uid,stream,reset_epoch,offered_through,accepted_through,emitted_through,acknowledged_through",
-	"federation_root_keys":           "project_uid,authority_uid,key_id,public_key,active",
-	"federation_event_provenance":    "project_uid,event_uid,content_hash,reset_epoch,sequence,key_id,receipt",
-	"federation_entity_provenance":   "project_uid,kind,entity_uid,event_uid",
-	"teams":                          "uid,name,revision",
-	"team_memberships":               "team_uid,actor",
-	"project_access_policies":        "project_uid,visibility,revision",
-	"project_access_teams":           "project_uid,team_uid", //nolint:gosec // Catalog column names, not credential values.
-	"cron_access_policies":           "project_uid,define_mode,observe_mode,revision",
-	"cron_access_teams":              "project_uid,grant_kind,team_uid",
-	"api_tokens":                     "id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at,last_used_at,revoked_at,access",
-	"comments":                       "id,uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at,tsv,body_fold",
-	"events":                         "id,uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,related_issue_id,related_issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at",
-	"external_field_mappings":        "id,connector_instance,kata_field,external_field_id,external_field_name,accepted_kinds_json,nullable,writable,schema_revision,active,created_at,updated_at",
-	"external_field_states":          "binding_id,mapping_id,baseline_json,conflicted,conflict_kata,conflict_external,conflict_at,updated_at",
-	"external_root_bindings":         "id,uid,project_id,issue_id,root_mapping_id,connector_instance,external_root_key,external_account_key,active,enabled,paused_reason,receive_comments,receive_comments_after,publish_comments,publish_comments_after,complete_external,claim_token,claim_started_at,last_external_state,last_external_revision,pending_comment_uid,pending_comment_started_at,last_attempt_at,last_success_at,last_error_at,last_error,consecutive_failures,next_attempt_at,created_at,updated_at,unbound_at",
-	"federation_bindings":            "project_id,role,hub_url,hub_project_id,hub_project_uid,replay_horizon_event_id,pull_cursor_event_id,push_enabled,push_cursor_event_id,bound_actor,allow_insecure,enabled,created_at,updated_at,last_sync_at,relay_config",
-	"federation_enrollments":         "id,token_hash,spoke_instance_uid,project_id,capabilities,bound_actor,allow_adoption_snapshot_authors,adoption_baseline_open,adoption_baseline_next_source_event_id,adoption_baseline_end_source_event_id,created_at,updated_at,revoked_at,relay_binding_uid,relay_protocol_version,parent_token_id,relay_reset_epoch,relay_serve_downstream",
-	"federation_quarantine":          "id,project_id,direction,first_event_id,last_event_id,event_uids,error,created_at,skipped_at,skipped_by,skip_reason",
-	"federation_sync_status":         "project_id,last_pull_started_at,last_pull_success_at,last_push_started_at,last_push_success_at,last_error_at,last_error,last_reset_at",
-	"import_mappings":                "id,source,external_id,object_type,project_id,issue_id,comment_id,link_id,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot",
-	"issue_claims":                   "id,claim_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,purpose,claim_kind,acquired_at,expires_at,released_at,release_reason,revision,updated_at",
-	"issue_labels":                   "issue_id,label,author,created_at",
-	"issue_sync_bindings":            "id,project_id,provider,source_key,remote_id,display_name,config_json,enabled,interval_seconds,last_cursor_at,created_at,updated_at",
-	"issue_sync_status":              "binding_id,project_id,sync_started_at,last_attempt_at,last_success_at,last_error_at,last_error,last_created,last_updated,last_unchanged,last_comments",
-	"issues":                         "id,uid,project_id,short_id,title,body,status,closed_reason,owner,assignment_expires_on,priority,author,created_at,updated_at,closed_at,deleted_at,metadata,revision,content_revision,recurrence_id,occurrence_key",
-	"issues_search":                  "issue_id,tsv,title_fold,body_fold",
-	"links":                          "id,from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author,created_at",
-	"meta":                           "key,value",
-	"pending_claim_requests":         "id,request_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,claim_kind,ttl_seconds,purpose,requested_at,last_attempt_at,last_error,rejected_at,resolved_at,accepted_upstream",
-	"project_aliases":                "id,project_id,alias_identity,alias_kind,created_at",
-	"project_purge_log":              "id,uid,origin_instance_uid,project_id,project_uid,project_name,issue_count,event_count,alias_count,comment_count,link_count,label_count,claim_count,pending_claim_request_count,events_deleted_min_id,events_deleted_max_id,purge_reset_after_event_id,actor,reason,purged_at",
-	"projects":                       "id,uid,name,created_at,deleted_at,metadata,revision",
-	"purge_log":                      "id,uid,origin_instance_uid,project_id,purged_issue_id,issue_uid,project_uid,project_name,issue_title,issue_author,comment_count,link_count,label_count,event_count,events_deleted_min_id,events_deleted_max_id,purge_reset_after_event_id,short_id,actor,reason,purged_at",
-	"recurrences":                    "id,uid,project_id,rrule,dtstart,timezone,template_title,template_body,template_owner,template_priority,template_labels,template_metadata,next_occurrence_key,last_materialized_uid,author,revision,created_at,updated_at,deleted_at",
+	"mcp_event_subscriptions":          "id,principal_authority,principal_subject,principal_key,actor,event_name,arguments,callback_url,secret_enc,previous_secret_enc,previous_secret_until,verified_at,incarnation,generation,state,end_reason,expires_at,dirty,catalog_version,pending_kind,pending_message_id,pending_body,attempt_count,next_attempt_at,claim_token,claim_until,failed_since,failed_attempts,last_delivery_at,last_error,dead_letter_count,ended_at,created_at,updated_at",
+	"cron_runs":                        "id,uid,project_id,job_uid,definition_event_uid,workflow_uid,workflow_definition_event_uid,occurrence_key,issue_uid,actor,teammate,executor_label,status,summary_json,revision,created_at,started_at,ended_at,updated_at",
+	"cron_workflows":                   "id,uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at",
+	"cron_jobs":                        "id,uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at",
+	"federation_embedding_artifacts":   "project_uid,digest,issue_uid,input_hash,recipe_fingerprint,vector_byte_size,manifest,artifact,staging_expires_at",
+	"federation_relay_outbox":          "id,project_uid,binding_uid,stream,reset_epoch,source_uid,source_hash,envelope,emitted,acknowledged",
+	"federation_relay_inbox":           "project_uid,binding_uid,stream,reset_epoch,sequence,source_uid,source_hash,envelope_digest,envelope,accepted",
+	"federation_relay_cursors":         "project_uid,binding_uid,stream,reset_epoch,offered_through,accepted_through,emitted_through,acknowledged_through",
+	"federation_root_keys":             "project_uid,authority_uid,key_id,public_key,active",
+	"federation_event_provenance":      "project_uid,event_uid,content_hash,reset_epoch,sequence,key_id,receipt",
+	"federation_entity_provenance":     "project_uid,kind,entity_uid,event_uid",
+	"teams":                            "uid,name,revision",
+	"team_memberships":                 "team_uid,actor",
+	"project_access_policies":          "project_uid,visibility,revision",
+	"project_access_teams":             "project_uid,team_uid", //nolint:gosec // Catalog column names, not credential values.
+	"cron_access_policies":             "project_uid,define_mode,observe_mode,revision",
+	"cron_access_teams":                "project_uid,grant_kind,team_uid",
+	"api_tokens":                       "id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at,last_used_at,revoked_at,access",
+	"comments":                         "id,uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at,tsv,body_fold",
+	"events":                           "id,uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,related_issue_id,related_issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at",
+	"external_field_mappings":          "id,connector_instance,kata_field,external_field_id,external_field_name,accepted_kinds_json,nullable,writable,schema_revision,active,created_at,updated_at",
+	"external_field_states":            "binding_id,mapping_id,baseline_json,conflicted,conflict_kata,conflict_external,conflict_at,updated_at",
+	"external_root_bindings":           "id,uid,project_id,issue_id,root_mapping_id,connector_instance,external_root_key,external_account_key,active,enabled,paused_reason,receive_comments,receive_comments_after,publish_comments,publish_comments_after,complete_external,claim_token,claim_started_at,last_external_state,last_external_revision,pending_comment_uid,pending_comment_started_at,last_attempt_at,last_success_at,last_error_at,last_error,consecutive_failures,next_attempt_at,created_at,updated_at,unbound_at",
+	"federation_bindings":              "project_id,role,hub_url,hub_project_id,hub_project_uid,replay_horizon_event_id,pull_cursor_event_id,push_enabled,push_cursor_event_id,bound_actor,allow_insecure,enabled,created_at,updated_at,last_sync_at,relay_config",
+	"federation_enrollments":           "id,token_hash,spoke_instance_uid,project_id,capabilities,bound_actor,allow_adoption_snapshot_authors,adoption_baseline_open,adoption_baseline_next_source_event_id,adoption_baseline_end_source_event_id,created_at,updated_at,revoked_at,relay_binding_uid,relay_protocol_version,parent_token_id,relay_reset_epoch,relay_serve_downstream",
+	"federation_quarantine":            "id,project_id,direction,first_event_id,last_event_id,event_uids,error,created_at,skipped_at,skipped_by,skip_reason",
+	"federation_reset_import_mappings": "project_id,source,external_id,object_type,issue_uid,comment_uid,link_from_uid,link_to_uid,link_type,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot",
+	"federation_sync_status":           "project_id,last_pull_started_at,last_pull_success_at,last_push_started_at,last_push_success_at,last_error_at,last_error,last_reset_at",
+	"import_mappings":                  "id,source,external_id,object_type,project_id,issue_id,comment_id,link_id,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot",
+	"issue_claims":                     "id,claim_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,purpose,claim_kind,acquired_at,expires_at,released_at,release_reason,revision,updated_at",
+	"issue_labels":                     "issue_id,label,author,created_at",
+	"issue_sync_bindings":              "id,project_id,provider,source_key,remote_id,display_name,config_json,enabled,interval_seconds,last_cursor_at,created_at,updated_at",
+	"issue_sync_status":                "binding_id,project_id,sync_started_at,last_attempt_at,last_success_at,last_error_at,last_error,last_created,last_updated,last_unchanged,last_comments",
+	"issues":                           "id,uid,project_id,short_id,title,body,status,closed_reason,owner,assignment_expires_on,priority,author,created_at,updated_at,closed_at,deleted_at,metadata,revision,content_revision,recurrence_id,occurrence_key",
+	"issues_search":                    "issue_id,tsv,title_fold,body_fold",
+	"links":                            "id,from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author,created_at",
+	"meta":                             "key,value",
+	"pending_claim_requests":           "id,request_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,claim_kind,ttl_seconds,purpose,requested_at,last_attempt_at,last_error,rejected_at,resolved_at,accepted_upstream",
+	"project_aliases":                  "id,project_id,alias_identity,alias_kind,created_at",
+	"project_purge_log":                "id,uid,origin_instance_uid,project_id,project_uid,project_name,issue_count,event_count,alias_count,comment_count,link_count,label_count,claim_count,pending_claim_request_count,events_deleted_min_id,events_deleted_max_id,purge_reset_after_event_id,actor,reason,purged_at",
+	"projects":                         "id,uid,name,created_at,deleted_at,metadata,revision",
+	"purge_log":                        "id,uid,origin_instance_uid,project_id,purged_issue_id,issue_uid,project_uid,project_name,issue_title,issue_author,comment_count,link_count,label_count,event_count,events_deleted_min_id,events_deleted_max_id,purge_reset_after_event_id,short_id,actor,reason,purged_at",
+	"recurrences":                      "id,uid,project_id,rrule,dtstart,timezone,template_title,template_body,template_owner,template_priority,template_labels,template_metadata,next_occurrence_key,last_materialized_uid,author,revision,created_at,updated_at,deleted_at",
 }
 
 var optionalVectorTableColumns = map[string]string{

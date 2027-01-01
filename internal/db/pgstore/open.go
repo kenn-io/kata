@@ -551,7 +551,7 @@ var canonicalTableNames = map[string]struct{}{
 	"external_field_states": {}, "external_root_bindings": {}, "federation_bindings": {},
 	"federation_embedding_artifacts": {}, "federation_enrollments": {}, "federation_event_provenance": {},
 	"federation_entity_provenance": {}, "federation_quarantine": {}, "federation_relay_cursors": {},
-	"federation_relay_inbox": {}, "federation_relay_outbox": {}, "federation_root_keys": {},
+	"federation_relay_inbox": {}, "federation_relay_outbox": {}, "federation_reset_import_mappings": {}, "federation_root_keys": {},
 	"federation_sync_status": {},
 	"import_mappings":        {}, "issue_claims": {}, "issue_labels": {}, "issue_sync_bindings": {},
 	"issue_sync_status": {}, "issues": {}, "issues_search": {},

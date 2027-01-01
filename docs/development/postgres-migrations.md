@@ -847,3 +847,17 @@ Stop daemons and imports, back up the database, and run
 Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
 and matching older binary. SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 76: federation reset import mappings
+
+The 75→76 migration adds `federation_reset_import_mappings` so a spoke keeps
+external import mappings across a hub purge reset instead of losing them when
+the local projection is cleared. The table starts empty and changes no existing
+data.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Apply the
+[runtime role grants](../operations/postgres.md) to the new table if default
+privileges did not cover it. Older binaries cannot open schema 76. Rollback
+requires the pre-upgrade backup and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

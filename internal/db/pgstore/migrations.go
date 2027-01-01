@@ -152,6 +152,9 @@ var searchFoldMigrationSQL string
 //go:embed migrations/000075_federation_quarantine_groups.up.sql
 var federationQuarantineGroupsMigrationSQL string
 
+//go:embed migrations/000076_federation_reset_import_mappings.up.sql
+var federationResetImportMappingsMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -238,6 +241,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 72, ToVersion: 73, Name: "000073_next_claim.up.sql", SQL: nextClaimMigrationSQL},
 	{FromVersion: 73, ToVersion: 74, Name: "000074_search_fold.up.sql", SQL: searchFoldMigrationSQL},
 	{FromVersion: 74, ToVersion: 75, Name: "000075_federation_quarantine_groups.up.sql", SQL: federationQuarantineGroupsMigrationSQL},
+	{FromVersion: 75, ToVersion: 76, Name: "000076_federation_reset_import_mappings.up.sql", SQL: federationResetImportMappingsMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

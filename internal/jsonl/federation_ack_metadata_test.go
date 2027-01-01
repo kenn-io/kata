@@ -47,26 +47,6 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		_, err = store.ExecContext(ctx, query, recurrence, "1")
 		require.NoError(t, err)
 		keys = append(keys, recurrence)
-		importMapping := db.FederationImportMappingMetadataPrefix + project.UID + ".deadbeef"
-		_, err = store.ExecContext(ctx, query, importMapping, "{}")
-		require.NoError(t, err)
-		keys = append(keys, importMapping)
-		importMappingPending := db.FederationImportMappingPendingPrefix + project.UID
-		_, err = store.ExecContext(ctx, query, importMappingPending, "1")
-		require.NoError(t, err)
-		keys = append(keys, importMappingPending)
-		importMappingMove := db.FederationImportMappingMovePrefix + project.UID + ".deadbeef"
-		_, err = store.ExecContext(ctx, query, importMappingMove, "{}")
-		require.NoError(t, err)
-		keys = append(keys, importMappingMove)
-		importMappingMovePending := db.FederationImportMappingMovePendingPrefix + project.UID + "." + other.UID
-		_, err = store.ExecContext(ctx, query, importMappingMovePending, "1")
-		require.NoError(t, err)
-		keys = append(keys, importMappingMovePending)
-		importMappingMoveAny := db.FederationImportMappingMoveAnyPrefix + project.UID
-		_, err = store.ExecContext(ctx, query, importMappingMoveAny, "1")
-		require.NoError(t, err)
-		keys = append(keys, importMappingMoveAny)
 	}
 	for _, cutover := range []bool{false, true} {
 		name := "storage"

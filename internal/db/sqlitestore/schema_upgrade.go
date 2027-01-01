@@ -85,6 +85,7 @@ WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source_snapshot IS NUL
 	{72, 73, nil, []string{"idx_events_next_claim"}, nil, nil, nil},
 	{73, 74, nil, nil, nil, nil, nil},
 	{74, 75, nil, []string{"uniq_federation_quarantine_active"}, nil, []string{`DROP INDEX uniq_federation_quarantine_active`}, nil},
+	{75, 76, []string{"federation_reset_import_mappings"}, nil, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

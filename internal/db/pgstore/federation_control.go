@@ -279,14 +279,27 @@ func (s *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueU
 
 // AdvanceFederationPullCursor records the highest consumed hub event id.
 func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
-	if !db.FederationBaselineComplete(ctx) {
+	completion, complete := db.FederationBaselineComplete(ctx)
+	if !complete {
 		return s.updateFederationCursor(ctx, projectID, nextCursor, false)
 	}
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		var currentHorizon, currentCursor int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT replay_horizon_event_id, pull_cursor_event_id FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
+			projectID).Scan(&currentHorizon, &currentCursor); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return db.ErrNotFound
+			}
+			return mapSQLError(err, nil)
+		}
 		if err := updateFederationCursor(ctx, tx, projectID, nextCursor, false); err != nil {
 			return mapSQLError(err, nil)
 		}
-		return feddb.CompleteFederationImportMappings(ctx, tx, projectID)
+		if currentHorizon == completion.ReplayHorizonEventID && nextCursor >= currentCursor {
+			return mapSQLError(feddb.CompleteFederationImportMappings(ctx, tx, projectID), nil)
+		}
+		return nil
 	})
 }
 
@@ -625,40 +638,16 @@ func (s *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 		federationSyncStatusSelect+` WHERE project_id=$1`, projectID))
 }
 
-// HasPendingFederationImportMappingMove reports whether projectUID has a
-// pending sibling move-mapping handoff sentinel in meta.
-func (s *Store) HasPendingFederationImportMappingMove(ctx context.Context, projectUID string) (bool, error) {
-	var exists bool
-	err := s.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key = $1)`, db.FederationImportMappingMoveAnyPrefix+projectUID).Scan(&exists)
-	return exists, mapSQLError(err, nil)
-}
-
-// ArmFederationImportMappingPendingPull records token on an already-pending
-// reset marker for projectID so a held poll started after a reset can finalize
-// an exact-page replay while one started before cannot.
-func (s *Store) ArmFederationImportMappingPendingPull(ctx context.Context, projectID int64, token string) error {
-	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		return mapSQLError(feddb.ArmFederationImportMappingPendingPull(ctx, tx, projectID, token), nil)
-	})
-}
-
 // RecordFederationSyncPullStarted records the start after any held-poll success.
 func (s *Store) RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error {
-	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
+	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_started_at)
 SELECT $1,$2 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
 ON CONFLICT(project_id) DO UPDATE SET last_pull_started_at=to_char(
 GREATEST(EXCLUDED.last_pull_started_at::timestamptz,
 COALESCE(federation_sync_status.last_pull_started_at::timestamptz + interval '1 millisecond', EXCLUDED.last_pull_started_at::timestamptz),
 COALESCE(federation_sync_status.last_pull_success_at::timestamptz + interval '1 millisecond', EXCLUDED.last_pull_started_at::timestamptz))
-AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`, projectID, storedTime(at)); err != nil {
-			return mapSQLError(err, nil)
-		}
-		if err := feddb.ArmFederationImportMappingMoves(ctx, tx, projectID); err != nil {
-			return mapSQLError(err, nil)
-		}
-		return nil
-	})
+AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`, projectID, storedTime(at))
+	return mapSQLError(err, nil)
 }
 
 // RecordFederationSyncPullSuccess records a successful pull.
@@ -668,6 +657,15 @@ func (s *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 
 // RecordFederationHeldPullSuccess records an idle poll without hiding an unfinished pull.
 func (s *Store) RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
+	completion, complete := db.FederationBaselineComplete(ctx)
+	if !complete {
+		_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at)
+SELECT $1,$2 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
+ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=EXCLUDED.last_pull_success_at
+WHERE (federation_sync_status.last_pull_started_at IS NULL OR (federation_sync_status.last_pull_success_at IS NOT NULL AND federation_sync_status.last_pull_started_at <= federation_sync_status.last_pull_success_at))
+AND (federation_sync_status.last_pull_success_at IS NULL OR federation_sync_status.last_pull_success_at < EXCLUDED.last_pull_success_at)`, projectID, storedTime(at))
+		return mapSQLError(err, nil)
+	}
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at)
 SELECT $1,$2 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
@@ -675,6 +673,19 @@ ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=EXCLUDED.last_pull_su
 WHERE (federation_sync_status.last_pull_started_at IS NULL OR (federation_sync_status.last_pull_success_at IS NOT NULL AND federation_sync_status.last_pull_started_at <= federation_sync_status.last_pull_success_at))
 AND (federation_sync_status.last_pull_success_at IS NULL OR federation_sync_status.last_pull_success_at < EXCLUDED.last_pull_success_at)`, projectID, storedTime(at)); err != nil {
 			return mapSQLError(err, nil)
+		}
+		var currentHorizon, currentCursor int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT replay_horizon_event_id, pull_cursor_event_id FROM federation_bindings WHERE project_id=$1 FOR UPDATE`,
+			projectID).Scan(&currentHorizon, &currentCursor)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		if currentHorizon != completion.ReplayHorizonEventID || (completion.RequireCursorMatch && currentCursor != completion.ExpectedCursor) {
+			return nil
 		}
 		var interrupted bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
@@ -686,9 +697,7 @@ AND (federation_sync_status.last_pull_success_at IS NULL OR federation_sync_stat
 			return mapSQLError(err, nil)
 		}
 		if !interrupted {
-			if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
-				return mapSQLError(err, nil)
-			}
+			return mapSQLError(feddb.CompleteFederationImportMappings(ctx, tx, projectID), nil)
 		}
 		return nil
 	})

@@ -27,7 +27,7 @@ func TestAllSchemaTablesExist(t *testing.T) {
 		"projects", "project_aliases", "issues", "comments",
 		"links", "issue_labels", "events", "purge_log", "project_purge_log",
 		"api_tokens", "federation_bindings", "federation_sync_status",
-		"federation_quarantine", "federation_enrollments",
+		"federation_quarantine", "federation_enrollments", "federation_reset_import_mappings",
 		"issue_sync_bindings", "issue_sync_status",
 		"issue_claims", "pending_claim_requests",
 		"meta", "issues_fts", "comments_fts", "close_messages_fts", "import_mappings", "recurrences",

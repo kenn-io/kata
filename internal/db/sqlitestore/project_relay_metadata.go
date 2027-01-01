@@ -27,19 +27,11 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 	identityDependencyPrefix := db.FederationProjectIdentityDependencyPrefix + projectUID + "."
 	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
 	recurrencePrefix := db.FederationRecurrenceMetadataPrefix + projectUID + "."
-	importMappingPrefix := db.FederationImportMappingMetadataPrefix + projectUID + "."
-	importMappingMovePrefix := db.FederationImportMappingMovePrefix + projectUID + "."
-	importMappingMovePendingPrefix := db.FederationImportMappingMovePendingPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
 	_, err := execer.ExecContext(ctx, `DELETE FROM meta
 		WHERE key = ?
 		   OR key = ?
 		   OR key = ?
-		   OR key = ?
-		   OR key = ?
-		   OR substr(key, 1, length(?)) = ?
-		   OR substr(key, 1, length(?)) = ?
-		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
@@ -50,14 +42,10 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?`,
 		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, db.ProjectStreamResetMetadataPrefix+projectUID,
-		db.FederationImportMappingPendingPrefix+projectUID, db.FederationImportMappingMoveAnyPrefix+projectUID,
 		resetPrefix, resetPrefix, transitionPrefix, transitionPrefix, pendingPrefix, pendingPrefix,
 		supersededPrefix, supersededPrefix, bootstrapPrefix, bootstrapPrefix,
 		identityDependencyPrefix, identityDependencyPrefix, ackPrefix, ackPrefix,
-		prunedCronPrefix, prunedCronPrefix, recurrencePrefix, recurrencePrefix,
-		importMappingPrefix, importMappingPrefix,
-		importMappingMovePrefix, importMappingMovePrefix,
-		importMappingMovePendingPrefix, importMappingMovePendingPrefix)
+		prunedCronPrefix, prunedCronPrefix, recurrencePrefix, recurrencePrefix)
 	if err != nil {
 		return err
 	}
