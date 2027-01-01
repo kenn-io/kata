@@ -676,7 +676,8 @@ func TestDirectSpokePurgeThenRejoinAdoptionKeepsNewerClose(t *testing.T) {
 				require.Contains(t, effective.Payload, "222222222222", label)
 			}
 
-			// A subsequent purge must carry the newer evidence into the fresh baseline.
+			// A subsequent purge must carry the newer evidence into the fresh baseline
+			// and keep it on the hub, existing spokes, and a third purge's fresh spoke.
 			purgeSecond, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{
 				ProjectID: project.ID,
 				Title:     "Second purge trigger",
@@ -687,6 +688,15 @@ func TestDirectSpokePurgeThenRejoinAdoptionKeepsNewerClose(t *testing.T) {
 			require.NoError(t, err)
 			rootBinding, err = hub.FederationBindingByProject(ctx, project.ID)
 			require.NoError(t, err)
+
+			// Hub itself must still show the newer close after the second purge.
+			hubGot, err := hub.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			hubEffective, err := httpd.EffectiveIssueCloseEvent(ctx, hub, hubGot)
+			require.NoError(t, err)
+			require.NotNil(t, hubEffective)
+			require.Equal(t, newerClose.UID, hubEffective.UID)
+			require.Contains(t, hubEffective.Payload, "Newer close evidence")
 
 			late := nativeStore(t, backend)
 			_, lateBinding, lateCred := joinDirectSpoke(late, "late-replica")
@@ -700,6 +710,182 @@ func TestDirectSpokePurgeThenRejoinAdoptionKeepsNewerClose(t *testing.T) {
 			require.Equal(t, newerClose.UID, lateEffective.UID)
 			require.Contains(t, lateEffective.Payload, "Newer close evidence")
 			require.Contains(t, lateEffective.Payload, "222222222222")
+
+			// A third purge must still propagate the newer close (not the original live close).
+			purgeThird, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID,
+				Title:     "Third purge trigger",
+				Author:    "admin",
+			})
+			require.NoError(t, err)
+			_, err = hub.PurgeIssue(ctx, purgeThird.ID, "admin", new("third cleanup"))
+			require.NoError(t, err)
+			rootBinding, err = hub.FederationBindingByProject(ctx, project.ID)
+			require.NoError(t, err)
+
+			third := nativeStore(t, backend)
+			_, thirdBinding, thirdCred := joinDirectSpoke(third, "third-replica")
+			require.NoError(t, federation.SyncFederationOnce(ctx, third, thirdBinding, thirdCred))
+			thirdGot, err := third.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			thirdEffective, err := httpd.EffectiveIssueCloseEvent(ctx, third, thirdGot)
+			require.NoError(t, err)
+			require.NotNil(t, thirdEffective)
+			require.Equal(t, newerClose.UID, thirdEffective.UID)
+			require.Contains(t, thirdEffective.Payload, "Newer close evidence")
+		})
+	}
+}
+
+func TestDirectSpokeTitleOnlyRejoinPreservesShiftedBaselineClose(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			hub, spoke, peer := nativeStore(t, backend), nativeStore(t, backend), nativeStore(t, backend)
+			httpHub := nativeHTTP(t, hub)
+
+			project, err := hub.CreateProject(ctx, "example-project")
+			require.NoError(t, err)
+			rootBinding, err := hub.EnableProjectFederation(ctx, project.ID, "admin")
+			require.NoError(t, err)
+
+			joinDirectSpoke := func(target db.Storage, name string) (db.Project, db.FederationBinding, config.FederationCredential) {
+				t.Helper()
+				grant, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+					ProjectID:        &project.ID,
+					SpokeInstanceUID: target.InstanceUID(),
+					Capabilities:     "pull,push",
+					Actor:            "member",
+				})
+				require.NoError(t, err)
+				local, err := target.CreateProjectWithUID(ctx, name, project.UID)
+				require.NoError(t, err)
+				binding, err := target.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID:            local.ID,
+					Role:                 db.FederationRoleSpoke,
+					HubURL:               httpHub.URL,
+					HubProjectID:         project.ID,
+					HubProjectUID:        project.UID,
+					ReplayHorizonEventID: rootBinding.ReplayHorizonEventID,
+					Enabled:              true,
+					PushEnabled:          true,
+					Actor:                "member",
+				})
+				require.NoError(t, err)
+				return local, binding, config.FederationCredential{HubURL: httpHub.URL, HubProjectID: project.ID, Token: grant.Token}
+			}
+
+			task, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID,
+				Title:     "Shifted closed task",
+				Author:    "alice",
+			})
+			require.NoError(t, err)
+			_, closeEv, _, err := hub.CloseIssue(ctx, task.ID, "done", "alice", "Shifted close evidence", []db.Evidence{
+				{Type: "commit", SHA: "333333333333"},
+			})
+			require.NoError(t, err)
+
+			// Shift closed_at by -1s via a same-status issue.updated before purging
+			// (keeping updated_at <= now so a subsequent local title edit wins adoption).
+			evUID, err := uid.New()
+			require.NoError(t, err)
+			originUID, err := uid.New()
+			require.NoError(t, err)
+			shiftedAt := closeEv.CreatedAt.Add(-time.Second).UTC().Format(db.EventTimestampFormat)
+			remote := db.RemoteEvent{
+				EventUID:          evUID,
+				OriginInstanceUID: originUID,
+				ProjectUID:        project.UID,
+				ProjectName:       project.Name,
+				IssueUID:          &task.UID,
+				Type:              "issue.updated",
+				Actor:             "sync",
+				Payload:           jsontext.Value(`{"status":"closed","closed_at":"` + shiftedAt + `"}`),
+				HLCPhysicalMS:     closeEv.HLCPhysicalMS,
+				HLCCounter:        closeEv.HLCCounter + 1,
+				CreatedAt:         closeEv.CreatedAt,
+			}
+			remote.ContentHash, err = db.RemoteEventContentHash(remote)
+			require.NoError(t, err)
+			_, err = hub.InsertRemoteEvent(ctx, project.ID, remote)
+			require.NoError(t, err)
+			require.NoError(t, hub.MaterializeFederatedProject(ctx, project.ID))
+
+			purgeMe, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID,
+				Title:     "Purge trigger",
+				Author:    "admin",
+			})
+			require.NoError(t, err)
+			_, err = hub.PurgeIssue(ctx, purgeMe.ID, "admin", new("cleanup"))
+			require.NoError(t, err)
+			rootBinding, err = hub.FederationBindingByProject(ctx, project.ID)
+			require.NoError(t, err)
+
+			spokeReplica, spokeBinding, spokeCred := joinDirectSpoke(spoke, "spoke-replica")
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, spokeBinding, spokeCred))
+			peerReplica, peerBinding, peerCred := joinDirectSpoke(peer, "peer-replica")
+			require.NoError(t, federation.SyncFederationOnce(ctx, peer, peerBinding, peerCred))
+
+			// Spoke leaves, edits ONLY the title while closed, and rejoins through adoption.
+			_, err = spoke.LeaveFederationReplica(ctx, spokeReplica.ID)
+			require.NoError(t, err)
+			spokeTask, err := spoke.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			newTitle := "Shifted closed task (renamed)"
+			_, _, changed, err := spoke.EditIssue(ctx, db.EditIssueParams{
+				IssueID: spokeTask.ID,
+				Title:   &newTitle,
+				Actor:   "alice",
+			})
+			require.NoError(t, err)
+			require.True(t, changed)
+
+			grant2, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+				ProjectID:                    &project.ID,
+				SpokeInstanceUID:             spoke.InstanceUID(),
+				Actor:                        "member",
+				Capabilities:                 "pull,push",
+				AllowAdoptionSnapshotAuthors: true,
+			})
+			require.NoError(t, err)
+			fedClient, err := federation.NewClient(ctx, httpHub.URL, grant2.Token, client.Opts{})
+			require.NoError(t, err)
+			hubMeta, err := fedClient.ProjectFederation(ctx, project.ID)
+			require.NoError(t, err)
+			adopted, err := spoke.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+				ProjectID:            spokeReplica.ID,
+				HubURL:               httpHub.URL,
+				HubProjectID:         project.ID,
+				HubProjectUID:        project.UID,
+				HubEventFeatures:     db.SupportedEventFeatures,
+				ReplayHorizonEventID: hubMeta.ReplayHorizonEventID,
+				Actor:                "member",
+			})
+			require.NoError(t, err)
+			rejoinCred := config.FederationCredential{HubURL: httpHub.URL, HubProjectID: project.ID, Token: grant2.Token}
+			rejoinBinding := adopted.Binding
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, rejoinBinding, rejoinCred))
+			rejoinBinding, err = spoke.FederationBindingByProject(ctx, spokeReplica.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, rejoinBinding, rejoinCred))
+
+			peerBinding, err = peer.FederationBindingByProject(ctx, peerReplica.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(ctx, peer, peerBinding, peerCred))
+
+			for label, st := range map[string]db.Storage{"hub": hub, "spoke": spoke, "peer": peer} {
+				got, err := st.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+				require.NoError(t, err, label)
+				require.Equal(t, newTitle, got.Title, label)
+				require.Equal(t, "closed", got.Status, label)
+				effective, err := httpd.EffectiveIssueCloseEvent(ctx, st, got)
+				require.NoError(t, err, label)
+				require.NotNil(t, effective, label)
+				require.Equal(t, closeEv.UID, effective.UID, label)
+				require.Contains(t, effective.Payload, "Shifted close evidence", label)
+			}
 		})
 	}
 }

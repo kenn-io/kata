@@ -293,14 +293,21 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 	clearFoldAssignmentExpiry(&issue)
 	setFoldAssignmentExpiry(&issue, in.AssignmentExpiresOn)
 	issue.Priority = cloneInt64Ptr(in.Priority)
+	sameClose := in.Status == "closed" && issue.Status == "closed" &&
+		issue.ClosedAt != nil && in.ClosedAt != nil &&
+		SameFederatedTimestamp(*issue.ClosedAt, *in.ClosedAt) &&
+		optionalStringEqual(issue.ClosedReason, in.ClosedReason)
 	if in.Status != "" {
 		setFoldStatus(&issue, in.Status, e, false)
 	}
-	// A winning adoption restatement replaces the issue from an adoption
-	// snapshot (which carries no effective_close_uid), so drop any earlier
-	// baseline close pin and let restoreImportedCloses match its closed_at.
-	issue.baselineCloseUID = ""
-	issue.baselineCloseSuperseded = false
+	if !sameClose {
+		// A winning adoption restatement that changes close state replaces the
+		// issue from an adoption snapshot (which carries no effective_close_uid),
+		// so drop any earlier baseline close pin and let restoreImportedCloses
+		// match its closed_at.
+		issue.baselineCloseUID = ""
+		issue.baselineCloseSuperseded = false
+	}
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
 	clearOpenIssueCloseFields(&issue)
@@ -445,6 +452,13 @@ func foldStringPtrEqual(got *string, want string) bool {
 	return got != nil && *got == want
 }
 
+func optionalStringEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func (p *FoldProjection) applyPriority(e FoldEvent, payload map[string]jsontext.Value) {
 	uid := e.IssueUID
 	if uid == "" {
@@ -498,7 +512,7 @@ func (p *FoldProjection) restoreImportedCloses(ordered []FoldEvent) {
 			continue
 		}
 		if issue.baselineCloseUID != "" {
-			if issue.StatusIntentUID == "" && e.UID == issue.baselineCloseUID {
+			if e.UID == issue.baselineCloseUID {
 				issue.StatusIntentUID = e.UID
 				p.Issues[e.IssueUID] = issue
 			}
