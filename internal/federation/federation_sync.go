@@ -545,6 +545,13 @@ func pushDirectSpoke(
 		if err != nil {
 			return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 		}
+		// A push can end early for another reason while a move waits. The caller
+		// still has to learn of the move, so it can push the old projects.
+		defer func() {
+			if retErr != nil && holds.move != nil && !errors.Is(retErr, holds.move) {
+				retErr = recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(retErr, holds.move))
+			}
+		}()
 		if holds.baseline {
 			return recordFederationSyncError(ctx, store, binding.ProjectID, ErrFederationPushQuarantined)
 		}
@@ -622,7 +629,7 @@ func pushDirectSpoke(
 						continue
 					}
 					if splitRequests == maxFederationPushSplitRequests {
-						return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(errFederationPushSplitLimit(), holds.move))
+						return recordFederationSyncError(ctx, store, binding.ProjectID, errFederationPushSplitLimit())
 					}
 					splitRequests++
 				} else {
@@ -700,7 +707,7 @@ func pushDirectSpoke(
 						// A project that cannot hold more has no use for
 						// finding out which other task the hub refuses.
 						if (aboutContent || !holds.projectWide) && holds.rows >= maxActiveFederationPushQuarantines {
-							return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(errFederationPushHoldLimit(), holds.move))
+							return recordFederationSyncError(ctx, store, binding.ProjectID, errFederationPushHoldLimit())
 						}
 						if aboutContent {
 							if groups := groupFederationPushEvents(batch); len(groups) > 1 {
@@ -953,7 +960,9 @@ func syncDirectSpoke(
 
 func isFederationHeldPush(err error) bool {
 	if _, moveWaits := errors.AsType[*moveWaitsError](err); moveWaits {
-		return true
+		if reason, _, _ := classifySyncRetry(err); reason == "" {
+			return true
+		}
 	}
 	return isFederationProjectNotEnrolledError(err) ||
 		errors.Is(err, ErrFederationPushQuarantined) ||

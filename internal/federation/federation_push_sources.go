@@ -60,11 +60,11 @@ func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, cr
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return errors.Join(err, sourceErr, ctxErr)
 		}
+		if p.progress > beforeProgress && !hubAskedToWait(sourceErr) {
+			continue
+		}
 		if sourceErr != nil && !isOnlyMovePushRefusal(sourceErr) {
 			return errors.Join(err, sourceErr)
-		}
-		if p.progress > beforeProgress {
-			continue
 		}
 		committed, prefixErr := p.commitMovePrefix(ctx, binding, pushThrough)
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -190,8 +190,9 @@ func (p *directPush) deliverMoveSources(ctx context.Context, destination db.Fede
 			return errors.Join(sourceErr, ctxErr)
 		}
 		if err := p.deliverSource(ctx, destination, sourceUID, issues[sourceUID]); err != nil {
+			// Another source can still be reachable.
 			sourceErr = errors.Join(sourceErr, err)
-			if !isOnlyMovePushRefusal(err) {
+			if hubAskedToWait(err) {
 				return sourceErr
 			}
 		}
@@ -230,18 +231,29 @@ func (p *directPush) deliverSource(ctx context.Context, destination db.Federatio
 	if err != nil || !found || !sameOriginSourceCredential(destination, source, credential) {
 		return err
 	}
-	var target int64
-	for _, issueUID := range issueUIDs {
-		id, err := db.PendingFederationMoveSourceEventID(ctx, p.store, source.ProjectID, source.PushCursorEventID, issueUID)
-		if err != nil {
-			return err
+	needed := func() (target int64, err error) {
+		for _, issueUID := range issueUIDs {
+			id, err := db.PendingFederationMoveSourceEventID(ctx, p.store, source.ProjectID, source.PushCursorEventID, issueUID)
+			if err != nil {
+				return 0, err
+			}
+			target = max(target, id)
 		}
-		target = max(target, id)
+		return target, nil
 	}
-	if target == 0 {
-		return nil
+	target, err := needed()
+	if err != nil || target == 0 {
+		return err
 	}
-	return p.push(db.WithFederationPushThrough(ctx, target), &source, config.FederationTransportCredential(source.HubURL, source.HubProjectID, source.AllowInsecure, credential))
+	pushErr := p.push(db.WithFederationPushThrough(ctx, target), &source, config.FederationTransportCredential(source.HubURL, source.HubProjectID, source.AllowInsecure, credential))
+	if errors.Is(pushErr, ErrFederationPushQuarantined) {
+		// The quarantine can hold another task while this one arrived.
+		if left, err := needed(); err == nil && left == 0 {
+			p.progress++
+			return nil
+		}
+	}
+	return pushErr
 }
 
 // sameOriginSourceCredential admits a source whose binding and stored credential

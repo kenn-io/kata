@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -173,6 +175,35 @@ func TestClaimMovedAcrossPushPagesRefusedAfterProgress(t *testing.T) {
 	require.Empty(t, f.pending(t, 0), "the first source delivered before the refusal")
 	require.Len(t, f.pending(t, 1), 1, "the undeliverable source creation stays pending")
 	require.NotEmpty(t, f.pending(t, 2), "the target stays pending")
+}
+
+// One source that cannot be pushed does not keep the claim from a task that
+// another source can deliver.
+func TestClaimMovedPastUnreachableSource(t *testing.T) {
+	f := newMoveClaimFixture(t, "busy-source", "source", "destination")
+	f.move(t, f.issue(t, 0, "unreachable"), 0, 2)
+	target := f.move(t, f.issue(t, 1, "target"), 1, 2)
+	finish, err := federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.spoke.DB.InstanceUID(), f.projects[0].ID), f.spoke.DB, f.projects[0].ID)
+	require.NoError(t, err)
+	t.Cleanup(finish)
+	f.claim(t, 2, target)
+	require.Len(t, f.pending(t, 0), 1)
+}
+
+// The source's quarantine can hold another task. The moved task's creation
+// arrived, so the first claim succeeds.
+func TestClaimMovedPastSourceQuarantine(t *testing.T) {
+	f := newMoveClaimFixture(t)
+	held := f.issue(t, 0, "held")
+	event := f.pending(t, 0)[0]
+	_, err := f.spoke.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{
+		ProjectID: f.projects[0].ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID,
+		EventUIDs: []string{event.UID}, Error: "refused", CreatedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	f.claim(t, 1, f.move(t, f.issue(t, 0, "target"), 0, 1))
+	_, err = f.hub.DB.IssueByUID(t.Context(), held.UID, db.IncludeDeletedNo)
+	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 // A->B->C->B moves before syncing deliver A, retry B after A's lasting progress,
