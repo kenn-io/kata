@@ -184,6 +184,30 @@ const projects: KataProjectSummary[] = [
   },
 ]
 
+test('does not match typed words against hidden project UIDs', async () => {
+  const onChange = vi.fn()
+  const sprints = ['sprint 01', 'sprint 02'].map((name, index) => ({
+    ...projects[0]!,
+    id: index + 1,
+    uid: `01HZY3V7Q8K2M4N6P9R1T5W7X${index}`,
+    name,
+    open_count: 3,
+  }))
+  render(IssueFilters, { props: { filters, projects: sprints, onChange } })
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await fireEvent.click(screen.getByRole('button', { name: 'Project: All projects' }))
+  const input = screen.getByRole('combobox', { name: 'Project' })
+  await fireEvent.input(input, { target: { value: 'sprint 01' } })
+  expect(screen.queryByRole('option', { name: /sprint 02/ })).toBeNull()
+  await fireEvent.keyDown(input, { key: 'Enter' })
+
+  expect(onChange).toHaveBeenCalledWith(
+    { ...filters, scope: { kind: 'project', project_uid: sprints[0]!.uid } },
+    'scope',
+  )
+})
+
 // Typing previews results; only Enter submits a search.
 test('submits the trimmed search on Enter', async () => {
   const onSubmitSearch = vi.fn()
