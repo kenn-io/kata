@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep using the Docbank vault you approved. `kata docbank setup` now saves the
+  vault's folder as `home` in `[docbank]`. Before, a daemon that started without
+  `DOCBANK_HOME` could share files from `~/.docbank` instead. If you already use
+  another vault, add its folder as `home`. Older Kata versions refuse to start
+  with that line; see
+  [Connect from the terminal](guide/attachments.md#connect-from-the-terminal).
 - Start the daemon even when the scheduled backup folder is unavailable, such
   as an external drive that is not connected. Kata shows the error in Settings,
   logs it, and retries at the next backup interval, creating the storage
