@@ -298,3 +298,53 @@ func TestScheduleExportFailureKeepsOldBackupAndRetries(t *testing.T) {
 	cancel()
 	receive(t, done)
 }
+
+// Contract: a backup folder that cannot be created at startup does not prevent
+// creating the schedule; each snapshot attempt reports the directory error and
+// creates the storage subdirectory once the parent becomes writable.
+func TestScheduleStartsWhenBackupDirUnavailableAndRecovers(t *testing.T) {
+	root := t.TempDir()
+	mount := filepath.Join(root, "mount")
+	// Block creation of mount/<storageID> with a regular file at mount so this
+	// exercises directory creation failure portably (including as root and on Windows).
+	require.NoError(t, os.WriteFile(mount, []byte("not-a-dir"), 0o600))
+
+	reported := make(chan error, 2)
+	exports := make(chan string, 2)
+	schedule, err := New(Settings{
+		Dir:       mount,
+		StorageID: "012345abcdef",
+		Interval:  time.Hour,
+		Retain:    24 * time.Hour,
+		Export: func(_ context.Context, path string) error {
+			require.NoError(t, os.WriteFile(path, []byte("snapshot"), 0o600))
+			exports <- path
+			return nil
+		},
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	clock := newFakeClock()
+	go func() { schedule.Run(ctx, clock, func(err error) { reported <- err }); close(done) }()
+
+	require.ErrorContains(t, receive(t, reported), "backup directory:")
+	select {
+	case path := <-exports:
+		t.Fatalf("unexpected export while backup dir unavailable: %s", path)
+	default:
+	}
+
+	// Simulate mounting the backup drive and advancing to the next interval.
+	require.NoError(t, os.Remove(mount))
+	require.NoError(t, os.MkdirAll(mount, 0o700))
+	clock.advance(t, time.Hour)
+
+	path := receive(t, exports)
+	_, err = os.Stat(path)
+	require.NoError(t, err)
+	cancel()
+	receive(t, done)
+}

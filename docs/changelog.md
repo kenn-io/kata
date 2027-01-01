@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Start the daemon even when the scheduled backup folder is unavailable, such
+  as an external drive that is not connected. Kata shows the error in Settings,
+  logs it, and retries at the next backup interval, creating the storage
+  subdirectory once the folder returns. See
+  [Scheduled backups](operations/backup-restore.md#scheduled-backups).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See

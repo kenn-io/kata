@@ -64,10 +64,20 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.Equal(t, zone, cfg.Timezone)
 	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "24h", Retain: "3"}, cfg.Backup)
 
+	// Changing interval while keeping the same folder succeeds even if the
+	// storage subdirectory was not created at startup (for example, a drive
+	// connected after startup).
+	require.NoError(t, os.Remove(filepath.Join(folder, "0123456789ab")))
+	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "6h", Keep: &keep}})
+	require.NoError(t, err)
+	_, err = os.Stat(filepath.Join(folder, "0123456789ab"))
+	require.NoError(t, err)
+	require.Equal(t, "6h", status.Backup.Interval)
+
 	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
 	require.NoError(t, err)
-	require.Equal(t, api.DaemonBackupSettings{Interval: "24h", Retain: "3"}, status.Backup, "a blank folder turns backups off")
-	require.Equal(t, config.BackupConfig{Interval: "24h", Retain: "3"}, applied[len(applied)-1])
+	require.Equal(t, api.DaemonBackupSettings{Interval: "6h", Retain: "3"}, status.Backup, "a blank folder turns backups off")
+	require.Equal(t, config.BackupConfig{Interval: "6h", Retain: "3"}, applied[len(applied)-1])
 	zone = ""
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
 	require.NoError(t, err)

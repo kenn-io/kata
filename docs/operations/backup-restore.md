@@ -228,7 +228,9 @@ retain = "720h"
 Environment settings override the matching config keys, and an invalid duration
 stops startup. Without `dir`, scheduling is disabled, though the interval and
 retention can remain configured. Each daemon creates its owner-only storage
-subdirectory when its schedule starts.
+subdirectory when it takes a backup. If the folder is unavailable at startup,
+such as on a disconnected external drive, the daemon still starts, shows the
+error in Settings, logs it, and retries at the next interval.
 
 Kata exports all projects, including soft-deleted rows, through the same
 consistent snapshot exporter as `kata export`. Exports run serially, and each

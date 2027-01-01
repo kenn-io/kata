@@ -282,8 +282,7 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 	if !filepath.IsAbs(b.Dir) {
 		return settingsValidationError("backup.dir", "backup folder must be absolute")
 	}
-	create := b.Dir != s.config.Backup.Dir
-	if err := checkBackupFolder(filepath.Join(b.Dir, s.storageID), create); err != nil {
+	if err := checkBackupFolder(filepath.Join(b.Dir, s.storageID)); err != nil {
 		return err
 	}
 	return nil
@@ -454,14 +453,10 @@ func setAuthKeyTOML(data []byte, key string, value any) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// checkBackupFolder creates the folder when requested and checks that the
-// daemon can write to it before saving.
-func checkBackupFolder(dir string, create bool) error {
-	validate := safefileio.ValidatePrivateDir
-	if create {
-		validate = safefileio.EnsurePrivateDir
-	}
-	if err := validate(dir); err != nil {
+// checkBackupFolder creates the folder if missing and checks that the daemon
+// can write to it before saving.
+func checkBackupFolder(dir string) error {
+	if err := safefileio.EnsurePrivateDir(dir); err != nil {
 		return settingsValidationError("backup.dir", fmt.Sprintf("can't use this folder: %v", err))
 	}
 	probe, err := os.CreateTemp(dir, ".write-check-*")
