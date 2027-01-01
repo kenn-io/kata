@@ -635,17 +635,22 @@
     })
   }
 
+  // Non-breaking spaces keep "Nov 28 '20" together when the date cell wraps.
+  function unbrokenDate(iso: string): string {
+    return shortDate(iso, nowDate).replaceAll(' ', '\u00a0')
+  }
+
   function dateCell(issue: KataTaskSummary): { label: string; overdue: boolean } {
     const deadline = deadlineDate(issue)
     if (deadline) {
       return {
-        label: `Due ${shortDate(deadline, nowDate)}`,
+        label: `Due ${unbrokenDate(deadline)}`,
         overdue: deadline < todayDate,
       }
     }
     const scheduled = scheduledDate(issue)
     if (!scheduled) return { label: '', overdue: false }
-    const date = scheduled === todayDate ? 'today' : shortDate(scheduled, nowDate)
+    const date = scheduled === todayDate ? 'today' : unbrokenDate(scheduled)
     return { label: `Scheduled ${date}`, overdue: false }
   }
 
@@ -1903,8 +1908,6 @@
     grid-template-columns: var(--table-cols);
     gap: var(--table-gap);
     align-items: center;
-    height: 36px;
-    min-height: 36px;
     box-sizing: border-box;
     padding: 0 calc(var(--list-inset) + var(--row-inset)) 0 var(--list-inset);
     border-radius: 0;
@@ -1912,7 +1915,7 @@
     border: 0;
     background: transparent;
     color: inherit;
-    min-height: 30px;
+    min-height: 36px;
     transition: background 0.08s;
   }
 
@@ -1924,7 +1927,7 @@
     gap: var(--table-gap);
     width: 100%;
     min-width: var(--table-min-width);
-    height: 36px;
+    min-height: 36px;
     padding: 0 calc(var(--list-inset) + var(--row-inset)) 0 var(--list-inset);
     /* Rows below the fold skip layout and paint until they scroll near, so a
        long list paints its first screen at once. */
@@ -2249,6 +2252,8 @@
   .cell-date {
     white-space: normal;
     line-height: 1.2;
+    /* A two-line date grows its row and stays apart from the next one. */
+    padding-block: 4px;
   }
 
   /* The +N stays visible: only the ID list ellipsizes. */

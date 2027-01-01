@@ -180,16 +180,32 @@ test.describe('on a phone', () => {
     await page.goto(kata.origin + '/kata?view=today')
 
     const date = page.locator('.cell-date').filter({ hasText: "Scheduled Nov 28 '20" })
-    // How far the date spills past its cell's width or its row's height.
+    // How far the date spills past its cell's width or the margin inside its row.
     const overflow = () =>
       date.evaluate((el) => {
-        const cell = el.getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const text = range.getBoundingClientRect()
         const row = el.closest('.row')!.getBoundingClientRect()
         return Math.max(
           el.scrollWidth - el.clientWidth,
-          row.top - cell.top,
-          cell.bottom - row.bottom,
+          row.top + 3 - text.top,
+          text.bottom - (row.bottom - 3),
         )
+      })
+    // The number of lines "Nov 28 '20" takes.
+    const dayLines = () =>
+      date.evaluate((el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) {
+          const start = walker.currentNode.textContent!.indexOf('Nov')
+          if (start < 0) continue
+          const range = document.createRange()
+          range.setStart(walker.currentNode, start)
+          range.setEnd(walker.currentNode, start + "Nov 28 '20".length)
+          return range.getClientRects().length
+        }
+        return 0
       })
     // Upright, then turned sideways.
     for (const viewport of [
@@ -200,6 +216,7 @@ test.describe('on a phone', () => {
       await expect(date).toBeVisible()
       await page.evaluate(() => document.fonts.ready)
       expect(await overflow()).toBeLessThanOrEqual(0)
+      expect(await dayLines()).toBe(1)
     }
 
     // Sideways, with the Date column saved at its narrowest.
@@ -208,6 +225,7 @@ test.describe('on a phone', () => {
     await expect(date).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
     expect(await overflow()).toBeLessThanOrEqual(0)
+    expect(await dayLines()).toBe(1)
   })
 
   for (const layout of ['list', 'board']) {
