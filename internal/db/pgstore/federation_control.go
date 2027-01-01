@@ -279,7 +279,15 @@ func (s *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueU
 
 // AdvanceFederationPullCursor records the highest consumed hub event id.
 func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
-	return s.updateFederationCursor(ctx, projectID, nextCursor, false)
+	if !db.FederationBaselineComplete(ctx) {
+		return s.updateFederationCursor(ctx, projectID, nextCursor, false)
+	}
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		if err := updateFederationCursor(ctx, tx, projectID, nextCursor, false); err != nil {
+			return mapSQLError(err, nil)
+		}
+		return feddb.ClearFederationImportMappings(ctx, tx, projectID)
+	})
 }
 
 // AcknowledgeFederationPush advances the push cursor. When the hub named

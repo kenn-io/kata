@@ -736,6 +736,9 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	if err := feddb.ClearDisplacedRelayReceipts(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, err
 	}
+	if err := feddb.ClearFederationImportMappings(ctx, tx, projectID); err != nil {
+		return db.LeaveFederationResult{}, err
+	}
 	if err := feddb.ClearFederationProjectIdentityDependencies(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("clear former project identity dependencies: %w", err)
 	}
@@ -818,13 +821,32 @@ func (d *Store) effectiveLocalEventActorTx(
 // spoke binding.
 func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
 	return d.RetryTransient(ctx, func() error {
-		res, err := d.ExecContext(ctx, `
+		const updateSQL = `
 			UPDATE federation_bindings
 			   SET pull_cursor_event_id = MAX(pull_cursor_event_id, ?),
 			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
 			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE project_id = ?`,
-			nextCursor, projectID)
+			 WHERE project_id = ?`
+		if !db.FederationBaselineComplete(ctx) {
+			res, err := d.ExecContext(ctx, updateSQL, nextCursor, projectID)
+			if err != nil {
+				return fmt.Errorf("advance federation pull cursor: %w", err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("advance federation pull cursor rows affected: %w", err)
+			}
+			if n == 0 {
+				return db.ErrNotFound
+			}
+			return nil
+		}
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin advance federation pull cursor: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		res, err := tx.ExecContext(ctx, updateSQL, nextCursor, projectID)
 		if err != nil {
 			return fmt.Errorf("advance federation pull cursor: %w", err)
 		}
@@ -835,7 +857,10 @@ func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 		if n == 0 {
 			return db.ErrNotFound
 		}
-		return nil
+		if err := feddb.ClearFederationImportMappings(ctx, tx, projectID); err != nil {
+			return err
+		}
+		return tx.Commit()
 	})
 }
 
@@ -3105,7 +3130,10 @@ func reconcileFederatedLinksScoped(
 	if err != nil {
 		return err
 	}
-	return reconcileFederatedLinkGroupScoped(ctx, tx, projectIDs, projectIDs, currentProjectID, currentIssueIDs, currentIssueScope, bumped)
+	if err := reconcileFederatedLinkGroupScoped(ctx, tx, projectIDs, projectIDs, currentProjectID, currentIssueIDs, currentIssueScope, bumped); err != nil {
+		return err
+	}
+	return feddb.RestoreFederationImportMappings(ctx, tx, projectIDs...)
 }
 
 func reconcileFederatedLinkGroup(

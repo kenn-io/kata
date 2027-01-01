@@ -27,8 +27,16 @@ func pgReplayMeta(ctx context.Context, tx *sql.Tx, meta *db.MetaKV, opts db.Impo
 		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,'') ON CONFLICT(key) DO NOTHING`, db.FormerInstanceUIDMetaPrefix+meta.Value)
 		return pgReplayError(db.ImportKindMeta, err)
 	}
+	value := meta.Value
+	if strings.HasPrefix(meta.Key, db.FederationImportMappingMetadataPrefix) && (!opts.PreserveIssueSyncBindingEnabled || opts.MergeProject) {
+		sanitized, err := db.SanitizeFederationImportMappingMeta(value)
+		if err != nil {
+			return pgReplayError(db.ImportKindMeta, err)
+		}
+		value = sanitized
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)
-ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, meta.Key, meta.Value)
+ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, meta.Key, value)
 	return pgReplayError(db.ImportKindMeta, err)
 }
 

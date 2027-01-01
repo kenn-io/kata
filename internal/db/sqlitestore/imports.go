@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -62,6 +63,9 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		return db.ImportBatchResult{}, nil, fmt.Errorf("lookup import project: %w", err)
 	}
 	if err := ensureProjectWritableTx(ctx, tx, p.ProjectID); err != nil {
+		return db.ImportBatchResult{}, nil, err
+	}
+	if err := feddb.RequireNoPendingFederationImportMappings(ctx, tx, p.ProjectID); err != nil {
 		return db.ImportBatchResult{}, nil, err
 	}
 	if err := publications.EnsureImportAllowed(ctx, tx, projectUID, p.Source); err != nil {

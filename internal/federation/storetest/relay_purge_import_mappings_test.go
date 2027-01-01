@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -24,9 +25,10 @@ func TestRelayPurgeKeepsBeadsImportMappings(t *testing.T) {
 
 			base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 			batch := db.ImportBatchParams{
-				ProjectID: relay.Project.ID,
-				Source:    "beads",
-				Actor:     relay.Account,
+				ProjectID:         relay.Project.ID,
+				Source:            "beads",
+				Actor:             relay.Account,
+				SourceOwnsContent: true,
 				Items: []db.ImportItem{
 					{
 						ExternalID: "bd-1",
@@ -52,39 +54,58 @@ func TestRelayPurgeKeepsBeadsImportMappings(t *testing.T) {
 						CreatedAt:  base.Add(2 * time.Minute),
 						UpdatedAt:  base.Add(2 * time.Minute),
 					},
+					{
+						ExternalID: "bd-purged",
+						Title:      "Purged Beads task",
+						Body:       "secret-body-must-not-linger",
+						Author:     relay.Account,
+						Status:     "open",
+						CreatedAt:  base.Add(3 * time.Minute),
+						UpdatedAt:  base.Add(3 * time.Minute),
+					},
 				},
 			}
 
 			first, _, err := relay.Store.ImportBatch(ctx, batch)
 			require.NoError(t, err)
-			require.Equal(t, 2, first.Created)
+			require.Equal(t, 3, first.Created)
 			require.Equal(t, 1, first.Comments)
 			require.Equal(t, 1, first.Links)
 			federationtest.SyncRelayMatrixNode(t, relay)
 
-			// Create and sync an unrelated task on the hub, then purge it so the
-			// bridged spoke installs a fresh checkpoint reset.
-			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
-			unrelated, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
-				ProjectID: root.Project.ID, Title: "Unrelated hub task", Author: "admin",
-			})
+			// Purge the third imported task on the hub so the bridged spoke installs
+			// a fresh checkpoint reset.
+			purgedMapping, err := relay.Store.ImportMappingBySource(ctx, relay.Project.ID, "beads", "issue", "bd-purged")
 			require.NoError(t, err)
-			federationtest.SyncRelayMatrixNode(t, relay)
+			purgedLocal, err := relay.Store.IssueByID(ctx, *purgedMapping.IssueID)
+			require.NoError(t, err)
+			purgedOnRoot, err := root.Store.IssueByUID(ctx, purgedLocal.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
 
 			beforeBinding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			_, err = root.Store.PurgeIssue(ctx, unrelated.ID, "admin", new("cleanup"))
+			_, err = root.Store.PurgeIssue(ctx, purgedOnRoot.ID, "admin", new("cleanup"))
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 
 			afterBinding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
 			require.Greater(t, afterBinding.RelayConfig.ResetEpoch, beforeBinding.RelayConfig.ResetEpoch, "purge must advance the relay reset epoch")
-			_, err = relay.Store.IssueByUID(ctx, unrelated.UID, db.IncludeDeletedYes)
+			_, err = relay.Store.IssueByUID(ctx, purgedLocal.UID, db.IncludeDeletedYes)
 			require.ErrorIs(t, err, db.ErrNotFound)
 
-			// Re-running the same Beads import must stay idempotent.
-			repeat, _, err := relay.Store.ImportBatch(ctx, batch)
+			// Purged issue's source_snapshot must NOT linger in saved mapping metadata.
+			for row, err := range relay.Store.ExportMeta(ctx) {
+				require.NoError(t, err)
+				require.False(t, strings.HasPrefix(row.Key, db.FederationImportMappingMetadataPrefix+relay.Project.UID+"."), "unmatched saved mapping lingered after relay reset: %s", row.Key)
+				require.NotEqual(t, db.FederationImportMappingPendingPrefix+relay.Project.UID, row.Key)
+				require.NotContains(t, row.Value, "secret-body-must-not-linger")
+			}
+
+			// Re-running the Beads import for the two surviving tasks must stay idempotent.
+			surviving := batch
+			surviving.Items = batch.Items[:2]
+			repeat, _, err := relay.Store.ImportBatch(ctx, surviving)
 			require.NoError(t, err)
 			require.Equal(t, 0, repeat.Created)
 			require.Equal(t, 2, repeat.Unchanged)

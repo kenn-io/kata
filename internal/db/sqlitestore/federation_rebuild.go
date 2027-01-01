@@ -281,7 +281,8 @@ func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared prep
 			}
 		}
 		for _, p := range prepared.projects {
-			if err := feddb.RestoreFederationImportMappings(ctx, tx, p.id); err != nil {
+			ids := append([]int64{p.id}, p.materialization.linkProjects...)
+			if err := feddb.RestoreFederationImportMappings(ctx, tx, ids...); err != nil {
 				return err
 			}
 		}

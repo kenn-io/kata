@@ -566,12 +566,14 @@ func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql
 	if err := reconcileFederatedLabelsFromRows(ctx, tx, m.issueIDs, m.projection, m.labelRows, bumped); err != nil {
 		return err
 	}
+	restoreProjects := []int64{projectID}
 	if m.linkProjects != nil {
 		if err := reconcileFederatedLinkRows(ctx, tx, m.links, m.linkIDs, m.linkRows, bumped); err != nil {
 			return err
 		}
+		restoreProjects = append(restoreProjects, m.linkProjects...)
 	}
-	if err := feddb.RestoreFederationImportMappings(ctx, tx, projectID); err != nil {
+	if err := feddb.RestoreFederationImportMappings(ctx, tx, restoreProjects...); err != nil {
 		return err
 	}
 	if err := deleteUnreferencedFederatedIssues(ctx, tx, m.staleIssues); err != nil {

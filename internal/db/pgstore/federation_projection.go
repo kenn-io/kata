@@ -197,6 +197,9 @@ func (s *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 		if err := feddb.ClearDisplacedRelayReceipts(ctx, tx, project.UID); err != nil {
 			return err
 		}
+		if err := feddb.ClearFederationImportMappings(ctx, tx, projectID); err != nil {
+			return err
+		}
 		if err := feddb.ClearFederationProjectIdentityDependencies(ctx, tx, project.UID); err != nil {
 			return mapSQLError(err, nil)
 		}
@@ -1025,7 +1028,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			return err
 		}
 	}
-	if err := feddb.RestoreFederationImportMappings(ctx, tx, projectID); err != nil {
+	if err := feddb.RestoreFederationImportMappings(ctx, tx, append([]int64{projectID}, m.groupProjectIDs...)...); err != nil {
 		return err
 	}
 	if err := pruneFederatedIssues(ctx, tx, m, issueIDs); err != nil {

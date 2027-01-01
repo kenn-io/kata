@@ -3,6 +3,7 @@ package relaytest
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/json/jsontext"
 	"strings"
 	"testing"
@@ -249,9 +250,10 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 
 	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	batch := db.ImportBatchParams{
-		ProjectID: project.ID,
-		Source:    "beads",
-		Actor:     "importer",
+		ProjectID:         project.ID,
+		Source:            "beads",
+		Actor:             "importer",
+		SourceOwnsContent: true,
 		Items: []db.ImportItem{
 			{
 				ExternalID: "bd-1",
@@ -283,6 +285,7 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 			{
 				ExternalID: "bd-purged",
 				Title:      "Task later purged on hub",
+				Body:       "sensitive purged content",
 				Author:     "alice",
 				Status:     "open",
 				CreatedAt:  base.Add(3 * time.Minute),
@@ -325,6 +328,13 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	_, err = store.IssueByUID(ctx, issue1.UID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound)
 
+	// An overlapping import while saved mappings still await replay is refused
+	// instead of duplicating issues.
+	survivingBatch := batch
+	survivingBatch.Items = batch.Items[:2]
+	_, _, err = store.ImportBatch(ctx, survivingBatch)
+	require.ErrorIs(t, err, db.ErrImportValidation)
+
 	hub, err := uid.New()
 	require.NoError(t, err)
 	replayFor := func(issueUID string, baseHLC int64) {
@@ -349,6 +359,9 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	// Replay issue 1 first (without issue 2 yet, so links cannot materialize yet).
 	replayFor(issue1.UID, 300)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	// Still mid-replay (issue 2 and links have not arrived), so overlapping import is still refused.
+	_, _, err = store.ImportBatch(ctx, survivingBatch)
+	require.ErrorIs(t, err, db.ErrImportValidation)
 
 	// A second reset arrives mid-replay before issue 2 has returned.
 	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
@@ -358,9 +371,39 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	replayFor(issue2.UID, 450)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
 
+	// Completing the baseline pull discards any remaining unmatched mappings
+	// (such as bd-purged's body) so purged content does not linger in metadata.
+	hasSavedMappings := func() bool {
+		t.Helper()
+		for row, err := range store.ExportMeta(ctx) {
+			require.NoError(t, err)
+			if strings.HasPrefix(row.Key, db.FederationImportMappingMetadataPrefix+project.UID+".") ||
+				row.Key == db.FederationImportMappingPendingPrefix+project.UID {
+				return true
+			}
+		}
+		return false
+	}
+	require.True(t, hasSavedMappings(), "unmatched purged issue mapping waits until baseline completes")
+	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), project.ID, 500))
+	require.False(t, hasSavedMappings(), "completed baseline must discard purged issue mapping metadata")
+
+	// Assert restored mappings point at the materialized issues, comment, labels, and links.
+	restoredMappings, err := store.ImportMappingsByProjectSource(ctx, project.ID, "beads")
+	require.NoError(t, err)
+	require.Len(t, restoredMappings, 7, "2 issues + 1 comment + 2 labels + 2 links must be restored")
+	replayed1, err := store.IssueByUID(ctx, issue1.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	replayed2, err := store.IssueByUID(ctx, issue2.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	restored1, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "bd-1")
+	require.NoError(t, err)
+	require.Equal(t, replayed1.ID, *restored1.IssueID)
+	restored2, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "bd-2")
+	require.NoError(t, err)
+	require.Equal(t, replayed2.ID, *restored2.IssueID)
+
 	// Repeat Beads import for the two surviving tasks must stay idempotent.
-	survivingBatch := batch
-	survivingBatch.Items = batch.Items[:2]
 	after, _, err := store.ImportBatch(ctx, survivingBatch)
 	require.NoError(t, err)
 	require.Equal(t, 0, after.Created, "re-importing after hub purge must not duplicate issues")
@@ -368,23 +411,283 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	require.Equal(t, 0, after.Comments, "re-importing after hub purge must not duplicate comments")
 	require.Equal(t, 0, after.Links, "re-importing after hub purge must not duplicate links")
 
-	// Saved mapping metadata for the purged issue is cleaned up when the project is purged.
-	hasSavedMappings := func() bool {
-		t.Helper()
-		for row, err := range store.ExportMeta(ctx) {
-			require.NoError(t, err)
-			if strings.HasPrefix(row.Key, db.FederationImportMappingMetadataPrefix+project.UID+".") {
-				return true
-			}
-		}
-		return false
-	}
-	require.True(t, hasSavedMappings(), "unmatched purged issue mapping stays saved until project retirement")
+	// Leaving or purging while a reset is pending also cleans up saved metadata.
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+	require.True(t, hasSavedMappings())
 	_, err = store.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
-	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "member", Force: true})
-	require.NoError(t, err)
-	_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: project.ID, Actor: "member"})
-	require.NoError(t, err)
 	require.False(t, hasSavedMappings())
+
+	runFederationResetRemovedLabelsAndLinks(t, store)
+	runFederationResetCrossProjectLinkMappings(t, store)
+	runFederationResetPendingStatusAndRestore(t, store)
+}
+
+func runFederationResetRemovedLabelsAndLinks(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "beads-removed")
+	require.NoError(t, err)
+	base := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	batch := db.ImportBatchParams{
+		ProjectID:         project.ID,
+		Source:            "beads",
+		Actor:             "importer",
+		SourceOwnsContent: true,
+		Items: []db.ImportItem{
+			{
+				ExternalID: "rm-1",
+				Title:      "Task with removed label and link",
+				Author:     "alice",
+				Status:     "open",
+				CreatedAt:  base,
+				UpdatedAt:  base,
+				Labels:     []string{"drop-me"},
+				Links:      []db.ImportLink{{Type: "blocks", TargetExternalID: "rm-2"}},
+			},
+			{
+				ExternalID: "rm-2",
+				Title:      "Target task",
+				Author:     "alice",
+				Status:     "open",
+				CreatedAt:  base.Add(time.Minute),
+				UpdatedAt:  base.Add(time.Minute),
+			},
+		},
+	}
+	_, events, err := store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 43, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+
+	// Replay only the two issue.created events (label and link were removed on hub).
+	hub, err := uid.New()
+	require.NoError(t, err)
+	hlc := int64(600)
+	for _, ev := range events {
+		if ev.Type != "issue.created" {
+			continue
+		}
+		remote := dbtest.NewRemoteEvent(t, project, ev.IssueUID, ev.Type, ev.Actor, hub, hlc, jsontext.Value(ev.Payload))
+		_, err := store.InsertRemoteEvent(ctx, project.ID, remote)
+		require.NoError(t, err)
+		hlc++
+	}
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), project.ID, 650))
+
+	// Removed label and removed link must NOT have restored mappings.
+	mappings, err := store.ImportMappingsByProjectSource(ctx, project.ID, "beads")
+	require.NoError(t, err)
+	require.Len(t, mappings, 2, "only the two surviving issue mappings should be restored")
+	for _, m := range mappings {
+		require.Equal(t, "issue", m.ObjectType)
+	}
+
+	// Manually recreating the link after replay completes must NOT regain import
+	// ownership; a subsequent Beads import without the link must preserve it.
+	m1, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "rm-1")
+	require.NoError(t, err)
+	m2, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "rm-2")
+	require.NoError(t, err)
+	_, err = store.CreateLink(ctx, db.CreateLinkParams{
+		FromIssueID: *m1.IssueID, ToIssueID: *m2.IssueID, Type: "blocks", Author: "alice",
+	})
+	require.NoError(t, err)
+
+	noLinkBatch := batch
+	noLinkBatch.Items = []db.ImportItem{
+		{ExternalID: "rm-1", Title: "Task with removed label and link", Author: "alice", Status: "open", CreatedAt: base, UpdatedAt: base},
+		batch.Items[1],
+	}
+	_, _, err = store.ImportBatch(ctx, noLinkBatch)
+	require.NoError(t, err)
+	links, err := store.LinksByIssue(ctx, *m1.IssueID)
+	require.NoError(t, err)
+	require.Len(t, links, 1, "manually recreated link must not be deleted by a subsequent import")
+}
+
+func runFederationResetCrossProjectLinkMappings(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	projA, err := store.CreateProject(ctx, "beads-cross-a")
+	require.NoError(t, err)
+	projB, err := store.CreateProject(ctx, "beads-cross-b")
+	require.NoError(t, err)
+
+	issueA, evA, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projA.ID, Title: "A task", Author: "alice"})
+	require.NoError(t, err)
+	issueB, evB, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projB.ID, Title: "B task", Author: "alice"})
+	require.NoError(t, err)
+	link, evLink, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+		FromIssueID: issueA.ID, ToIssueID: issueB.ID, Type: "blocks", Author: "alice",
+	}, db.LinkEventParams{
+		EventType: "issue.linked", EventIssueID: issueA.ID,
+		FromShortID: issueA.ShortID, FromUID: issueA.UID,
+		ToShortID: issueB.ShortID, ToUID: issueB.UID,
+		Actor: "alice",
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "a-1->b-1:blocks", ObjectType: "link",
+		ProjectID: projA.ID, IssueID: &issueA.ID, LinkID: &link.ID,
+	})
+	require.NoError(t, err)
+
+	for i, proj := range []db.Project{projA, projB} {
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: int64(50 + i), HubProjectUID: proj.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+		})
+		require.NoError(t, err)
+	}
+	// Reset both A and B, then replay and complete A BEFORE replaying B.
+	require.NoError(t, store.ResetFederatedProject(ctx, projA.ID, 1, 0))
+	require.NoError(t, store.ResetFederatedProject(ctx, projB.ID, 1, 0))
+
+	hub, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.InsertRemoteEvent(ctx, projA.ID, dbtest.NewRemoteEvent(t, projA, &issueA.UID, evA.Type, evA.Actor, hub, 700, jsontext.Value(evA.Payload)))
+	require.NoError(t, err)
+	linkRemote := dbtest.NewRemoteEvent(t, projA, &issueA.UID, evLink.Type, evLink.Actor, hub, 701, jsontext.Value(evLink.Payload))
+	linkRemote.RelatedIssueUID = &issueB.UID
+	linkRemote.ContentHash, err = db.RemoteEventContentHash(linkRemote)
+	require.NoError(t, err)
+	_, err = store.InsertRemoteEvent(ctx, projA.ID, linkRemote)
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, projA.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), projA.ID, 702))
+
+	// Now replay B: group link reconciliation recreates A->B and restores A's link mapping.
+	_, err = store.InsertRemoteEvent(ctx, projB.ID, dbtest.NewRemoteEvent(t, projB, &issueB.UID, evB.Type, evB.Actor, hub, 703, jsontext.Value(evB.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, projB.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), projB.ID, 704))
+
+	restoredLinkMapping, err := store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
+	require.NoError(t, err)
+	require.NotNil(t, restoredLinkMapping.LinkID)
+}
+
+func runFederationResetPendingStatusAndRestore(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "beads-status-reset")
+	require.NoError(t, err)
+	issue, createdEv, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Synced status task", Author: "alice"})
+	require.NoError(t, err)
+	_, closeEv, _, err := store.CloseIssue(ctx, issue.ID, "done", "alice", "finished", nil)
+	require.NoError(t, err)
+	mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "github:org/repo", ExternalID: "42", ObjectType: "issue",
+		ProjectID: project.ID, IssueID: &issue.ID,
+	})
+	require.NoError(t, err)
+
+	sqlStore := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
+	rawStatus, stamp, pending, locator := "closed", "2026-12-02T12:00:00Z", closeEv.UID, "42"
+	_, err = sqlStore.ExecContext(ctx,
+		`UPDATE import_mappings SET observed_status=$1, observed_status_at=$2, pending_event_uid=$3, remote_locator=$4 WHERE id=$5`,
+		rawStatus, stamp, pending, locator, mapping.ID)
+	require.NoError(t, err)
+
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 60, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+
+	// Snapshot mid-replay records before replay completes to verify ordinary
+	// JSONL restore strips private status observation fields from saved meta.
+	exportAll := func() []db.ImportRecord {
+		t.Helper()
+		var records []db.ImportRecord
+		for rec, err := range store.ExportMeta(ctx) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportProjects(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportIssues(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportComments(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportIssueLabels(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportLinks(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportEvents(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportImportMappings(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		for rec, err := range store.ExportFederationBindings(ctx, db.ExportFilter{}) {
+			require.NoError(t, err)
+			records = append(records, &rec)
+		}
+		return records
+	}
+	midReplayRecords := exportAll()
+
+	// Replay ONLY issue.created (without closeEv), so pending_event_uid references
+	// an event that reset deleted. Restoring must drop stale pending_event_uid so
+	// subsequent JSONL restore does not fail validation.
+	hub, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &issue.UID, createdEv.Type, createdEv.Actor, hub, 800, jsontext.Value(createdEv.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(db.WithFederationBaselineComplete(ctx), project.ID, 801))
+
+	restored, err := store.ImportMappingBySource(ctx, project.ID, "github:org/repo", "issue", "42")
+	require.NoError(t, err)
+	var gotRaw, gotAt, gotPending, gotLocator sql.NullString
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT observed_status, CAST(observed_status_at AS TEXT), pending_event_uid, remote_locator FROM import_mappings WHERE id=$1`,
+		restored.ID).Scan(&gotRaw, &gotAt, &gotPending, &gotLocator))
+	require.False(t, gotPending.Valid, "stale pending_event_uid deleted by reset must be cleared")
+	require.Equal(t, rawStatus, gotRaw.String)
+	require.Equal(t, locator, gotLocator.String)
+
+	// Full export + trusted JSONL restore must succeed (no invalid checkpoint error).
+	postResetRecords := exportAll()
+	require.NoError(t, store.ImportReplay(ctx, postResetRecords, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
+
+	// Ordinary JSONL restore of the mid-replay snapshot must sanitize saved meta
+	// so replaying afterwards does not restore private status observations.
+	require.NoError(t, store.ImportReplay(ctx, midReplayRecords, db.ImportOptions{PreserveIssueSyncBindingEnabled: false}))
+	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &issue.UID, createdEv.Type, createdEv.Actor, hub, 810, jsontext.Value(createdEv.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	sanitized, err := store.ImportMappingBySource(ctx, project.ID, "github:org/repo", "issue", "42")
+	require.NoError(t, err)
+	gotRaw, gotAt, gotPending, gotLocator = sql.NullString{}, sql.NullString{}, sql.NullString{}, sql.NullString{}
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT observed_status, CAST(observed_status_at AS TEXT), pending_event_uid, remote_locator FROM import_mappings WHERE id=$1`,
+		sanitized.ID).Scan(&gotRaw, &gotAt, &gotPending, &gotLocator))
+	require.False(t, gotRaw.Valid)
+	require.False(t, gotAt.Valid)
+	require.False(t, gotPending.Valid)
+	require.False(t, gotLocator.Valid)
 }

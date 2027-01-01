@@ -1259,7 +1259,11 @@ func pullDirectSpoke(
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		return store.AdvanceFederationPullCursor(ctx, binding.ProjectID, body.NextAfterID)
+		cursorCtx := ctx
+		if len(body.Events) < federationPollLimit {
+			cursorCtx = db.WithFederationBaselineComplete(ctx)
+		}
+		return store.AdvanceFederationPullCursor(cursorCtx, binding.ProjectID, body.NextAfterID)
 	}); err != nil {
 		return recordPullError(err)
 	}
