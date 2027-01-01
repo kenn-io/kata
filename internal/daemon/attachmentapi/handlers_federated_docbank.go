@@ -149,8 +149,9 @@ func registerFederatedDocbankHandlers(h huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		fencedCtx := db.WithAdditionalTransactionFence(ctx, authorization.TransactionFence)
-		if fence := httpd.FederatedDocbankLinkTransactionFence(cfg, fed); fence != nil {
-			fencedCtx = db.WithAdditionalTransactionFence(fencedCtx, fence)
+		fencedCtx, err = httpd.AuthorizeFederatedDocbankLink(fencedCtx, cfg, fed)
+		if err != nil {
+			return nil, err
 		}
 		if _, err := docbankServiceIssue(fencedCtx, cfg, project, issue.UID, principal); err != nil {
 			return nil, err

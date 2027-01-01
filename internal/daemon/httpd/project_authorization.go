@@ -641,8 +641,11 @@ func AuthorizeActorAllProjects(ctx context.Context, store db.Storage, actor stri
 // request may resolve files from the daemon's Docbank vault. The enrollment
 // actor, any forwarded X-Kata-Project-Scope limit, and any embedding host's
 // FederationAccessController must approve every non-system project (active or
-// archived) on this daemon before contacting Docbank. The returned context
-// carries the pre-I/O transaction fences for additional host-checked projects.
+// archived) on this daemon outside any database transaction. The returned
+// context carries a transaction fence that rechecks native visibility and the
+// approved project set under the project-access lock before running the
+// collected host transaction fences—never calling AuthorizeFederation while a
+// transaction is open.
 func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed FederationPrincipal) (context.Context, error) {
 	if err := AuthorizeActorAllProjects(ctx, cfg.DB, fed.Actor); err != nil {
 		return ctx, err
@@ -651,88 +654,76 @@ func AuthorizeFederatedDocbankLink(ctx context.Context, cfg Config, fed Federati
 		return ctx, nil
 	}
 	decision, _ := ctx.Value(ProjectAccessContextKey{}).(*ProjectAccessDecision)
-	if (decision == nil || decision.FixedUIDs == nil) && cfg.HostFederationAccess == nil {
-		return ctx, nil
-	}
-	projects, err := cfg.DB.ListProjectsIncludingArchived(db.WithAuthorizedProjects(ctx, nil))
-	if err != nil {
-		return ctx, InternalAPIError(err)
-	}
-	if decision != nil && decision.FixedUIDs != nil {
-		for _, project := range projects {
-			if !slices.Contains(decision.FixedUIDs, project.UID) {
-				return ctx, DocbankLinkForbiddenError()
+	var (
+		approved  map[string]db.Project
+		peerFence db.TransactionFence
+	)
+	if (decision != nil && decision.FixedUIDs != nil) || cfg.HostFederationAccess != nil {
+		projects, err := cfg.DB.ListProjectsIncludingArchived(db.WithAuthorizedProjects(ctx, nil))
+		if err != nil {
+			return ctx, InternalAPIError(err)
+		}
+		if decision != nil && decision.FixedUIDs != nil {
+			for _, project := range projects {
+				if !slices.Contains(decision.FixedUIDs, project.UID) {
+					return ctx, DocbankLinkForbiddenError()
+				}
+			}
+		}
+		if cfg.HostFederationAccess != nil {
+			approved = make(map[string]db.Project, len(projects))
+			for _, project := range projects {
+				if project.UID == fed.request.Project.UID {
+					continue
+				}
+				peerCtx := ctx
+				if authorized, restricted := db.AuthorizedProjects(ctx); restricted {
+					peerCtx = db.WithAuthorizedProjects(ctx, append(slices.Clone(authorized), project.UID))
+				}
+				peerReq := fed.request
+				peerReq.Project = project
+				hostDecision, accessErr := cfg.HostFederationAccess.AuthorizeFederation(peerCtx, peerReq)
+				if errors.Is(accessErr, ErrHostAccessDenied) {
+					return ctx, FederationCredentialDenied()
+				}
+				if errors.Is(accessErr, ErrHostFederationAdmissionLimited) {
+					return ctx, api.NewError(http.StatusTooManyRequests,
+						"admission_limited", "federation request admission is full", "", nil)
+				}
+				if api.IsRequestCanceled(ctx, accessErr) {
+					return ctx, api.NewRequestCanceledError(ctx)
+				}
+				if accessErr != nil {
+					return ctx, api.NewError(http.StatusServiceUnavailable,
+						"access_unavailable", "federation credential authorization is unavailable", "", nil)
+				}
+				if peerReq.Operation.Mutation && hostDecision.TransactionFence == nil {
+					return ctx, api.NewError(http.StatusServiceUnavailable,
+						"access_unavailable", "federation transaction access decision unavailable", "", nil)
+				}
+				approved[project.UID] = project
+				peerFence = composeFederationTransactionFences(peerFence, sanitizeFederationTransactionFence(hostDecision.TransactionFence))
 			}
 		}
 	}
-	if cfg.HostFederationAccess == nil {
-		return ctx, nil
-	}
-	var peerFence db.TransactionFence
-	for _, project := range projects {
-		if project.UID == fed.request.Project.UID {
-			continue
-		}
-		peerCtx := ctx
-		if authorized, restricted := db.AuthorizedProjects(ctx); restricted {
-			peerCtx = db.WithAuthorizedProjects(ctx, append(slices.Clone(authorized), project.UID))
-		}
-		peerReq := fed.request
-		peerReq.Project = project
-		hostDecision, accessErr := cfg.HostFederationAccess.AuthorizeFederation(peerCtx, peerReq)
-		if errors.Is(accessErr, ErrHostAccessDenied) {
-			return ctx, FederationCredentialDenied()
-		}
-		if errors.Is(accessErr, ErrHostFederationAdmissionLimited) {
-			return ctx, api.NewError(http.StatusTooManyRequests,
-				"admission_limited", "federation request admission is full", "", nil)
-		}
-		if api.IsRequestCanceled(ctx, accessErr) {
-			return ctx, api.NewRequestCanceledError(ctx)
-		}
-		if accessErr != nil {
-			return ctx, api.NewError(http.StatusServiceUnavailable,
-				"access_unavailable", "federation credential authorization is unavailable", "", nil)
-		}
-		if peerReq.Operation.Mutation && hostDecision.TransactionFence == nil {
-			return ctx, api.NewError(http.StatusServiceUnavailable,
-				"access_unavailable", "federation transaction access decision unavailable", "", nil)
-		}
-		peerFence = composeFederationTransactionFences(peerFence, sanitizeFederationTransactionFence(hostDecision.TransactionFence))
-	}
-	if peerFence != nil {
-		ctx = db.WithAdditionalTransactionFence(ctx, peerFence)
-	}
-	return ctx, nil
-}
-
-// FederatedDocbankLinkTransactionFence returns a transaction fence that
-// rechecks under the project-access lock that actor still has access to every
-// non-system project on this daemon, that any forwarded X-Kata-Project-Scope
-// still covers every project, and that any embedding host's
-// FederationAccessController approves every project inside the transaction.
-func FederatedDocbankLinkTransactionFence(cfg Config, fed FederationPrincipal) db.TransactionFence {
-	if cfg.DB == nil {
-		return nil
-	}
-	return func(fenceCtx context.Context, tx db.Transaction) error {
+	linkFence := func(fenceCtx context.Context, tx db.Transaction) error {
 		if err := cfg.DB.AllProjectsAccessTransactionFence(fed.Actor)(fenceCtx, tx); err != nil {
 			if errors.Is(err, db.ErrNotFound) {
 				return DocbankLinkForbiddenError()
 			}
 			return err
 		}
-		decision, _ := fenceCtx.Value(ProjectAccessContextKey{}).(*ProjectAccessDecision)
-		if (decision == nil || decision.FixedUIDs == nil) && cfg.HostFederationAccess == nil {
+		liveDecision, _ := fenceCtx.Value(ProjectAccessContextKey{}).(*ProjectAccessDecision)
+		if (liveDecision == nil || liveDecision.FixedUIDs == nil) && cfg.HostFederationAccess == nil {
 			return nil
 		}
-		projects, err := cfg.DB.ListProjectsIncludingArchivedTx(db.WithAuthorizedProjects(fenceCtx, nil), tx)
+		liveProjects, err := cfg.DB.ListProjectsIncludingArchivedTx(db.WithAuthorizedProjects(fenceCtx, nil), tx)
 		if err != nil {
 			return err
 		}
-		if decision != nil && decision.FixedUIDs != nil {
-			for _, project := range projects {
-				if !slices.Contains(decision.FixedUIDs, project.UID) {
+		if liveDecision != nil && liveDecision.FixedUIDs != nil {
+			for _, project := range liveProjects {
+				if !slices.Contains(liveDecision.FixedUIDs, project.UID) {
 					return DocbankLinkForbiddenError()
 				}
 			}
@@ -740,19 +731,29 @@ func FederatedDocbankLinkTransactionFence(cfg Config, fed FederationPrincipal) d
 		if cfg.HostFederationAccess == nil {
 			return nil
 		}
-		for _, project := range projects {
+		for _, project := range liveProjects {
 			if project.UID == fed.request.Project.UID {
 				continue
 			}
-			peerReq := fed.request
-			peerReq.Project = project
-			if _, err := authorizeFederationPeerHost(fenceCtx, cfg, tx, peerReq); err != nil {
-				if errors.Is(err, ErrHostFederationAdmissionLimited) {
-					return errors.Join(ErrHostFederationAccessUnavailable, err)
-				}
-				return err
+			prev, ok := approved[project.UID]
+			if !ok || !sameProjectForHostAuth(prev, project) {
+				return ErrHostAccessDenied
 			}
+		}
+		if peerFence != nil {
+			return peerFence(fenceCtx, tx)
 		}
 		return nil
 	}
+	return db.WithAdditionalTransactionFence(ctx, linkFence), nil
+}
+
+func sameProjectForHostAuth(a, b db.Project) bool {
+	return a.ID == b.ID &&
+		a.UID == b.UID &&
+		a.Name == b.Name &&
+		a.Revision == b.Revision &&
+		string(a.Metadata) == string(b.Metadata) &&
+		(a.DeletedAt == nil) == (b.DeletedAt == nil) &&
+		(a.DeletedAt == nil || a.DeletedAt.Equal(*b.DeletedAt))
 }
