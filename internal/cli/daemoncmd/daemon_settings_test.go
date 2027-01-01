@@ -64,10 +64,20 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.Equal(t, zone, cfg.Timezone)
 	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "24h", Retain: "3"}, cfg.Backup)
 
-	// Changing interval while keeping the same folder succeeds even if the
-	// storage subdirectory was not created at startup (for example, a drive
-	// connected after startup).
+	// Once a backup folder is established, removing its storage subdirectory
+	// (such as unmounting a drive over a writable mount point) causes saving an
+	// interval change for the same folder to refuse instead of recreating it.
+	prepared := true
+	settings.backupPrepared = func() bool { return prepared }
 	require.NoError(t, os.Remove(filepath.Join(folder, "0123456789ab")))
+	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "6h", Keep: &keep}})
+	require.Error(t, err)
+	_, statErr := os.Stat(filepath.Join(folder, "0123456789ab"))
+	require.True(t, os.IsNotExist(statErr), "must not recreate an established storage subdirectory when keeping the same folder")
+
+	// When the folder was not yet established at startup (e.g. a drive
+	// connected later), saving an interval change creates the subdirectory.
+	prepared = false
 	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "6h", Keep: &keep}})
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(folder, "0123456789ab"))

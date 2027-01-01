@@ -349,6 +349,9 @@ func TestScheduleStartsWhenBackupDirUnavailableAndRecovers(t *testing.T) {
 	path := receive(t, exports)
 	_, err = os.Stat(path)
 	require.NoError(t, err)
+	// Wait until the worker finishes retention and arms the next interval
+	// before unmounting the drive, so the rename cannot race os.ReadDir.
+	receive(t, clock.armed)
 
 	// Simulate unmounting the drive, leaving an empty writable mount point.
 	// The established storage subdirectory must not be silently recreated on
@@ -356,15 +359,24 @@ func TestScheduleStartsWhenBackupDirUnavailableAndRecovers(t *testing.T) {
 	drive := filepath.Join(root, "drive-offline")
 	require.NoError(t, os.Rename(mount, drive))
 	require.NoError(t, os.MkdirAll(mount, 0o700))
-	clock.advance(t, time.Hour)
+	clock.mu.Lock()
+	clock.now = clock.now.Add(time.Hour)
+	now := clock.now
+	clock.mu.Unlock()
+	clock.tick <- now
 	require.ErrorContains(t, receive(t, reported), "backup directory:")
 	_, err = os.Stat(filepath.Join(mount, "012345abcdef"))
 	require.True(t, os.IsNotExist(err), "must not recreate storage subdirectory on an unmounted mount point")
 
 	// Remount the drive and confirm backups resume.
+	receive(t, clock.armed)
 	require.NoError(t, os.Remove(mount))
 	require.NoError(t, os.Rename(drive, mount))
-	clock.advance(t, time.Hour)
+	clock.mu.Lock()
+	clock.now = clock.now.Add(time.Hour)
+	now = clock.now
+	clock.mu.Unlock()
+	clock.tick <- now
 	resumed := receive(t, exports)
 	_, err = os.Stat(resumed)
 	require.NoError(t, err)
