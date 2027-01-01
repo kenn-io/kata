@@ -548,10 +548,7 @@ func pushDirectSpoke(
 		if holds.baseline {
 			return recordFederationSyncError(ctx, store, binding.ProjectID, ErrFederationPushQuarantined)
 		}
-		if holds.active() {
-			flight.deliverOutOfOrder()
-		}
-		heldErr := ErrFederationPushQuarantined
+		var heldErr error
 		splitRequests := 0
 	pushLoop:
 		for {
@@ -579,13 +576,15 @@ func pushDirectSpoke(
 				continue pushLoop
 			}
 			scannedThrough := pending[len(pending)-1].ID
-			if holds.active() {
-				// An adoption baseline is one unit that replaces the project's
-				// history on the hub. It waits until nothing is held.
-				if hasFederationSnapshot(pending) {
-					break
-				}
+			// An adoption baseline is one unit that replaces the project's
+			// history on the hub. It waits until nothing is held here.
+			if !hasFederationSnapshot(pending) {
 				pending = holds.sendable(pending)
+			} else if holds.active() {
+				break
+			}
+			if holds.active() {
+				flight.deliverOutOfOrder()
 			}
 			// parts is the rest of a refused batch, divided by task.
 			var parts []pushPart
@@ -683,6 +682,11 @@ func pushDirectSpoke(
 					}
 					if statusErr != nil && isPoisonedFederationPushError(err) {
 						aboutContent := isFederationContentRefusal(statusErr.Body) && !hasFederationSnapshot(batch)
+						// A project that cannot hold more has no use for
+						// finding out which other task the hub refuses.
+						if (aboutContent || !holds.projectWide) && holds.rows >= maxActiveFederationPushQuarantines {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, errFederationPushHoldLimit())
+						}
 						if aboutContent {
 							if groups := groupFederationPushEvents(batch); len(groups) > 1 {
 								flight.deliverOutOfOrder()
@@ -692,9 +696,6 @@ func pushDirectSpoke(
 							}
 						}
 						if aboutContent || !holds.projectWide {
-							if holds.rows >= maxActiveFederationPushQuarantines {
-								return recordFederationSyncError(ctx, store, binding.ProjectID, errFederationPushHoldLimit())
-							}
 							if qErr := recordFederationPushQuarantine(ctx, store, binding.ProjectID, batch, err); qErr != nil {
 								return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(err, qErr))
 							}
@@ -852,6 +853,9 @@ func pushDirectSpoke(
 			waiting = append(waiting, federationPartialRefusalError(hubProjectID, refusedEvents))
 		}
 		if holds.active() {
+			if heldErr == nil {
+				heldErr = holds.err()
+			}
 			waiting = append(waiting, heldErr)
 		}
 		if len(waiting) > 0 {

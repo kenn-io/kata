@@ -360,6 +360,9 @@ func TestSyncFederationSplitLimits(t *testing.T) {
 		require.ErrorIs(t, f.sync(t), ErrFederationPushQuarantined)
 		require.LessOrEqual(t, f.ingests.Load()-sent, int64(maxFederationPushSplitRequests+1))
 	}
+	sent := f.ingests.Load()
+	require.ErrorIs(t, f.sync(t), ErrFederationPushQuarantined)
+	require.EqualValues(t, 1, f.ingests.Load()-sent, "a full project does not look for more refused tasks")
 	rows := f.quarantines(t)
 	require.Len(t, rows, maxActiveFederationPushQuarantines)
 	require.Len(t, f.pending(t), maxActiveFederationPushQuarantines+2, "nothing is dropped at the limit")
@@ -401,6 +404,96 @@ func TestSyncFederationProjectWideRefusalIsNotSplit(t *testing.T) {
 			require.Empty(t, f.pending(t))
 		})
 	}
+}
+
+// A task can move to another shared project while its change is held in the
+// first one. The move carries the held change, so it waits too, and so does
+// everything that later happens to the task. The rest of the project goes on.
+func TestSyncFederationMoveWaitsForHoldInSourceProject(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "source", "destination")
+	spoke := newMoveDeliverySpoke(t, hub, projects)
+	create := func(project int, title string) db.Issue {
+		t.Helper()
+		issue, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.projects[project].ID, Title: title, Author: "worker"})
+		require.NoError(t, err)
+		return issue
+	}
+	comment := func(issue db.Issue, body string) {
+		t.Helper()
+		_, _, err := spoke.env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: body})
+		require.NoError(t, err)
+	}
+	onHub := func(issue db.Issue) (db.Issue, bool) {
+		t.Helper()
+		found, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		if errors.Is(err, db.ErrNotFound) {
+			return db.Issue{}, false
+		}
+		require.NoError(t, err)
+		return found, true
+	}
+	task := create(0, "moves while held")
+	require.NoError(t, spoke.sync(t, 0))
+	hubTask, _ := onHub(task)
+	_, _, err := hub.DB.CreateExternalRootBinding(ctx, db.CreateExternalRootBindingParams{
+		ProjectID: projects[0].ID, IssueID: hubTask.ID, ConnectorInstance: "example", ExternalRootKey: "root",
+		ExternalAccountKey: "account", Actor: "worker", ReceiveCommentsAfter: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	title := "refused title"
+	_, _, _, err = spoke.env.DB.EditIssue(ctx, db.EditIssueParams{IssueID: task.ID, Title: &title, Actor: "worker"})
+	require.NoError(t, err)
+	comment(task, "held comment")
+	require.ErrorIs(t, spoke.sync(t, 0), ErrFederationPushQuarantined)
+
+	task, err = spoke.env.DB.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	task = spoke.move(t, task, 0, 1)
+	comment(task, "after the move")
+	other := create(1, "unrelated")
+	err = spoke.sync(t, 1)
+	require.ErrorIs(t, err, ErrFederationPushQuarantined)
+	require.ErrorContains(t, err, "another project")
+	_, arrived := onHub(other)
+	require.True(t, arrived)
+	current, _ := onHub(task)
+	require.Equal(t, projects[0].ID, current.ProjectID)
+	comments, err := hub.DB.CommentsByIssue(ctx, current.ID)
+	require.NoError(t, err)
+	require.Empty(t, comments)
+	rows, err := spoke.env.DB.ActiveFederationQuarantinesByProject(ctx, spoke.projects[1].ID)
+	require.NoError(t, err)
+	require.Empty(t, rows, "the source project's quarantine is the one to resolve")
+
+	// A project that holds nothing itself is not reported as quarantined.
+	source := create(0, "source goes on")
+	require.ErrorIs(t, spoke.sync(t, 0), ErrFederationPushQuarantined)
+	_, arrived = onHub(source)
+	require.True(t, arrived)
+}
+
+// The destination can refuse a move that needs an earlier change from the
+// source. That change must still go out, or neither side can continue.
+func TestSyncFederationHoldElsewhereSparesEarlierChanges(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "source", "destination")
+	spoke := newMoveDeliverySpoke(t, hub, projects)
+	task, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.projects[0].ID, Title: "task", Author: "worker"})
+	require.NoError(t, err)
+	task = spoke.move(t, task, 0, 1)
+	destination := spoke.projects[1].ID
+	pending, err := spoke.env.DB.PendingFederationPushEvents(ctx, destination, spoke.env.DB.InstanceUID(), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	_, err = spoke.env.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
+		ProjectID: destination, Direction: db.FederationQuarantineDirectionPush, FirstEventID: pending[0].ID, LastEventID: pending[0].ID,
+		EventUIDs: []string{pending[0].UID}, Error: "refused", CreatedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+	_, err = hub.DB.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 }
 
 func TestFederationPushSubjects(t *testing.T) {

@@ -340,6 +340,17 @@ func (d *Store) ActiveFederationQuarantinesByProject(ctx context.Context, projec
 	return scanFederationQuarantines(rows)
 }
 
+// ActiveFederationPushQuarantines returns the unresolved push quarantines of
+// every project.
+func (d *Store) ActiveFederationPushQuarantines(ctx context.Context) ([]db.FederationQuarantine, error) {
+	rows, err := d.QueryContext(ctx, federationQuarantineSelect+` WHERE direction = 'push' AND skipped_at IS NULL ORDER BY id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list active federation push quarantines: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanFederationQuarantines(rows)
+}
+
 // CountActiveFederationEnrollments returns the number of non-revoked
 // federation_enrollments rows visible to projectID: project-specific
 // enrollments (project_id = projectID) plus globally-scoped ones (project_id

@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/lazyre"
 )
 
@@ -187,6 +188,12 @@ func (p pushPart) events(pending []db.Event) []db.Event {
 type pushHolds struct {
 	rows     int
 	subjects map[string]bool
+	// elsewhere names the issues that another project's quarantine holds, each
+	// with the first event it holds there. Only later events wait for it. An
+	// earlier one can be what the other project's refused move still needs.
+	elsewhere map[string]int64
+	// waitsElsewhere reports that an event of this project waits for one.
+	waitsElsewhere bool
 	// projectWide reports a quarantine for a refusal that was not about one
 	// task. A second one would say nothing new.
 	projectWide bool
@@ -194,17 +201,20 @@ type pushHolds struct {
 	baseline bool
 }
 
-// loadFederationPushHolds reads the active push quarantines and releases those
-// whose cause is known to be gone. A quarantine from an older version can list
-// a whole batch; its events and their tasks are held in the same way.
+// loadFederationPushHolds reads the active push quarantines and releases the
+// project's own ones whose cause is known to be gone. A quarantine from an older
+// version can list a whole batch; its events and their tasks are held in the
+// same way.
 func loadFederationPushHolds(ctx context.Context, store db.Storage, binding db.FederationBinding) (*pushHolds, error) {
-	holds := &pushHolds{subjects: map[string]bool{}}
-	rows, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+	holds := &pushHolds{subjects: map[string]bool{}, elsewhere: map[string]int64{}}
+	rows, err := store.ActiveFederationPushQuarantines(ctx)
 	if err != nil {
 		return nil, err
 	}
+	others := map[int64][]db.FederationQuarantine{}
 	for _, q := range rows {
-		if q.Direction != db.FederationQuarantineDirectionPush {
+		if q.ProjectID != binding.ProjectID {
+			others[q.ProjectID] = append(others[q.ProjectID], q)
 			continue
 		}
 		events, err := store.EventsByUIDs(ctx, binding.ProjectID, q.EventUIDs)
@@ -225,10 +235,76 @@ func loadFederationPushHolds(ctx context.Context, store db.Storage, binding db.F
 		}
 		holds.add(events, q.Error)
 	}
+	for projectID, quarantines := range others {
+		if err := holds.addElsewhere(ctx, store, binding, projectID, quarantines); err != nil {
+			return nil, err
+		}
+	}
 	return holds, nil
 }
 
-func (h *pushHolds) active() bool { return h.rows > 0 }
+// addElsewhere records the issues that another project's quarantines hold. An
+// issue can move here while its change is held there, and the move carries that
+// change.
+func (h *pushHolds) addElsewhere(ctx context.Context, store db.Storage, binding db.FederationBinding, projectID int64, quarantines []db.FederationQuarantine) error {
+	other, err := store.FederationBindingByProject(ctx, projectID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	otherHub, otherErr := httpurl.CanonicalHTTPBaseURL(other.HubURL)
+	hub, hubErr := httpurl.CanonicalHTTPBaseURL(binding.HubURL)
+	if !other.IsDirectSpoke() || otherErr != nil || hubErr != nil || otherHub != hub {
+		return nil
+	}
+	there := &pushHolds{subjects: map[string]bool{}}
+	hold := func(events []db.Event) {
+		for _, ev := range events {
+			subject, joined := federationPushSubjects(ev)
+			for _, name := range append(joined, subject) {
+				if name == federationCronSubject || name == federationProjectSubject {
+					continue
+				}
+				if first := h.elsewhere[name]; first == 0 || ev.ID < first {
+					h.elsewhere[name] = ev.ID
+				}
+			}
+		}
+	}
+	for _, q := range quarantines {
+		events, err := store.EventsByUIDs(ctx, projectID, q.EventUIDs)
+		if errors.Is(err, db.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		there.add(events, q.Error)
+		hold(events)
+	}
+	// Tasks that wait behind the quarantine are held there too.
+	for after := other.PushCursorEventID; ; {
+		pending, err := store.PendingFederationPushEvents(ctx, projectID, store.InstanceUID(), after, federationPushPageLimit)
+		if err != nil || len(pending) == 0 {
+			return err
+		}
+		hold(withoutPushEvents(pending, pushEventUIDs(there.sendable(pending))))
+		after = pending[len(pending)-1].ID
+	}
+}
+
+// active reports that something of this project waits for a quarantine.
+func (h *pushHolds) active() bool { return h.rows > 0 || h.waitsElsewhere }
+
+func (h *pushHolds) err() error {
+	if h.rows == 0 {
+		return fmt.Errorf("%w: a task that moved here waits for a quarantine in another project; see kata federation quarantine list",
+			ErrFederationPushQuarantined)
+	}
+	return ErrFederationPushQuarantined
+}
 
 func (h *pushHolds) add(events []db.Event, refusal string) {
 	h.rows++
@@ -246,11 +322,26 @@ func (h *pushHolds) add(events []db.Event, refusal string) {
 // sendable returns the events no quarantine holds. An event that joins a held
 // task to another one holds that one too, here and on later pages.
 func (h *pushHolds) sendable(events []db.Event) []db.Event {
-	if !h.active() {
+	if h.rows == 0 && len(h.elsewhere) == 0 {
 		return events
 	}
 	held := map[string]bool{}
-	for _, group := range groupFederationPushEvents(events) {
+	for _, ev := range events {
+		subject, joined := federationPushSubjects(ev)
+		subjects := append(joined, subject)
+		waits := func(name string) bool { first := h.elsewhere[name]; return first != 0 && first < ev.ID }
+		if !slices.ContainsFunc(subjects, waits) {
+			continue
+		}
+		h.waitsElsewhere = true
+		held[ev.UID] = true
+		for _, name := range subjects {
+			if !waits(name) {
+				h.subjects[name] = true
+			}
+		}
+	}
+	for _, group := range groupFederationPushEvents(withoutPushEvents(events, held)) {
 		if !slices.ContainsFunc(group.subjects, func(subject string) bool { return h.subjects[subject] }) {
 			continue
 		}

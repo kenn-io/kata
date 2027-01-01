@@ -468,6 +468,10 @@ cron controls, and the recurring tasks Kata creates form one group. Links inside
 tasks, because a hub accepts a link whose other end is missing. Refusals about the whole project, and
 adoption baselines, are never divided.
 
+A quarantine also holds its issue in the other projects that the spoke shares with the same hub,
+because a move carries the held change. Only events after the held one wait there: an earlier edit
+can be what a refused move still needs.
+
 The spoke acknowledges accepted events one by one, and the push cursor passes only the resolved
 prefix. Every guard that protects unsent work therefore still sees the held events.
  Retry resolves the stop marker without advancing a cursor or

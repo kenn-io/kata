@@ -3031,6 +3031,9 @@ active:
 
 - Later changes to the same task wait on the spoke. So do changes to tasks tied
   to it by a new link or by a comment that replies across tasks.
+- If you move the task to another project that you share with the same hub, the
+  move and the task's later changes wait too. The rest of that project syncs.
+  Resolve the quarantine in the project where it is listed.
 - All cron changes of a project wait together: definitions, runs, pauses, and
   the recurring tasks Kata creates.
 - `kata next --claim` and changes to native recurring jobs are refused, because
@@ -3046,6 +3049,10 @@ skip one. Nothing is lost, and `kata federation status` shows the reason.
 Some refusals are about the whole project, such as a missing cron grant. The
 spoke then quarantines the whole batch, and its tasks wait. A refused adoption
 baseline stops the project's push.
+
+A quarantine that an older version recorded can list a whole batch, with good
+changes in it. Retry it once before you skip anything. Kata then sends the good
+changes and holds only the refused task.
 
 Inspect the held changes and the error before choosing what to do:
 
@@ -3086,13 +3093,19 @@ issues, and then the spoke operator retries the quarantine.
 
 While two computers are apart, one can make A the parent of B and the other B
 the parent of A. The hub then refuses the spoke's link with `parent cycle` and
-both tasks wait. Remove the link on the spoke and retry. Kata sends the link and
-its removal together, and the hub accepts them:
+both tasks wait. Until you remove the link on the spoke, new hub work doesn't
+reach that project on the spoke either. Skipping alone doesn't fix that. Remove
+the link, then retry:
 
 ```sh
 kata edit <child> --remove-parent <parent>
 kata federation quarantine retry <id> --confirm "RETRY FEDERATION BATCH <id>"
 ```
+
+The hub accepts the link and its removal when they arrive in one batch. If much
+other work lies between them, they can go in separate batches, and the hub
+refuses the link again. Look at the new quarantine before you skip it: it can
+list other changes to these tasks.
 
 ### Other validation quarantines
 
@@ -3196,9 +3209,15 @@ kata federation quarantine skip <id> \
 
 On a direct spoke, skipping gives up exactly the changes that the quarantine
 lists. Other changes that waited behind it are sent in the next sync, and an
-earlier change that still waits stays pending. Skipping does not delete local
-events, and it does not make skipped work appear on the hub. The last successful
-sync time does not change.
+earlier change that still waits stays pending. Check the whole list first. The
+quarantine for cron changes, for example, can include comments on the recurring
+tasks, and a skip gives those up too. Skipping does not delete local events, and
+it does not make skipped work appear on the hub. The last successful sync time
+does not change.
+
+If you moved the task to another shared project, fix the cause and retry instead
+of skipping. When you skip a comment edit, the hub then refuses the move with
+`move snapshot comment edit has not arrived`, and that project's push stops.
 
 ### Withheld creations after a root checkpoint
 
