@@ -180,9 +180,12 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 	issue.Owner = cloneStringPtr(in.Owner)
 	setFoldAssignmentExpiry(&issue, in.AssignmentExpiresOn)
 	issue.Priority = cloneInt64Ptr(in.Priority)
+	wasClosed := issue.Status == "closed"
 	setFoldStatus(&issue, in.Status, e, false)
 	if e.Type == "issue.snapshot" && in.Status == "closed" {
-		issue.baselineCloseUID = in.EffectiveCloseUID
+		if in.EffectiveCloseUID != "" || !wasClosed {
+			issue.baselineCloseUID = in.EffectiveCloseUID
+		}
 	} else if in.Status != "closed" {
 		issue.baselineCloseUID = BaselineNoEffectiveClose
 	}
