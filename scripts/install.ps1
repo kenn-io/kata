@@ -249,7 +249,7 @@ function Install-kata {
         }
         $first = Get-Command 'kata' -CommandType Application, ExternalScript -ErrorAction Ignore | Select-Object -First 1
         if ($first -and [IO.Path]::GetFullPath($first.Path) -ine [IO.Path]::GetFullPath($destination)) {
-            Write-WarningMessage "Warning: $($first.Path) is earlier in PATH and will run instead of $destination."
+            Write-WarningMessage "Warning: PATH finds kata at $($first.Path). The install path is $destination."
         }
         Write-Info 'Check the install:'
         Write-Info '  kata version'

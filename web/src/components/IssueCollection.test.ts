@@ -953,14 +953,15 @@ describe('IssueCollection', () => {
     expect(container.querySelector('.group-title')).toBeNull()
   })
 
-  it('renders the projected deadline date in the due column and accessible text', () => {
+  it('renders the projected deadline date in the due column and accessible text', async () => {
     const issue = task({
       title: 'Timed deadline',
       metadata: { deadline_on: '2026-09-01T00:30:00Z' },
       deadline_on_date: '2026-08-31',
     })
-    const { container } = render(IssueCollection, {
+    const { container, rerender } = render(IssueCollection, {
       props: {
+        now: new Date(2026, 11, 31).getTime(),
         currentView: viewWithIssues([issue]),
         selectedIssueUID: null,
         loading: false,
@@ -970,6 +971,10 @@ describe('IssueCollection', () => {
 
     expect(container.querySelector('.cell-due')?.textContent?.trim()).toBe('Aug 31')
     expect(screen.getByRole('button', { name: /Due Aug 31/ })).toBeTruthy()
+
+    await rerender({ now: new Date(2027, 0, 1).getTime() })
+    expect(container.querySelector('.cell-due')?.textContent?.trim()).toBe("Aug 31 '26")
+    expect(screen.getByRole('button', { name: /Due Aug 31 '26/ })).toBeTruthy()
   })
 
   it('shows needs-review once, as the Review badge, not also as a label', () => {
