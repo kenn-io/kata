@@ -230,9 +230,8 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 
 			var rootURL string
 			if tt.offline {
-				root := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-				rootURL = root.URL
-				root.Close()
+				// Hold the port while dropping requests so another server cannot reuse it.
+				rootURL = daemontest.FastFailClaimHubURL(t)
 			} else {
 				root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					api.WriteEnvelope(w, tt.rootStatus, tt.rootCode, "root rejected claim status")
