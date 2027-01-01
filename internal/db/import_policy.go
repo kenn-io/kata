@@ -576,13 +576,11 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 	if !equalImportOptionalInt64(existing.Priority, item.Priority) {
 		payload["priority"], payload["old_priority"] = optionalInt64Value(item.Priority), optionalInt64Value(existing.Priority)
 	}
-	if item.Status != existing.Status {
+	closedReasonChanged := !equalImportOptionalString(existing.ClosedReason, item.ClosedReason)
+	closedAtChanged := !equalImportOptionalTime(existing.ClosedAt, item.ClosedAt)
+	if item.Status != existing.Status || closedReasonChanged || closedAtChanged {
 		payload["status"] = item.Status
-	}
-	if !equalImportOptionalString(existing.ClosedReason, item.ClosedReason) {
 		payload["closed_reason"] = optionalStringValue(item.ClosedReason)
-	}
-	if !equalImportOptionalTime(existing.ClosedAt, item.ClosedAt) {
 		payload["closed_at"] = optionalFormattedTime(item.ClosedAt)
 	}
 	if (item.ClearAssignmentExpiry || item.Status == "closed") && existing.AssignmentExpiresOn != nil {

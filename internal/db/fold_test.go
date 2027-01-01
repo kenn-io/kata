@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -624,4 +625,82 @@ func TestMarshalIssueMetadataUpdatePayload_MarksChecklistMerge(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"diff":{"checklist":{"from":null,"to":[],"merge":"item_id"},"custom":{"from":null,"to":[]}},
 		"revision_new":2,"updated_at":"2026-05-23T12:00:00.000Z"}`, string(got))
+}
+
+func TestFoldDropsCloseFieldsWhenIssueEndsUpOpen(t *testing.T) {
+	t.Run("legacy import update without status after reopen", func(t *testing.T) {
+		got := FoldEvents([]FoldEvent{
+			testEvent("issue.created", 1, `{"uid":"issue-1","title":"Task","status":"open"}`),
+			testEvent("issue.closed", 2, `{"reason":"wontfix","closed_at":"2026-05-23T12:00:02.000Z"}`),
+			testEvent("issue.reopened", 3, `{}`),
+			testEvent("issue.updated", 4, `{"closed_reason":"done","closed_at":"2026-05-23T12:00:04.000Z"}`),
+		}).Issues["issue-1"]
+		require.Equal(t, "open", got.Status)
+		require.Nil(t, got.ClosedReason)
+		require.Nil(t, got.ClosedAt)
+	})
+
+	t.Run("update to open without nulling close fields", func(t *testing.T) {
+		got := FoldEvents([]FoldEvent{
+			testEvent("issue.created", 1, `{"uid":"issue-1","title":"Task","status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:00:01.000Z"}`),
+			testEvent("issue.updated", 2, `{"status":"open"}`),
+		}).Issues["issue-1"]
+		require.Equal(t, "open", got.Status)
+		require.Nil(t, got.ClosedReason)
+		require.Nil(t, got.ClosedAt)
+	})
+
+	t.Run("snapshot and restated open issues drop stray close fields", func(t *testing.T) {
+		for _, typ := range []string{"issue.snapshot", RepeatedImportEventType} {
+			got := FoldEvents([]FoldEvent{
+				testEvent(typ, 1, `{"uid":"issue-1","title":"Task","status":"open","closed_reason":"done","closed_at":"2026-05-23T12:00:01.000Z"}`),
+			}).Issues["issue-1"]
+			require.Equal(t, "open", got.Status)
+			require.Nil(t, got.ClosedReason)
+			require.Nil(t, got.ClosedAt)
+		}
+	})
+}
+
+func TestImportedIssueUpdatedPayloadEmitsStatusWithCloseFields(t *testing.T) {
+	t1 := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+	wontfix := "wontfix"
+	done := "done"
+
+	t.Run("closed reason and time change includes status", func(t *testing.T) {
+		raw, err := ImportedIssueUpdatedPayload("todoist:proj", "td-1",
+			Issue{Title: "Task", Status: "closed", ClosedReason: &wontfix, ClosedAt: &t1, CreatedAt: t1, UpdatedAt: t1},
+			ImportItem{Title: "Task", Status: "closed", ClosedReason: &done, ClosedAt: &t2, CreatedAt: t1, UpdatedAt: t2},
+		)
+		require.NoError(t, err)
+		require.JSONEq(t, `{
+			"source":"todoist:proj","external_id":"td-1","updated_at":"2026-05-23T12:01:00.000Z",
+			"status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:01:00.000Z"
+		}`, raw)
+	})
+
+	t.Run("closed time only change includes status and reason", func(t *testing.T) {
+		raw, err := ImportedIssueUpdatedPayload("todoist:proj", "td-1",
+			Issue{Title: "Task", Status: "closed", ClosedReason: &done, ClosedAt: &t1, CreatedAt: t1, UpdatedAt: t1},
+			ImportItem{Title: "Task", Status: "closed", ClosedReason: &done, ClosedAt: &t2, CreatedAt: t1, UpdatedAt: t2},
+		)
+		require.NoError(t, err)
+		require.JSONEq(t, `{
+			"source":"todoist:proj","external_id":"td-1","updated_at":"2026-05-23T12:01:00.000Z",
+			"status":"closed","closed_reason":"done","closed_at":"2026-05-23T12:01:00.000Z"
+		}`, raw)
+	})
+
+	t.Run("content only edit omits status and close fields", func(t *testing.T) {
+		raw, err := ImportedIssueUpdatedPayload("todoist:proj", "td-1",
+			Issue{Title: "Old", Status: "closed", ClosedReason: &done, ClosedAt: &t1, CreatedAt: t1, UpdatedAt: t1},
+			ImportItem{Title: "New", Status: "closed", ClosedReason: &done, ClosedAt: &t1, CreatedAt: t1, UpdatedAt: t2},
+		)
+		require.NoError(t, err)
+		require.JSONEq(t, `{
+			"source":"todoist:proj","external_id":"td-1","updated_at":"2026-05-23T12:01:00.000Z",
+			"title":"New","old_title":"Old"
+		}`, raw)
+	})
 }
