@@ -48,12 +48,12 @@
     return Array.isArray(value) ? value : []
   })
   const rows = $derived.by((): ChecklistRow[] => {
-    const keys = new Set<string>()
+    const keys = Object.create(null) as Record<string, true>
     return saved.flatMap((value, index) => {
       const item = value as KataTaskChecklistItem | null
       if (typeof item?.id !== 'string' || typeof item.text !== 'string') return []
-      const key = keys.has(item.id) ? `${item.id}:${index}` : item.id
-      keys.add(key)
+      const key = keys[item.id] ? `${item.id}:${index}` : item.id
+      keys[key] = true
       return [{ key, index, item }]
     })
   })
