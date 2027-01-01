@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -22,6 +22,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   project it left can't both be shared at the same time. Tasks that an earlier
   version already moved back stay in the shared project. See
   [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
+- Keep a project syncing after `kata federation bridge connect` when a task you
+  created while disconnected was linked to a task in another local project. The
+  hub used to refuse every later change from that computer, even after you
+  removed the link. It now gets the task without the link.
+- Restore a backup of a disconnected shared project with `--new-instance` on
+  PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
   command. Repeat `--meta key=value` and `--unset key` to apply all changes
   together. If any key fails validation, the issue stays unchanged.

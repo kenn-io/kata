@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # Federation
@@ -423,7 +423,8 @@ reconnect with `bridge connect` or `federation join`:
 - The hub gets nothing about it: not the move, not your edits, and not edits
   you made in the shared project after disconnecting and before the move. After
   a direct `federation join`, a link from a shared issue still carries the
-  private issue's UID; a bridge refuses such links until you remove them.
+  private issue's UID; a bridge refuses such links until you remove them, and
+  then never mentions them to the hub.
 - The hub's own copy stays in the shared project, for you to close or delete
   there if nobody else needs it. This computer doesn't show that copy, because
   an issue lives in one project at a time.

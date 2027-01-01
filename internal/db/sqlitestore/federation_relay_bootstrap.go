@@ -170,8 +170,19 @@ func (d *Store) seedRelayLocalEventsTx(ctx context.Context, tx *sql.Tx, grant db
 				return err
 			}
 			if crossing {
-				// Retain the original hashed event locally without replaying private issue data.
-				continue
+				rewritten, err := db.WithholdPrivateLinks(ctx, tx, event, func(ids []int64) error {
+					return recomputeEventContentHashesTx(ctx, tx, ids)
+				})
+				if err != nil {
+					return err
+				}
+				if !rewritten {
+					// Retain the original hashed event locally without replaying private issue data.
+					continue
+				}
+				if event, err = scanEvent(tx.QueryRowContext(ctx, eventSelectByID, id)); err != nil {
+					return err
+				}
 			}
 			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
 			if err != nil {
