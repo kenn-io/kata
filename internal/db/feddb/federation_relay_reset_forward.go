@@ -2,7 +2,6 @@ package feddb
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -112,7 +111,7 @@ func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, gran
 		return db.RelayResetCheckpoint{}, err
 	}
 	if !found {
-		return db.RelayResetCheckpoint{}, fmt.Errorf("relay has no installed root checkpoint to forward: %w", sql.ErrNoRows)
+		return db.RelayResetCheckpoint{}, db.ErrRelayResetNeedsUpstream
 	}
 	var checkpoint db.RelayResetCheckpoint
 	if err := json.Unmarshal([]byte(raw), &checkpoint, json.RejectUnknownMembers(true)); err != nil {

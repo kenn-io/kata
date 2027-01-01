@@ -200,6 +200,17 @@ func RelayPostCheckpointHighWater(receipts []db.AttributionReceipt) (int64, int6
 // already carry in known. A row whose indexed columns disagree with its
 // stored receipt is corrupt and fails with ErrFederationIngestValidation.
 func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID string, known map[string]struct{}, epoch, sequence int64) ([]RelayPostCheckpointCandidate, error) {
+	return RelayPostCheckpointCandidatesWithRollback(rows, projectUID, known, epoch, sequence, false)
+}
+
+// RelayPostCheckpointCandidatesWithRollback is RelayPostCheckpointCandidates
+// with an explicit flag indicating a root-only backup rollback reconciliation.
+// Omitted root-authored receipts at or below the checkpoint high-water mark
+// (epoch, sequence) were already sealed or purged by the root and are dropped;
+// omitted root-authored receipts strictly past (epoch, sequence) are retained
+// on ordinary forwarded checkpoints so legitimate post-capture root edits are
+// never discarded, and dropped only during an explicit root-rollback install.
+func RelayPostCheckpointCandidatesWithRollback(rows []RelayRetainedReceiptRow, projectUID string, known map[string]struct{}, epoch, sequence int64, dropOmittedRoot bool) ([]RelayPostCheckpointCandidate, error) {
 	var candidates []RelayPostCheckpointCandidate
 	omitted := 0
 	for _, row := range rows {
@@ -213,9 +224,11 @@ func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID st
 		if _, exists := known[receipt.EventUID]; exists {
 			continue
 		}
-		// Root-authored events omitted from a newer root checkpoint were rolled
-		// back by a root backup restore; no author relay exists to resend them.
-		if receipt.IngressInstanceUID == receipt.AuthorityUID {
+		if receipt.IngressInstanceUID == receipt.AuthorityUID && (dropOmittedRoot || row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence)) {
+			// Root-authored events omitted from a root checkpoint whose
+			// high-water mark already passed them (or during an explicit
+			// root-only rollback reconciliation) have no author relay to resend
+			// them.
 			continue
 		}
 		if row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
@@ -257,7 +270,7 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := RelayPostCheckpointCandidates(rows, projectUID, knownReceipts, checkpointEpoch, checkpointSequence)
+	candidates, err := RelayPostCheckpointCandidatesWithRollback(rows, projectUID, knownReceipts, checkpointEpoch, checkpointSequence, db.RelayRootRollbackInstall(ctx))
 	if err != nil {
 		return nil, err
 	}

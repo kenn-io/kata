@@ -14,10 +14,20 @@ import (
 )
 
 type relayPushHolds struct {
-	rows     int
-	subjects map[string]bool
-	labels   []string
-	legacy   bool
+	rows              int
+	subjects          map[string]bool
+	subjectQuarantine map[string]int64
+	quarantinedUIDs   map[string]bool
+	labels            []string
+	legacy            bool
+}
+
+func newRelayPushHolds() *relayPushHolds {
+	return &relayPushHolds{
+		subjects:          map[string]bool{},
+		subjectQuarantine: map[string]int64{},
+		quarantinedUIDs:   map[string]bool{},
+	}
 }
 
 func (h *relayPushHolds) active() bool {
@@ -40,13 +50,41 @@ func (h *relayPushHolds) addLabel(label string) {
 	}
 }
 
+func (h *relayPushHolds) recordHeldGroup(q db.FederationQuarantine, subjects []string, label string) {
+	for _, s := range subjects {
+		if s == "" {
+			continue
+		}
+		h.subjects[s] = true
+		if q.ID > 0 {
+			h.subjectQuarantine[s] = q.ID
+		}
+	}
+	for _, u := range q.EventUIDs {
+		h.quarantinedUIDs[u] = true
+	}
+	h.addLabel(label)
+}
+
+func (h *relayPushHolds) mergeTargetID(subjects []string) int64 {
+	for _, s := range subjects {
+		if id := h.subjectQuarantine[s]; id > 0 {
+			return id
+		}
+	}
+	return 0
+}
+
 func loadRelayPushHolds(ctx context.Context, store db.Storage, project db.Project, binding db.FederationBinding, quarantines []db.FederationQuarantine) (*relayPushHolds, error) {
-	holds := &relayPushHolds{subjects: map[string]bool{}}
+	holds := newRelayPushHolds()
 	for _, q := range quarantines {
 		if q.Direction != db.FederationQuarantineDirectionPush {
 			continue
 		}
 		holds.rows++
+		for _, u := range q.EventUIDs {
+			holds.quarantinedUIDs[u] = true
+		}
 		events, err := store.EventsByUIDs(ctx, binding.ProjectID, q.EventUIDs)
 		if errors.Is(err, db.ErrNotFound) {
 			holds.legacy = true
@@ -59,9 +97,15 @@ func loadRelayPushHolds(ctx context.Context, store db.Storage, project db.Projec
 		for _, ev := range events {
 			subject, joined := federationPushSubjects(ev)
 			holds.subjects[subject] = true
+			if q.ID > 0 {
+				holds.subjectQuarantine[subject] = q.ID
+			}
 			subjects = append(subjects, subject)
 			for _, other := range joined {
 				holds.subjects[other] = true
+				if q.ID > 0 {
+					holds.subjectQuarantine[other] = q.ID
+				}
 				subjects = append(subjects, other)
 			}
 		}
@@ -111,10 +155,15 @@ func isPoisonedRelayPushError(syncErr error) bool {
 // Authentication, transient transport, schema skew, receipts and artifacts keep
 // their existing retry/revocation behavior. No rejected prefix is acknowledged.
 func recordRelayEventQuarantine(ctx context.Context, store db.Storage, binding db.FederationBinding, direction db.FederationQuarantineDirection, batch db.RelayBatch, syncErr error, validateLease func(context.Context) error) error {
-	return recordRelayEventQuarantineWithMode(ctx, store, binding, direction, batch, syncErr, "", false, validateLease)
+	_, persistErr := persistRelayEventQuarantine(ctx, store, binding, direction, batch, syncErr, "", false, 0, validateLease)
+	return errors.Join(syncErr, persistErr)
 }
 
-func recordRelayEventQuarantineWithMode(
+// persistRelayEventQuarantine validates the rejected canonical event batch and
+// durably persists it in quarantine. Any lease or storage failure is returned
+// directly (never joined with syncErr) so callers never mistake a failed write
+// for a persisted hold.
+func persistRelayEventQuarantine(
 	ctx context.Context,
 	store db.Storage,
 	binding db.FederationBinding,
@@ -123,16 +172,17 @@ func recordRelayEventQuarantineWithMode(
 	syncErr error,
 	subjectLabel string,
 	holdAside bool,
+	mergeQuarantineID int64,
 	validateLease func(context.Context) error,
-) error {
+) (db.FederationQuarantine, error) {
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return err
+		return db.FederationQuarantine{}, err
 	}
 	if batch.Stream != db.RelayStreamEvent || len(batch.Envelopes) == 0 || len(batch.Envelopes) > 1024 {
-		return syncErr
+		return db.FederationQuarantine{}, syncErr
 	}
 	if !isPoisonedRelayPushError(syncErr) {
-		return syncErr
+		return db.FederationQuarantine{}, syncErr
 	}
 	c := binding.RelayConfig
 	hop := db.RelayHopAuthority{BindingUID: c.BindingUID, ProjectUID: binding.HubProjectUID, AuthorityUID: c.AuthorityUID, SenderInstanceUID: store.InstanceUID(), ReceiverInstanceUID: c.UpstreamInstanceUID, Epoch: c.ResetEpoch}
@@ -143,11 +193,11 @@ func recordRelayEventQuarantineWithMode(
 	var previous int64
 	for _, envelope := range batch.Envelopes {
 		if envelope.Stream != batch.Stream || envelope.Sequence <= previous || db.ValidateRelayEnvelope(hop, envelope) != nil {
-			return syncErr
+			return db.FederationQuarantine{}, syncErr
 		}
 		event, err := db.DecodeRelaySourceEvent(envelope.Body)
 		if err != nil || event.ProjectUID != hop.ProjectUID || event.EventUID != envelope.SourceUID || event.ContentHash != envelope.SourceHash {
-			return syncErr
+			return db.FederationQuarantine{}, syncErr
 		}
 		previous = envelope.Sequence
 		uids = append(uids, envelope.SourceUID)
@@ -162,15 +212,14 @@ func recordRelayEventQuarantineWithMode(
 		EventUIDs: uids, Error: errMsg, CreatedAt: time.Now().UTC(),
 		RelayBindingUID: c.BindingUID, RelayResetEpoch: c.ResetEpoch,
 	}
-	var err error
 	if holdAside && direction == db.FederationQuarantineDirectionPush {
-		if holder, ok := store.(db.RelayQuarantineStore); ok {
-			_, err = holder.HoldRelayPushQuarantine(ctx, params)
-			return errors.Join(syncErr, err)
+		holder, ok := store.(db.RelayQuarantineStore)
+		if !ok {
+			return db.FederationQuarantine{}, errors.New("relay store does not support per-task push quarantine holds")
 		}
+		return holder.HoldRelayPushQuarantine(ctx, params, mergeQuarantineID)
 	}
-	_, err = store.RecordFederationQuarantine(ctx, params)
-	return errors.Join(syncErr, err)
+	return store.RecordFederationQuarantine(ctx, params)
 }
 
 type relayPushGroup struct {
@@ -290,9 +339,38 @@ func relayGroupSplitLimit(groups []*relayPushGroup) int {
 	return best
 }
 
+// holdRelayGroup durably persists one refused subject group into quarantine
+// (merging into an existing quarantine for any of its subjects) and removes it
+// from the active outbox. Any storage or lease error aborts immediately.
+func holdRelayGroup(
+	ctx context.Context,
+	store db.Storage,
+	project db.Project,
+	binding db.FederationBinding,
+	g *relayPushGroup,
+	refusal error,
+	holds *relayPushHolds,
+	validateLease func(context.Context) error,
+) error {
+	mergeID := holds.mergeTargetID(g.subjects)
+	if mergeID == 0 && holds.rows >= maxActiveFederationPushQuarantines {
+		return errFederationPushHoldLimit()
+	}
+	label := formatRelayHeldSubjects(ctx, store, project.Name, g.subjects)
+	q, err := persistRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: g.envelopes}, refusal, label, true, mergeID, validateLease)
+	if err != nil {
+		return err
+	}
+	if mergeID == 0 {
+		holds.rows++
+	}
+	holds.recordHeldGroup(q, g.subjects, label)
+	return nil
+}
+
 // isolateRelayRefusedPushGroups isolates refused subject groups from a relay
 // push batch so healthy tasks continue syncing while each refused task is held
-// in quarantine with its local name.
+// atomically in quarantine with its local name.
 func isolateRelayRefusedPushGroups(
 	ctx context.Context,
 	store db.Storage,
@@ -304,22 +382,29 @@ func isolateRelayRefusedPushGroups(
 	holds *relayPushHolds,
 	initialErr error,
 	validateLease func(context.Context) error,
+	turn *relaySyncTurn,
 ) error {
 	c := binding.RelayConfig
 	groups, err := groupRelayPushEnvelopes(ctx, store, binding.ProjectID, pending)
 	if err != nil || len(groups) <= 1 {
 		var label string
+		var q db.FederationQuarantine
 		if err == nil && len(groups) == 1 {
 			label = formatRelayHeldSubjects(ctx, store, project.Name, groups[0].subjects)
-			holds.rows++
-			for _, s := range groups[0].subjects {
-				holds.subjects[s] = true
-			}
-			holds.addLabel(label)
 		}
-		return recordRelayEventQuarantineWithMode(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, label, false, validateLease)
+		q, persistErr := persistRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, label, false, 0, validateLease)
+		if persistErr != nil {
+			return errors.Join(initialErr, persistErr)
+		}
+		if err == nil && len(groups) == 1 {
+			holds.rows++
+			holds.recordHeldGroup(q, groups[0].subjects, label)
+			return fmt.Errorf("%w: holding %s (%v)", db.ErrFederationPushQuarantined, label, initialErr)
+		}
+		return initialErr
 	}
-	if _, ok := store.(db.RelayQuarantineStore); !ok {
+	qStore, ok := store.(db.RelayQuarantineStore)
+	if !ok {
 		return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: pending}, initialErr, validateLease)
 	}
 
@@ -330,20 +415,6 @@ func isolateRelayRefusedPushGroups(
 	}
 	queue := []part{{groups: groups, refused: true, err: initialErr}}
 	requests := 0
-
-	holdGroup := func(g *relayPushGroup, refusal error) error {
-		label := formatRelayHeldSubjects(ctx, store, project.Name, g.subjects)
-		holdErr := recordRelayEventQuarantineWithMode(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: g.envelopes}, refusal, label, true, validateLease)
-		if !errors.Is(holdErr, refusal) {
-			return holdErr
-		}
-		holds.rows++
-		for _, s := range g.subjects {
-			holds.subjects[s] = true
-		}
-		holds.addLabel(label)
-		return nil
-	}
 
 	for len(queue) > 0 {
 		cur := queue[0]
@@ -357,16 +428,13 @@ func isolateRelayRefusedPushGroups(
 			if refusal == nil {
 				refusal = initialErr
 			}
-			if err := holdGroup(cur.groups[0], refusal); err != nil {
+			if err := holdRelayGroup(ctx, store, project, binding, cur.groups[0], refusal, holds, validateLease); err != nil {
 				return err
 			}
 			continue
 		}
 		if cur.refused && len(cur.groups) == 1 {
-			if holds.rows >= maxActiveFederationPushQuarantines {
-				return errFederationPushHoldLimit()
-			}
-			if err := holdGroup(cur.groups[0], cur.err); err != nil {
+			if err := holdRelayGroup(ctx, store, project, binding, cur.groups[0], cur.err, holds, validateLease); err != nil {
 				return err
 			}
 			continue
@@ -377,62 +445,39 @@ func isolateRelayRefusedPushGroups(
 				queue = append([]part{{groups: cur.groups[:split]}, {groups: cur.groups[split:]}}, queue...)
 				continue
 			}
-			// Groups overlap in sequence numbers: test the prefix of group[0]
-			// strictly before group[1]'s first sequence so sequence order stays
-			// monotonic without skipping group[1].
+			// Groups overlap in sequence numbers: defer every other group
+			// whose envelopes interleave inside group[0]'s span to fresh tail
+			// sequence IDs so group[0] can be tested 100% atomically without
+			// splitting a single task across separate deliveries.
+			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+				return err
+			}
 			g0 := cur.groups[0]
-			cut := cur.groups[1].envelopes[0].Sequence
-			var prefix, suffix []db.RelayEnvelope
-			for _, env := range g0.envelopes {
-				if env.Sequence < cut {
-					prefix = append(prefix, env)
+			g0End := g0.envelopes[len(g0.envelopes)-1].Sequence
+			var deferUIDs []string
+			var remainingAfter []*relayPushGroup
+			for _, other := range cur.groups[1:] {
+				if other.envelopes[0].Sequence < g0End {
+					for _, env := range other.envelopes {
+						deferUIDs = append(deferUIDs, env.SourceUID)
+					}
 				} else {
-					suffix = append(suffix, env)
+					remainingAfter = append(remainingAfter, other)
 				}
 			}
-			if len(prefix) > 0 && len(suffix) > 0 {
-				if requests >= maxFederationPushSplitRequests {
-					return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: relayGroupsEnvelopes(cur.groups)}, initialErr, validateLease)
-				}
-				after, err := store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamEvent)
-				if err != nil {
+			if len(deferUIDs) > 0 {
+				if err := qStore.DeferRelayOutboxEvents(ctx, c.BindingUID, c.ResetEpoch, deferUIDs); err != nil {
 					return err
 				}
-				requests++
-				accepted, sendErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: db.RelayStreamEvent, After: after, Envelopes: prefix})
-				if sendErr == nil {
-					if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-						return err
-					}
-					if err := store.AckRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamEvent, accepted.Through, accepted.Digest); err != nil {
-						return err
-					}
-					// Prefix succeeded; re-insert g0's suffix in sequence order among remaining groups.
-					rest := make([]*relayPushGroup, 0, len(cur.groups))
-					rest = append(rest, cur.groups[1:]...)
-					rest = append(rest, &relayPushGroup{subjects: g0.subjects, envelopes: suffix})
-					slices.SortFunc(rest, func(a, b *relayPushGroup) int {
-						if a.envelopes[0].Sequence < b.envelopes[0].Sequence {
-							return -1
-						}
-						if a.envelopes[0].Sequence > b.envelopes[0].Sequence {
-							return 1
-						}
-						return 0
-					})
-					queue = append([]part{{groups: rest, refused: true, err: cur.err}}, queue...)
-					continue
+				// Re-test g0 atomically; deferred groups will be fetched cleanly
+				// with their new tail sequence IDs on the next loop iteration.
+				queue = append([]part{{groups: []*relayPushGroup{g0}}}, queue...)
+				if len(remainingAfter) > 0 {
+					queue = append(queue, part{groups: remainingAfter})
 				}
-				if !isPoisonedRelayPushError(sendErr) {
-					return sendErr
+				if turn != nil {
+					turn.remaining = true
 				}
-				if holds.rows >= maxActiveFederationPushQuarantines {
-					return errFederationPushHoldLimit()
-				}
-				if err := holdGroup(g0, sendErr); err != nil {
-					return err
-				}
-				queue = append([]part{{groups: cur.groups[1:]}}, queue...)
 				continue
 			}
 		}
@@ -441,7 +486,7 @@ func isolateRelayRefusedPushGroups(
 		var kept []*relayPushGroup
 		for _, g := range cur.groups {
 			if relayGroupTouchesHeld(g, holds) {
-				if err := holdGroup(g, initialErr); err != nil {
+				if err := holdRelayGroup(ctx, store, project, binding, g, initialErr, holds, validateLease); err != nil {
 					return err
 				}
 				continue
@@ -454,7 +499,12 @@ func isolateRelayRefusedPushGroups(
 		cur.groups = kept
 
 		if requests >= maxFederationPushSplitRequests {
-			return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: relayGroupsEnvelopes(cur.groups)}, initialErr, validateLease)
+			// Budget exhausted: defer remaining untested groups to the next sync
+			// pass instead of permanently quarantining unrelated healthy tasks.
+			if turn != nil {
+				turn.remaining = true
+			}
+			return nil
 		}
 		after, err := store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamEvent)
 		if err != nil {
@@ -476,10 +526,7 @@ func isolateRelayRefusedPushGroups(
 			return sendErr
 		}
 		if len(cur.groups) == 1 {
-			if holds.rows >= maxActiveFederationPushQuarantines {
-				return errFederationPushHoldLimit()
-			}
-			if err := holdGroup(cur.groups[0], sendErr); err != nil {
+			if err := holdRelayGroup(ctx, store, project, binding, cur.groups[0], sendErr, holds, validateLease); err != nil {
 				return err
 			}
 			continue

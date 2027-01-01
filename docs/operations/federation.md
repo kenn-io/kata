@@ -3248,13 +3248,16 @@ that a separate pull failure is repaired.
 
 Negotiated project relays quarantine rejected canonical data in either
 direction. The retained range names hop sequence numbers, and the event UID
-list identifies the unchanged source events. Quarantine stops automatic
-delivery attempts while status still shows the unresolved batch. Upgrade the
-incompatible recipient or resolve the validation failure, then retry
-explicitly. Retry keeps every source UID and hash, reset epoch, and
-emitted-prefix acknowledgement intact. If the recipient still rejects the batch,
-Kata quarantines it again. Local project catalog, transport, and root claim
-audit records stay in their own journals.
+list identifies the unchanged source events. On outbound pushes, Kata isolates
+only the refused task (along with follow-up edits or links touching it), names
+that task in `kata federation status` and `kata federation quarantine list`,
+and continues syncing unrelated tasks in both directions while keeping the held
+envelopes visible to pending push counts and disconnect checks. Pull quarantine
+pauses incoming replay until resolved. Upgrade the incompatible recipient or
+resolve the validation failure, then retry explicitly. Retry keeps every source
+UID and hash, reset epoch, and emitted-prefix acknowledgement intact. If the
+recipient still rejects the batch, Kata quarantines it again. Local project
+catalog, transport, and root claim audit records stay in their own journals.
 
 Relay quarantine cannot use legacy skip. The request returns
 `federation_quarantine_skip_unsupported` without changing delivery state.

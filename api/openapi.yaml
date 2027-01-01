@@ -8257,6 +8257,8 @@ components:
     RelayHandshake:
       additionalProperties: true
       properties:
+        accepted_event_digest:
+          type: string
         accepted_event_through:
           format: int64
           type: integer
@@ -8269,12 +8271,11 @@ components:
         event_acknowledged_through:
           format: int64
           type: integer
-        event_emitted_through:
-          format: int64
-          type: integer
         event_head:
           format: int64
           type: integer
+        event_head_digest:
+          type: string
         has_cursors:
           type: boolean
         hub_path:
@@ -8290,12 +8291,11 @@ components:
         receipt_acknowledged_through:
           format: int64
           type: integer
-        receipt_emitted_through:
-          format: int64
-          type: integer
         receipt_head:
           format: int64
           type: integer
+        receipt_head_digest:
+          type: string
         reset_epoch:
           format: int64
           type: integer

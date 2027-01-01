@@ -374,12 +374,13 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				}
 				handshake.HasCursors = true
 				handshake.EventAcknowledgedThrough = state.EventAcknowledged
-				handshake.EventEmittedThrough = state.EventEmitted
 				handshake.EventHead = state.EventHead
+				handshake.EventHeadDigest = state.EventHeadDigest
 				handshake.ReceiptAcknowledgedThrough = state.ReceiptAcknowledged
-				handshake.ReceiptEmittedThrough = state.ReceiptEmitted
 				handshake.ReceiptHead = state.ReceiptHead
+				handshake.ReceiptHeadDigest = state.ReceiptHeadDigest
 				handshake.AcceptedEventThrough = state.EventAccepted
+				handshake.AcceptedEventDigest = state.EventAcceptedDigest
 			}
 			body.Relay = handshake
 			return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures}, nil

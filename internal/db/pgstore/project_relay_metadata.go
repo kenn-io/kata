@@ -24,6 +24,7 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
 	recurrencePrefix := db.FederationRecurrenceMetadataPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
+	heldOutboxPrefix := db.RelayHeldOutboxMetadataPrefix + projectUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta
 		WHERE key = $1
 		   OR key = $2
@@ -36,8 +37,9 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 		   OR left(key, length($9)) = $9
 		   OR left(key, length($10)) = $10
 		   OR left(key, length($11)) = $11
-		   OR left(key, length($12)) = $12`,
-		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix, recurrencePrefix)
+		   OR left(key, length($12)) = $12
+		   OR left(key, length($13)) = $13`,
+		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix, recurrencePrefix, heldOutboxPrefix)
 	if err != nil {
 		return mapSQLError(err, nil)
 	}

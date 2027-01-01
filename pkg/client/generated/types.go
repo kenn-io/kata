@@ -8394,13 +8394,14 @@ func (r RelayEnvelopeResponse) Validate() error {
 }
 
 type RelayHandshake struct {
+	AcceptedEventDigest      *string                   `json:"accepted_event_digest,omitempty"`
 	AcceptedEventThrough     *int64                    `json:"accepted_event_through,omitempty"`
 	BindingUID               string                    `json:"binding_uid" validate:"required"`
 	EmbeddingProducer        *ProjectEmbeddingProducer `json:"embedding_producer,omitempty"`
 	EnrollmentRoot           *RootKeyPin               `json:"enrollment_root,omitempty"`
 	EventAcknowledgedThrough *int64                    `json:"event_acknowledged_through,omitempty"`
-	EventEmittedThrough      *int64                    `json:"event_emitted_through,omitempty"`
 	EventHead                *int64                    `json:"event_head,omitempty"`
+	EventHeadDigest          *string                   `json:"event_head_digest,omitempty"`
 	HasCursors               *bool                     `json:"has_cursors,omitempty"`
 	HubPath                  []string                  `json:"hub_path" validate:"required"`
 
@@ -8408,8 +8409,8 @@ type RelayHandshake struct {
 	PendingArtifactOffers      *bool               `json:"pending_artifact_offers,omitempty"`
 	ProtocolVersion            int64               `json:"protocol_version"`
 	ReceiptAcknowledgedThrough *int64              `json:"receipt_acknowledged_through,omitempty"`
-	ReceiptEmittedThrough      *int64              `json:"receipt_emitted_through,omitempty"`
 	ReceiptHead                *int64              `json:"receipt_head,omitempty"`
+	ReceiptHeadDigest          *string             `json:"receipt_head_digest,omitempty"`
 	ResetEpoch                 int64               `json:"reset_epoch"`
 	ResetRequired              bool                `json:"reset_required"`
 	Root                       RootKeyPin          `json:"root"`

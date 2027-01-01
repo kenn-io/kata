@@ -103,6 +103,30 @@ func (t *relaySyncTurn) spent(batches int) bool {
 	return true
 }
 
+// errRelayRecoveredNewEpoch signals that push fallback detected a spoke
+// restored behind an older hub without cursor metadata and installed a fresh
+// checkpoint at epoch+1; callers must stop using the stale binding and continue
+// on the next pass.
+var errRelayRecoveredNewEpoch = errors.New("relay spoke recovered to new epoch")
+
+func isRelaySpokeBehindHub(ctx context.Context, cursorStore db.RelayCursorStore, handshake *api.RelayHandshake, local db.RelayCursorState, bindingUID string, epoch int64) (bool, error) {
+	if handshake.EventAcknowledgedThrough > local.EventAccepted ||
+		handshake.ReceiptAcknowledgedThrough > local.ReceiptAccepted ||
+		handshake.AcceptedEventThrough > local.EventEmitted {
+		return true, nil
+	}
+	if handshake.AcceptedEventThrough > 0 && handshake.AcceptedEventDigest != "" {
+		localDigest, found, err := cursorStore.RelayOutboxDigestAt(ctx, bindingUID, db.RelayStreamEvent, epoch, handshake.AcceptedEventThrough)
+		if err != nil {
+			return false, err
+		}
+		if !found || localDigest != handshake.AcceptedEventDigest {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // syncRelayBinding runs one turn inside the existing per-project sync
 // coordination. The sole outbound connection carries both directions and
 // independent streams; each stream loop stops at the turn budget.
@@ -177,7 +201,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			return err
 		}
 		next := handshake.ResetEpoch + 1
-		rewound, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, validateLease)
+		rewound, rootOmitted, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, validateLease)
 		if err != nil {
 			return errors.Join(err, relayLostAcknowledgements(rewound))
 		}
@@ -187,19 +211,39 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := relayLostAcknowledgements(rewound); err != nil || turn.remaining {
 			return err
 		}
+		if rootOmitted {
+			if err := syncRelayPushBeforeReset(ctx, store, project, binding, remoteProjectID, client, validateLease, turn); err != nil {
+				return err
+			}
+			if turn.remaining {
+				return nil
+			}
+			updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, false, true, validateLease)
+			if err != nil {
+				return err
+			}
+			return syncRelayStreams(ctx, store, project, updated, remoteProjectID, client, onPulledEvents, validateLease, turn)
+		}
 		return syncRelayStreams(ctx, store, project, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 	}
-	if handshake.ResetEpoch == c.ResetEpoch && !handshake.ResetRequired && handshake.HasCursors {
+	spokeBehindOnReset := false
+	if handshake.ResetEpoch == c.ResetEpoch && handshake.HasCursors {
 		if cursorStore, ok := store.(db.RelayCursorStore); ok {
 			quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
 			if err != nil {
 				return err
 			}
-			if len(quarantines) == 0 {
-				local, err := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
-				if err != nil {
-					return err
-				}
+			local, err := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
+			if err != nil {
+				return err
+			}
+			spokeBehind, err := isRelaySpokeBehindHub(ctx, cursorStore, handshake, local, c.BindingUID, c.ResetEpoch)
+			if err != nil {
+				return err
+			}
+			if handshake.ResetRequired {
+				spokeBehindOnReset = spokeBehind
+			} else if len(quarantines) == 0 {
 				// 1. Hub restored behind this spoke's acknowledged outbound edits:
 				// rewind local outbox so our lost edits resend before any reset.
 				if handshake.AcceptedEventThrough < local.EventAcknowledged {
@@ -214,9 +258,6 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 				// 2. Spoke restored from its own backup behind the upstream hub:
 				// install a fresh checkpoint at epoch+1 while preserving any
 				// post-restore local edits on a leaf spoke.
-				spokeBehind := handshake.EventAcknowledgedThrough > local.EventAccepted ||
-					handshake.ReceiptAcknowledgedThrough > local.ReceiptAccepted ||
-					handshake.AcceptedEventThrough > local.EventEmitted
 				if spokeBehind {
 					updated, err := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease)
 					if err != nil {
@@ -228,7 +269,16 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 				// edits (no sibling-relay edits awaiting their author):
 				// drain any local pending writes, then install a fresh root
 				// checkpoint so hub and spoke become equal again.
-				rollback, err := cursorStore.RelayRootRollbackState(ctx, binding.ProjectID, project.UID, c.BindingUID, c.ResetEpoch, handshake.EventHead, handshake.ReceiptHead)
+				rollback, err := cursorStore.RelayRootRollbackState(ctx, db.RelayRootRollbackQuery{
+					ProjectID:        binding.ProjectID,
+					ProjectUID:       project.UID,
+					BindingUID:       c.BindingUID,
+					Epoch:            c.ResetEpoch,
+					HubEventHead:     handshake.EventHead,
+					HubEventDigest:   handshake.EventHeadDigest,
+					HubReceiptHead:   handshake.ReceiptHead,
+					HubReceiptDigest: handshake.ReceiptHeadDigest,
+				})
 				if err != nil {
 					return err
 				}
@@ -239,7 +289,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 					if turn.remaining {
 						return nil
 					}
-					updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, false, validateLease)
+					updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, false, true, validateLease)
 					if err != nil {
 						return err
 					}
@@ -248,7 +298,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			}
 		}
 	}
-	if handshake.ResetRequired && handshake.ResetEpoch == c.ResetEpoch {
+	if handshake.ResetRequired && handshake.ResetEpoch == c.ResetEpoch && !spokeBehindOnReset {
 		// A fresh signed baseline can contain state needed to apply queued root
 		// mutations. Drain only this replica's outbound intent before requesting
 		// it; incoming event and artifact deliveries resume after installation.
@@ -279,7 +329,13 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		if err := installer.InstallRelayReset(ctx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
+		installCtx := ctx
+		// Preserve post-restore local edits on a leaf spoke when catching up
+		// from an earlier epoch or an interrupted spoke-behind-hub recovery.
+		if spokeBehindOnReset || handshake.ResetEpoch > c.ResetEpoch {
+			installCtx = db.WithRelaySpokeRestorePreserveLocal(ctx)
+		}
+		if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
 			return err
 		}
 		current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
@@ -292,11 +348,24 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		binding = current
 	}
 	if err := syncRelayStreams(ctx, store, project, binding, remoteProjectID, client, onPulledEvents, validateLease, turn); err != nil {
+		if errors.Is(err, errRelayRecoveredNewEpoch) {
+			turn.remaining = true
+			return nil
+		}
 		return err
 	}
 	if handshake.HasCursors && !turn.remaining {
 		if cursorStore, ok := store.(db.RelayCursorStore); ok {
-			if rb, rbErr := cursorStore.RelayRootRollbackState(ctx, binding.ProjectID, project.UID, c.BindingUID, binding.RelayConfig.ResetEpoch, handshake.EventHead, handshake.ReceiptHead); rbErr == nil && rb.HasRootOnlyRollback {
+			if rb, rbErr := cursorStore.RelayRootRollbackState(ctx, db.RelayRootRollbackQuery{
+				ProjectID:        binding.ProjectID,
+				ProjectUID:       project.UID,
+				BindingUID:       c.BindingUID,
+				Epoch:            binding.RelayConfig.ResetEpoch,
+				HubEventHead:     handshake.EventHead,
+				HubEventDigest:   handshake.EventHeadDigest,
+				HubReceiptHead:   handshake.ReceiptHead,
+				HubReceiptDigest: handshake.ReceiptHeadDigest,
+			}); rbErr == nil && rb.HasRootOnlyRollback {
 				turn.remaining = true
 			}
 		}
@@ -305,14 +374,14 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 }
 
 func recoverRelaySpokeBehindHub(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error) (db.FederationBinding, error) {
-	updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, true, validateLease)
+	updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, true, false, validateLease)
 	if err != nil {
 		return binding, fmt.Errorf("spoke backup is behind upstream bridge and automatic catch-up failed (%w); reconnect with kata federation bridge disconnect --local-only and kata federation bridge connect", err)
 	}
 	return updated, nil
 }
 
-func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, preserveLocal bool, validateLease func(context.Context) error) (db.FederationBinding, error) {
+func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, preserveLocal, rootRollback bool, validateLease func(context.Context) error) (db.FederationBinding, error) {
 	c := binding.RelayConfig
 	installer, ok := store.(db.RelayResetStore)
 	if !ok {
@@ -334,7 +403,10 @@ func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding 
 	}
 	installCtx := ctx
 	if preserveLocal {
-		installCtx = db.WithRelaySpokeRestorePreserveLocal(ctx)
+		installCtx = db.WithRelaySpokeRestorePreserveLocal(installCtx)
+	}
+	if rootRollback {
+		installCtx = db.WithRelayRootRollbackInstall(installCtx)
 	}
 	if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
 		return binding, err
@@ -350,57 +422,78 @@ func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding 
 }
 
 // Rewind before activation so an interrupted recovery retries the same epoch.
-func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error) (int, error) {
+func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error) (int, bool, error) {
 	c := binding.RelayConfig
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, epoch, 0)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return n, err
+		return n, false, err
 	}
 	_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
 	if err == nil {
-		return n, nil
+		return n, false, nil
 	}
 	status, ok := errors.AsType[*HubStatusError](err)
 	if !ok || status.StatusCode != http.StatusBadRequest {
-		return n, err
+		return n, false, err
 	}
 	checkpoint, err := client.RelayReset(ctx, remoteProjectID, epoch)
 	if err != nil {
-		return n, err
+		return n, false, err
 	}
-	if err := verifyRecoveryCheckpoint(ctx, store, binding.HubProjectUID, checkpoint); err != nil {
-		return n, err
+	historical, err := verifyRecoveryCheckpoint(ctx, store, binding.HubProjectUID, checkpoint)
+	if err != nil {
+		return n, false, err
 	}
 	authority := db.RelayHopAuthority{BindingUID: c.BindingUID, ProjectUID: binding.HubProjectUID, AuthorityUID: c.AuthorityUID, SenderInstanceUID: c.UpstreamInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: epoch}
 	if err := db.ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
-		return n, err
+		return n, false, err
+	}
+	rootOmitted := false
+	if epoch == c.ResetEpoch {
+		if cursorStore, ok := store.(db.RelayCursorStore); ok {
+			_, provenance, err := db.DecodeRootResetPayload(historical, checkpoint.Snapshot)
+			if err != nil {
+				return n, false, err
+			}
+			receiptUIDs := make(map[string]struct{}, len(provenance.Receipts))
+			for _, r := range provenance.Receipts {
+				receiptUIDs[r.EventUID] = struct{}{}
+			}
+			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+				return n, false, err
+			}
+			rootOmitted, err = cursorStore.RecordRelayCheckpointOmissions(ctx, binding.ProjectID, binding.HubProjectUID, c.BindingUID, c.ResetEpoch, receiptUIDs)
+			if err != nil {
+				return n, false, err
+			}
+		}
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return n, err
+		return n, false, err
 	}
 	_, err = client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamEvent, 1, epoch)
-	return n, err
+	return n, rootOmitted, err
 }
 
-func verifyRecoveryCheckpoint(ctx context.Context, store db.Storage, projectUID string, checkpoint db.RelayResetCheckpoint) error {
+func verifyRecoveryCheckpoint(ctx context.Context, store db.Storage, projectUID string, checkpoint db.RelayResetCheckpoint) (db.RootKeyPin, error) {
 	current, err := store.RootAuthority(ctx, projectUID)
 	if err != nil {
-		return err
+		return db.RootKeyPin{}, err
 	}
 	historical, err := store.RootAuthorityKey(ctx, projectUID, checkpoint.Manifest.KeyID)
 	if err != nil {
-		return err
+		return db.RootKeyPin{}, err
 	}
 	if historical.AuthorityUID != current.AuthorityUID {
-		return errors.New("reset changes pinned root authority")
+		return db.RootKeyPin{}, errors.New("reset changes pinned root authority")
 	}
-	return db.VerifyRootResetManifest(historical, checkpoint.Manifest, checkpoint.Snapshot)
+	return historical, db.VerifyRootResetManifest(historical, checkpoint.Manifest, checkpoint.Snapshot)
 }
 
 func relayLostAcknowledgements(n int) error {
@@ -502,6 +595,9 @@ func syncRelayStreams(ctx context.Context, store db.Storage, project db.Project,
 		}
 	}
 	pushErr := syncRelayPushEvents(ctx, store, project, binding, remoteProjectID, client, holds, validateLease, turn)
+	if errors.Is(pushErr, errRelayRecoveredNewEpoch) {
+		return errRelayRecoveredNewEpoch
+	}
 	if pushErr == nil {
 		if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return err
@@ -568,17 +664,30 @@ func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, project db.
 	if err != nil {
 		return err
 	}
-	if len(quarantines) > 0 {
-		if quarantines[0].Direction == db.FederationQuarantineDirectionPull {
+	for _, q := range quarantines {
+		if q.Direction == db.FederationQuarantineDirectionPull {
 			return db.ErrFederationPullQuarantined
 		}
-		return db.ErrFederationPushQuarantined
 	}
-	holds := &relayPushHolds{subjects: map[string]bool{}}
-	if err := syncRelayPushEvents(ctx, store, project, binding, remoteProjectID, client, holds, validateLease, turn); err != nil {
+	holds, err := loadRelayPushHolds(ctx, store, project, binding, quarantines)
+	if err != nil {
 		return err
 	}
 	if holds.active() {
+		if holds.legacy {
+			return holds.err()
+		}
+		if _, ok := store.(db.RelayQuarantineStore); !ok {
+			return holds.err()
+		}
+	}
+	hadHolds := holds.active()
+	if err := syncRelayPushEvents(ctx, store, project, binding, remoteProjectID, client, holds, validateLease, turn); err != nil {
+		return err
+	}
+	if holds.active() && !hadHolds {
+		// Newly quarantined push edits abort pre-reset drain so the caller can
+		// keep the quarantined task's local state visible rather than resetting.
 		return holds.err()
 	}
 	if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
@@ -623,23 +732,40 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, project db.Proje
 				groups, gErr := groupRelayPushEnvelopes(ctx, store, binding.ProjectID, pending)
 				if gErr == nil {
 					var heldGroups, sendable []*relayPushGroup
+					hasNewFollowup := false
 					for _, g := range groups {
 						if relayGroupTouchesHeld(g, holds) {
 							heldGroups = append(heldGroups, g)
+							for _, env := range g.envelopes {
+								if !holds.quarantinedUIDs[env.SourceUID] {
+									hasNewFollowup = true
+								}
+							}
 							continue
 						}
 						sendable = append(sendable, g)
 					}
-					if len(sendable) == 0 {
+					moreOutbox := false
+					if len(sendable) == 0 && !hasNewFollowup {
+						if qStore, ok := store.(db.RelayQuarantineStore); ok {
+							if total, cErr := qStore.CountPendingRelayOutboxEvents(ctx, c.BindingUID, c.ResetEpoch); cErr == nil && total > len(pending) {
+								moreOutbox = true
+							}
+						}
+					}
+					if len(sendable) == 0 && !hasNewFollowup && !moreOutbox {
 						break
 					}
 					for _, g := range heldGroups {
-						label := formatRelayHeldSubjects(ctx, store, project.Name, g.subjects)
-						holdErr := recordRelayEventQuarantineWithMode(ctx, store, binding, db.FederationQuarantineDirectionPush, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: g.envelopes}, db.ErrFederationIngestValidation, label, true, validateLease)
-						if !errors.Is(holdErr, db.ErrFederationIngestValidation) {
-							return holdErr
+						if err := holdRelayGroup(ctx, store, project, binding, g, db.ErrFederationIngestValidation, holds, validateLease); err != nil {
+							return err
 						}
-						holds.addLabel(label)
+					}
+					if len(sendable) == 0 {
+						if turn.spent(batches) {
+							break
+						}
+						continue
 					}
 					pending = relayGroupsEnvelopes(sendable)
 				}
@@ -663,33 +789,40 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, project db.Proje
 				if ok && status.StatusCode == http.StatusBadRequest && stream == db.RelayStreamEvent {
 					_, body, parsed := api.ParsePrefixedErrorEnvelope(status.Body)
 					if parsed && body.Code == "relay_invalid" {
-						if after > 0 {
-							probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
-							if probeErr != nil {
-								return probeErr
+						probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
+						if probeErr != nil {
+							return probeErr
+						}
+						if after > 0 && probe.Through < after {
+							if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+								return leaseErr
 							}
-							if probe.Through < after {
-								if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
-									return leaseErr
-								}
-								n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, probe.Through)
-								if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
-									return lost
-								}
+							n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, probe.Through)
+							if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
+								return lost
 							}
-							if cursorStore, ok := store.(db.RelayCursorStore); ok {
-								if local, cErr := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch); cErr == nil && probe.Through > local.EventEmitted {
+						}
+						if cursorStore, ok := store.(db.RelayCursorStore); ok {
+							local, cErr := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
+							if cErr == nil {
+								behind := probe.Through > local.EventEmitted
+								if !behind && probe.Through > 0 && probe.Digest != "" {
+									if localDigest, found, dErr := cursorStore.RelayOutboxDigestAt(ctx, c.BindingUID, stream, c.ResetEpoch, probe.Through); dErr == nil && (!found || localDigest != probe.Digest) {
+										behind = true
+									}
+								}
+								if behind {
 									if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
 										return recErr
 									}
-									return nil
+									return errRelayRecoveredNewEpoch
 								}
 							}
 						}
 					}
 				}
 				if stream == db.RelayStreamEvent && isPoisonedRelayPushError(err) {
-					if isoErr := isolateRelayRefusedPushGroups(ctx, store, project, binding, remoteProjectID, client, pending, holds, err, validateLease); isoErr != nil {
+					if isoErr := isolateRelayRefusedPushGroups(ctx, store, project, binding, remoteProjectID, client, pending, holds, err, validateLease, turn); isoErr != nil {
 						return isoErr
 					}
 					if turn.spent(batches) {

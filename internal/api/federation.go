@@ -303,17 +303,18 @@ type RelayHandshake struct {
 	// offers for its enrollment, so its local embedding producer waits for
 	// the federation runner instead of generating duplicates.
 	PendingArtifactOffers bool `json:"pending_artifact_offers,omitempty,omitzero" doc:"Whether this hub holds artifact offers the presenting enrollment has not accepted yet. Set only on metadata reads by an enrolled relay."`
-	// HasCursors reports whether the hub populated the stream cursor fields
-	// below for this enrollment's active epoch so peers can detect backup
+	// HasCursors reports whether the hub populated the stream cursor and digest
+	// fields below for this enrollment's active epoch so peers can detect backup
 	// rollbacks on either side before exchanging new edits.
-	HasCursors                 bool  `json:"has_cursors,omitempty,omitzero"`
-	EventAcknowledgedThrough   int64 `json:"event_acknowledged_through,omitempty,omitzero"`
-	EventEmittedThrough        int64 `json:"event_emitted_through,omitempty,omitzero"`
-	EventHead                  int64 `json:"event_head,omitempty,omitzero"`
-	ReceiptAcknowledgedThrough int64 `json:"receipt_acknowledged_through,omitempty,omitzero"`
-	ReceiptEmittedThrough      int64 `json:"receipt_emitted_through,omitempty,omitzero"`
-	ReceiptHead                int64 `json:"receipt_head,omitempty,omitzero"`
-	AcceptedEventThrough       int64 `json:"accepted_event_through,omitempty,omitzero"`
+	HasCursors                 bool   `json:"has_cursors,omitempty,omitzero"`
+	EventAcknowledgedThrough   int64  `json:"event_acknowledged_through,omitempty,omitzero"`
+	EventHead                  int64  `json:"event_head,omitempty,omitzero"`
+	EventHeadDigest            string `json:"event_head_digest,omitempty,omitzero"`
+	ReceiptAcknowledgedThrough int64  `json:"receipt_acknowledged_through,omitempty,omitzero"`
+	ReceiptHead                int64  `json:"receipt_head,omitempty,omitzero"`
+	ReceiptHeadDigest          string `json:"receipt_head_digest,omitempty,omitzero"`
+	AcceptedEventThrough       int64  `json:"accepted_event_through,omitempty,omitzero"`
+	AcceptedEventDigest        string `json:"accepted_event_digest,omitempty,omitzero"`
 }
 
 // RelayOfferRequest selects an authenticated stream prefix or exact offered artifact misses.

@@ -76,27 +76,39 @@ func RelayResetSupersedes(retained, next db.RootResetManifest) error {
 // relayResetInstall is a verified checkpoint installation about to replace
 // the project's projection: everything the apply phase needs.
 type relayResetInstall struct {
-	bindingUID    string
-	projectID     int64
-	projectUID    string
-	pin           db.RootKeyPin
-	events        []db.RemoteEvent
-	provenance    db.RootResetProvenance
-	retained      RelayRetainedPostCheckpoint
-	downstream    []db.FederationEnrollment
+	bindingUID     string
+	projectID      int64
+	projectUID     string
+	pin            db.RootKeyPin
+	events         []db.RemoteEvent
+	provenance     db.RootResetProvenance
+	retained       RelayRetainedPostCheckpoint
+	downstream     []db.FederationEnrollment
 	config         db.RelayBindingConfig
 	checkpoint     db.RelayResetCheckpoint
 	rawCheckpoint  string
 	preservedLocal []db.RemoteEvent
+	retireOldLocal bool
+	retireOldEpoch int64
 }
 
 // RelaySpokeRestoreLocalBackend is an optional RelayResetBackend capability
 // used when recovering a leaf spoke restored behind its upstream hub, allowing
-// post-restore local-origin edits to survive the catch-up checkpoint and
-// enqueue cleanly into the new epoch.
+// post-restore local-origin edits to survive the catch-up checkpoint, enqueue
+// cleanly into the new epoch, and retire superseded old-epoch outbox rows.
 type RelaySpokeRestoreLocalBackend interface {
 	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string) ([]db.RemoteEvent, bool, error)
 	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, event db.RemoteEvent) error
+	RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error
+}
+
+// RelayHeldOutboxBackend is an optional RelayResetBackend capability that lets
+// per-task held push quarantines remain visible to lifecycle checks while
+// surviving unrelated root checkpoints.
+type RelayHeldOutboxBackend interface {
+	HasRelayHeldOutbox(ctx context.Context, projectUID string) (bool, error)
+	HasNonHeldRelayQuarantine(ctx context.Context, projectID int64, projectUID string) (bool, error)
+	AdvanceRelayHeldOutboxEpoch(ctx context.Context, projectUID, bindingUID string, newEpoch int64) error
 }
 
 // InstallReset verifies the pinned root and current upstream authority inside
@@ -225,6 +237,8 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 				if open {
 					return db.ErrFederationResetBlockedByPendingPush
 				}
+				install.retireOldLocal = true
+				install.retireOldEpoch = binding.RelayConfig.ResetEpoch
 				goto validatedUpstreamWork
 			}
 		}
@@ -233,7 +247,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		return err
 	}
 validatedUpstreamWork:
-	if err := p.installBlockers(ctx, install.projectID); err != nil {
+	if err := p.installBlockers(ctx, install.projectID, install.projectUID); err != nil {
 		return err
 	}
 	if err := p.Backend.ValidateRelayResetEvents(install.projectUID, install.events); err != nil {
@@ -247,11 +261,17 @@ validatedUpstreamWork:
 	return p.applyReset(ctx, install)
 }
 
-// installBlockers refuses an installation while the project holds quarantined
-// deliveries or an external root binding; neither state survives a projection
-// replacement.
-func (p RelayResetProtocol) installBlockers(ctx context.Context, projectID int64) error {
-	quarantined, err := p.Backend.RelayQuarantineOpen(ctx, projectID)
+// installBlockers refuses an installation while the project holds non-held
+// quarantined deliveries or an external root binding; neither state survives a
+// projection replacement.
+func (p RelayResetProtocol) installBlockers(ctx context.Context, projectID int64, projectUID string) error {
+	var quarantined bool
+	var err error
+	if heldBackend, ok := p.Backend.(RelayHeldOutboxBackend); ok {
+		quarantined, err = heldBackend.HasNonHeldRelayQuarantine(ctx, projectID, projectUID)
+	} else {
+		quarantined, err = p.Backend.RelayQuarantineOpen(ctx, projectID)
+	}
 	if err != nil {
 		return err
 	}
@@ -354,18 +374,28 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 	if err := p.installEpoch(ctx, install); err != nil {
 		return err
 	}
-	if len(install.preservedLocal) > 0 {
+	if heldBackend, ok := p.Backend.(RelayHeldOutboxBackend); ok {
+		if err := heldBackend.AdvanceRelayHeldOutboxEpoch(ctx, install.projectUID, install.bindingUID, install.config.ResetEpoch); err != nil {
+			return err
+		}
+	}
+	if install.retireOldLocal {
 		localBackend, ok := p.Backend.(RelaySpokeRestoreLocalBackend)
 		if !ok {
 			return db.ErrFederationResetBlockedByPendingPush
 		}
-		for _, event := range install.preservedLocal {
-			if err := localBackend.RequeueLocalRelayEvent(ctx, install.projectID, install.projectUID, event); err != nil {
+		if err := localBackend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch); err != nil {
+			return err
+		}
+		if len(install.preservedLocal) > 0 {
+			for _, event := range install.preservedLocal {
+				if err := localBackend.RequeueLocalRelayEvent(ctx, install.projectID, install.projectUID, event); err != nil {
+					return err
+				}
+			}
+			if err := p.Backend.MaterializeFederatedProject(ctx, install.projectID); err != nil {
 				return err
 			}
-		}
-		if err := p.Backend.MaterializeFederatedProject(ctx, install.projectID); err != nil {
-			return err
 		}
 	}
 	return nil

@@ -28,10 +28,12 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
 	recurrencePrefix := db.FederationRecurrenceMetadataPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
+	heldOutboxPrefix := db.RelayHeldOutboxMetadataPrefix + projectUID + "."
 	_, err := execer.ExecContext(ctx, `DELETE FROM meta
 		WHERE key = ?
 		   OR key = ?
 		   OR key = ?
+		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
@@ -45,7 +47,8 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 		resetPrefix, resetPrefix, transitionPrefix, transitionPrefix, pendingPrefix, pendingPrefix,
 		supersededPrefix, supersededPrefix, bootstrapPrefix, bootstrapPrefix,
 		identityDependencyPrefix, identityDependencyPrefix, ackPrefix, ackPrefix,
-		prunedCronPrefix, prunedCronPrefix, recurrencePrefix, recurrencePrefix)
+		prunedCronPrefix, prunedCronPrefix, recurrencePrefix, recurrencePrefix,
+		heldOutboxPrefix, heldOutboxPrefix)
 	if err != nil {
 		return err
 	}

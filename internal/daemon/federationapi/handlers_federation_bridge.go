@@ -3,8 +3,10 @@ package federationapi
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,11 +14,14 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -104,6 +109,11 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		ctx = db.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
 		ctx = db.WithRelayRequestedEpoch(ctx, in.Epoch)
 		checkpoint, err := store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
+		if errors.Is(err, db.ErrRelayResetNeedsUpstream) {
+			if fetchErr := fetchUpstreamRelayCheckpointForChild(ctx, cfg, store, in.ProjectID); fetchErr == nil {
+				checkpoint, err = store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
+			}
+		}
 		if err != nil {
 			return nil, relayTransportError(httpd.FinishPeerFenceRejection(ctx, err))
 		}
@@ -220,6 +230,9 @@ func relayTransportError(err error) error {
 	}
 	if apiErr := relayProjectTooLargeAPIError(err); apiErr != nil {
 		return apiErr
+	}
+	if errors.Is(err, db.ErrRelayResetNeedsUpstream) {
+		return api.NewError(http.StatusConflict, "relay_reset_unavailable", "intermediate relay has no installed root checkpoint and could not fetch one from upstream", "", nil)
 	}
 	if errors.Is(err, db.ErrEmbeddingArtifactMiss) {
 		return api.NewError(http.StatusConflict, "artifact_miss", "artifact is temporarily unavailable; retry after content synchronization", "", nil)
@@ -486,4 +499,70 @@ func relayEnrollmentNeedsReset(ctx context.Context, store db.Storage, bindingUID
 		return false, db.ErrTransactionFinalizationFailed
 	}
 	return capability.RelayEnrollmentNeedsReset(ctx, bindingUID)
+}
+
+func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config, store db.RelayResetStore, projectID int64) error {
+	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if binding.Role != db.FederationRoleSpoke || !binding.Enabled || binding.RelayConfig == nil {
+		return db.ErrRelayResetNeedsUpstream
+	}
+	credStore := cfg.FederationCredentialStore()
+	if credStore == nil {
+		return db.ErrRelayResetNeedsUpstream
+	}
+	cred, ok, err := credStore.FederationCredential(ctx, binding.HubProjectUID)
+	if err != nil || !ok || strings.TrimSpace(cred.Token) == "" {
+		return db.ErrRelayResetNeedsUpstream
+	}
+	baseURL, err := httpurl.CanonicalHTTPBaseURL(binding.HubURL)
+	if err != nil {
+		return err
+	}
+	opts := clientpkg.Opts{
+		AllowInsecure:     binding.AllowInsecure,
+		FederationSigning: cred.Signing,
+	}
+	var hc *http.Client
+	if cred.Certificate != "" {
+		transport, pinErr := config.CertificateTransport(baseURL, cred.Certificate)
+		if pinErr != nil {
+			return pinErr
+		}
+		hc, err = clientpkg.NewHTTPClientForTarget(ctx, baseURL, clientpkg.TargetAuth{Transport: transport, Token: cred.Token}, opts)
+	} else {
+		hc, err = clientpkg.NewHTTPClientWithBearer(ctx, baseURL, cred.Token, opts)
+	}
+	if err != nil {
+		return err
+	}
+	nextEpoch := binding.RelayConfig.ResetEpoch + 1
+	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/reset?epoch=%d", baseURL, binding.HubProjectID, nextEpoch)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Kata-Event-Features", db.SupportedEventFeatures)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, db.MaxRelayEnvelopeBytes+1<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return db.ErrRelayResetNeedsUpstream
+	}
+	var checkpoint db.RelayResetCheckpoint
+	if err := json.Unmarshal(body, &checkpoint, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	if checkpoint.Translation.Authority.Epoch < nextEpoch {
+		return db.ErrRelayResetNeedsUpstream
+	}
+	return store.InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
 }
