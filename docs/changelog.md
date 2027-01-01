@@ -31,6 +31,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   sync stops until you retry or skip one. The hub doesn't need an update. On
   PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
   up. See [Quarantine](operations/federation.md#quarantine).
+- Restore a backup of a disconnected shared project with `--new-instance` on
+  PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
   command. Repeat `--meta key=value` and `--unset key` to apply all changes
   together. If any key fails validation, the issue stays unchanged.
