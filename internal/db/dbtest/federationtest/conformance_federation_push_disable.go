@@ -254,15 +254,6 @@ func checkFederationPushStopKeepsUnsentWork(t *testing.T, store db.Storage) erro
 	waiting, _, err := store.PendingFederationPushStats(ctx, project.ID, store.InstanceUID(), 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), waiting, "only the unsent comment waits, not the accepted task")
-	// The hub may have purged the commented task, so even an unsent comment
-	// must hold back a reset that would rebuild the project around it.
-	require.ErrorIs(t, store.ResetFederatedProject(ctx, project.ID, 20, 19), db.ErrFederationResetBlockedByPendingPush)
-	kept, err := store.IssueByID(ctx, sent.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "already sent", kept.Title)
-	binding, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	assert.Equal(t, int64(8), binding.PullCursorEventID, "a refused reset leaves the pull position alone")
 	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "while off", Author: "bound-agent"})
 	require.ErrorIs(t, err, db.ErrFederatedReadOnly)
 
@@ -274,7 +265,79 @@ func checkFederationPushStopKeepsUnsentWork(t *testing.T, store db.Storage) erro
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, comment.UID, pending[0].UID)
+	return nil
+}
 
+// After a hub purge the spoke deletes its copy and downloads the project again.
+// An unsent new task would be lost, so it holds that back. An unsent edit does
+// not, even on the purged task, and every other task comes back with its own
+// unsent edits.
+func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	purged, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "purged on the hub", Author: "bound-agent"})
+	require.NoError(t, err)
+	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unrelated", Author: "bound-agent"})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke,
+		HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID,
+		ReplayHorizonEventID: 9, PullCursorEventID: 8, PushEnabled: true,
+		Actor: "bound-agent", Enabled: true,
+	})
+	require.NoError(t, err)
+	accepted, err := store.MaxLocalOriginEventID(ctx, project.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, accepted))
+	for _, issue := range []db.Issue{purged, other} {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "bound-agent", Body: "unsent comment"})
+		require.NoError(t, err)
+	}
+	_, _, err = store.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: other.ID, ToIssueID: purged.ID, Type: "blocks", Author: "bound-agent"},
+		db.LinkEventParams{EventType: "issue.linked", EventIssueID: other.ID, FromShortID: other.ShortID, FromUID: other.UID, ToShortID: purged.ShortID, ToUID: purged.UID, Actor: "bound-agent"})
+	require.NoError(t, err)
+	stop := func() {
+		t.Helper()
+		binding, err := store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		binding.PushEnabled = false
+		_, err = store.UpsertFederationBinding(ctx, binding)
+		require.NoError(t, err)
+	}
+	stop()
+
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 20, 19))
+	hub, err := uid.New()
+	require.NoError(t, err)
+	now := time.Now().UnixMilli()
+	baseline := []db.RemoteEvent{
+		dbtest.NewRemoteEvent(t, project, nil, "project.federation_enabled", "hub-agent", hub, now, []byte(`{}`)),
+		dbtest.NewRemoteEvent(t, project, &other.UID, "issue.snapshot", "hub-agent", hub, now+1, relocationSnapshotDocument(t, other)),
+	}
+	_, err = store.InsertRemoteEvents(ctx, project.ID, baseline)
+	require.NoError(t, err)
+	require.NoError(t, db.MaterializeFederatedEvents(ctx, store, project.ID, []string{baseline[0].EventUID, baseline[1].EventUID}))
+	back, err := store.IssueByUID(ctx, other.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	comments, err := store.CommentsByIssue(ctx, back.ID)
+	require.NoError(t, err)
+	assert.Len(t, comments, 1, "the unrelated task keeps its unsent comment")
+	_, err = store.IssueByUID(ctx, purged.UID, db.IncludeDeletedNo)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	waiting, _, err := store.PendingFederationPushStats(ctx, project.ID, store.InstanceUID(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), waiting, "both comments and the link still wait")
+
+	_, err = store.EnableFederationPush(ctx, project.ID, 0)
+	require.NoError(t, err)
+	unsent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "never sent", Author: "bound-agent"})
+	require.NoError(t, err)
+	stop()
+	require.ErrorIs(t, store.ResetFederatedProject(ctx, project.ID, 30, 29), db.ErrFederationResetBlockedByPendingPush)
+	kept, err := store.IssueByUID(ctx, unsent.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, "never sent", kept.Title)
 	return nil
 }
 

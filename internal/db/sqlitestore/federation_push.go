@@ -156,19 +156,16 @@ func (d *Store) PendingFederationPushStats(
 	if count, highWater, negotiated, err := d.pendingRelayRootStats(ctx, projectID, originInstanceUID); err != nil || negotiated {
 		return count, highWater, err
 	}
-	afterID, waits, err := db.PendingFederationPushCursor(ctx, d, projectID, afterID)
-	if err != nil || !waits {
-		return 0, 0, err
-	}
 
 	var count int64
 	var maxID sql.NullInt64
 	if err := d.QueryRowContext(ctx, `
 		SELECT COUNT(*), MAX(e.id)
 		  FROM events e
-		 WHERE e.project_id = ?
-		   AND e.origin_instance_uid = ?
-		   AND e.id > ?
+		 WHERE e.project_id = $1
+		   AND e.origin_instance_uid = $2
+		   AND e.id > $3
+		   AND e.id > `+db.FederationPushWaitsAfterSQL()+`
 		   AND `+db.FederationUnresolvedEventSQL("e"),
 		projectID, originInstanceUID, afterID).Scan(&count, &maxID); err != nil {
 		return 0, 0, fmt.Errorf("count pending federation push: %w", err)
@@ -337,7 +334,7 @@ func (d *Store) enableFederationPush(ctx context.Context, projectID int64, curso
 	}
 	next := existing
 	next.PushEnabled = true
-	nextCursor, err := db.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, existing.PushCursorEventID))
+	nextCursor, err := db.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, existing.PushCursorEventID), existing.PushCursorEventID)
 	if err != nil {
 		return db.FederationBinding{}, err
 	}

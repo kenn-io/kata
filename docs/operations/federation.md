@@ -2227,9 +2227,13 @@ project. Lease requests still go to the hub:
 - Edits the hub has not received stay on this computer. The command and
   `kata federation status` show how many wait. They go to the hub when you join
   again with `--push`. To keep them off the hub, don't turn push on again.
-- If the hub purges an issue while any edit waits, receiving stops with
-  `federation reset blocked by pending push` so that nothing is lost. See
-  [Receive again while edits wait](#receive-again-while-edits-wait).
+  The hub refuses an edit to an issue that it has purged, which
+  [quarantines the push](#quarantine) and holds the edits sent with it.
+- If a new issue, or an issue you moved into this project, never reached the
+  hub, a purge of any issue there stops receiving with
+  `federation reset blocked by pending push`. Otherwise Kata would delete the
+  unsent issue. Other waiting edits don't stop receiving. See
+  [Receive again while a new issue waits](#receive-again-while-a-new-issue-waits).
 
 The output always says what is in effect. The human output warns
 `push was on for <project> and is now OFF`. With `--agent`, read `push_enabled`,
@@ -2249,16 +2253,16 @@ Kata keeps push on and says why when:
   [change its intent](#change-replica-intent) instead.
 - The project has an active external root binding. Unbind the root first.
 
-#### Receive again while edits wait
+#### Receive again while a new issue waits
 
 If you can still push, join again with `--push` and let the project sync.
 
-If you can no longer push, or want to keep the edits to yourself, move the issues
-that have waiting edits to a project that is not shared:
+If you can no longer push, or want to keep the issue to yourself, move it to a
+project that is not shared:
 
 1. [Leave the hub](#leaving-a-federation) with `kata federation leave <project>`.
-2. Move each of those issues with `kata move <issue> <private-project>`. They
-   [stay private](#issues-moved-while-disconnected), with your edits.
+2. Move each unsent issue with `kata move <issue> <private-project>`. It
+   [stays private](#issues-moved-while-disconnected), with your edits.
 3. Join again without `--push`, with a new enrollment token from the hub. A token
    with only `pull` is enough; then also pass `--capabilities pull`.
 
@@ -3299,8 +3303,8 @@ checkpoint, which is how a root hub brings a project back under the
 receipts remain in the checkpoint.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
-events or an active quarantine. A spoke with push off refuses it while edits
-[wait to be sent](#receive-again-while-edits-wait). Negotiated relays use the full
+events or an active quarantine. A spoke with push off refuses it while an unsent
+[new issue waits](#receive-again-while-a-new-issue-waits). Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
 
 ## Consistency limitations

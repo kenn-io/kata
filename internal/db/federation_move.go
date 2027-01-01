@@ -38,7 +38,7 @@ func federationMoveSupersededSQL(alias string) string {
 
 // FederationResetOwedEventSQL excludes events retained for issues in another project.
 func FederationResetOwedEventSQL(alias string, postgres bool) string {
-	return FederationUnresolvedEventSQL(alias) + ` AND NOT (` + FederationEventReferencesMovedIssueSQL(alias, postgres) + `)`
+	return FederationUnresolvedEventSQL(alias) + ` AND NOT (` + FederationHeldEventSQL(alias) + `) AND NOT (` + FederationEventReferencesMovedIssueSQL(alias, postgres) + `)`
 }
 
 // FederationEventReferencesMovedIssueSQL includes every peer in link edits.
@@ -224,31 +224,6 @@ func PreserveFederationLeaveFenceOnStop(previous *FederationBinding, next Federa
 	return previous != nil && previous.IsDirectSpoke() && next.IsDirectSpoke() && !next.Enabled && !next.PushEnabled && previous.HubURL == next.HubURL && previous.HubProjectID == next.HubProjectID && previous.HubProjectUID == next.HubProjectUID && previous.Actor == next.Actor && previous.AllowInsecure == next.AllowInsecure
 }
 
-// heldFederationPushCursor returns the cursor after which local events wait
-// while push is off. The binding's own cursor wins once it is ahead, because a
-// skipped quarantine moves only that one.
-func heldFederationPushCursor(ctx context.Context, q MoveQuery, projectID int64) (int64, bool, error) {
-	var held, bound int64
-	err := q.QueryRowContext(ctx, `SELECT CAST(m.value AS BIGINT),COALESCE(b.push_cursor_event_id,0) FROM projects p
- JOIN meta m ON m.key=$1 || p.uid LEFT JOIN federation_bindings b ON b.project_id=p.id WHERE p.id=$2`, FederationHeldCursorPrefix, projectID).Scan(&held, &bound)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	return max(held, bound), err == nil, err
-}
-
-// PendingFederationPushCursor returns the cursor after which local events wait
-// for a push. It reports false when push is off and no events are held.
-func PendingFederationPushCursor(ctx context.Context, q MoveQuery, projectID, afterID int64) (int64, bool, error) {
-	held, found, err := heldFederationPushCursor(ctx, q, projectID)
-	if err != nil || found {
-		return max(held, afterID), found, err
-	}
-	var off bool
-	err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1 AND role='spoke' AND push_enabled=0)`, projectID).Scan(&off)
-	return afterID, !off, err
-}
-
 // HoldFederationPushOnStop keeps unsent edits for the next push when a joined
 // direct spoke stops pushing. It leaves the project as a leave followed by a
 // rejoin without push does, and refuses for the same owed moves as a leave.
@@ -267,41 +242,41 @@ func HoldFederationPushOnStop(ctx context.Context, tx *sql.Tx, previous *Federat
 	return RetainFederationHeldCursor(ctx, tx, previous.ProjectID, projectUID, origin)
 }
 
-// CheckHeldFederationReset refuses a reset while edits wait for a push that is
-// off, as ResetFederatedProjectIfNoPendingPush does while it is on. A rebuild
-// cannot apply a waiting edit to an issue that the hub purged.
+// FederationPushWaitsAfterSQL returns the event ID of project $1 after which
+// local events wait for the hub, besides those after the push cursor. While push
+// is off, only events held for the next push wait.
+func FederationPushWaitsAfterSQL() string {
+	return `COALESCE((SELECT CAST(m.value AS BIGINT) FROM meta m JOIN projects p ON m.key='` + FederationHeldCursorPrefix + `' || p.uid WHERE p.id=$1),
+ (SELECT 9223372036854775807 FROM federation_bindings WHERE project_id=$1 AND role='spoke' AND push_enabled=0), 0)`
+}
+
+// CheckHeldFederationReset refuses a reset that would delete issues created in
+// or moved into the project that wait for a push that is off. The reset keeps
+// other waiting edits.
 func CheckHeldFederationReset(ctx context.Context, tx *sql.Tx, projectID int64, origin string, postgres bool) error {
-	held, found, err := heldFederationPushCursor(ctx, tx, projectID)
-	if err != nil || !found {
-		return err
+	var pending bool
+	//nolint:gosec // G202: the SQL fragments use a fixed alias; values are bound.
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e JOIN federation_bindings b ON b.project_id=e.project_id
+ WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND b.push_enabled=0 AND e.id>b.push_cursor_event_id
+ AND e.id>`+FederationPushWaitsAfterSQL()+` AND `+FederationResetOwedEventSQL("e", postgres)+`)`, projectID, origin).Scan(&pending)
+	if err == nil && pending {
+		err = fmt.Errorf("%w: push is off and the hub has not received an issue created in or moved into this project; join again with --push, or leave, move that issue to a project that is not shared, and join again", ErrFederationResetBlockedByPendingPush)
 	}
-	var quarantined, pending bool
-	//nolint:gosec // G202: the SQL fragment uses a fixed alias; values are bound.
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_quarantine WHERE project_id=$1 AND skipped_at IS NULL),
- EXISTS(SELECT 1 FROM events e WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+FederationResetOwedEventSQL("e", postgres)+`)`,
-		projectID, origin, held).Scan(&quarantined, &pending); err != nil {
-		return err
-	}
-	if quarantined {
-		return ErrFederationResetBlockedByQuarantine
-	}
-	if pending {
-		return fmt.Errorf("%w: push is off and edits made here wait to be sent; join again with --push, or leave, move their issues to a project that is not shared, and join again", ErrFederationResetBlockedByPendingPush)
-	}
-	return nil
+	return err
 }
 
 // RestoreFederationPushCursor preserves offline edits when push resumes.
-func RestoreFederationPushCursor(ctx context.Context, tx *sql.Tx, projectID, cursor int64) (int64, error) {
-	held, found, err := heldFederationPushCursor(ctx, tx, projectID)
+func RestoreFederationPushCursor(ctx context.Context, tx *sql.Tx, projectID, cursor, bindingCursor int64) (int64, error) {
+	var held int64
+	err := tx.QueryRowContext(ctx, `SELECT CAST(m.value AS BIGINT) FROM meta m JOIN projects p ON m.key=$1 || p.uid WHERE p.id=$2`, FederationHeldCursorPrefix, projectID).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cursor, nil
+	}
 	if err != nil {
 		return 0, err
 	}
-	if !found {
-		return cursor, nil
-	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2)`, FederationHeldCursorPrefix, projectID)
-	return held, err
+	return max(held, bindingCursor), err
 }
 
 // federationKeptLocalSQL identifies events the hub refused after rejoin.
@@ -1229,8 +1204,7 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 func FederationHeldEventSQL(alias string) string {
 	return alias + `.type NOT IN ('issue.created','issue.moved',` + FederationSnapshotEventTypesSQL() + `)
  AND EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + FederationHeldCursorPrefix + `' || p.uid
- WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id)
- AND NOT EXISTS (SELECT 1 FROM federation_bindings skipped WHERE skipped.project_id=` + alias + `.project_id AND skipped.push_cursor_event_id>=` + alias + `.id)`
+ WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id)`
 }
 
 // ClearFederatedProjectEvents retains source envelopes still contributing to

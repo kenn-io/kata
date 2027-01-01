@@ -1770,7 +1770,7 @@ func federationProjectStatus(
 		PendingClaimCount:           pendingClaims,
 		ActiveQuarantineCount:       int64(len(activeQuarantines)),
 		ActiveQuarantines:           federationQuarantineSummaries(activeQuarantines),
-		ResetBlocker:                federationResetBlocker(pendingPush, activeQuarantines),
+		ResetBlocker:                federationResetBlocker(binding.PushEnabled && pendingPush > 0, activeQuarantines),
 		UnresolvedViolationCount:    unresolvedViolationCount,
 		RecentViolationCount:        int64(len(recentViolations)),
 		RecentViolations:            federationViolationSummaries(recentViolations),
@@ -1841,11 +1841,11 @@ func federationQuarantineSummary(q db.FederationQuarantine) api.FederationQuaran
 	}
 }
 
-func federationResetBlocker(pendingPush int64, quarantines []db.FederationQuarantine) string {
+func federationResetBlocker(pendingPush bool, quarantines []db.FederationQuarantine) string {
 	if len(quarantines) > 0 {
 		return "quarantine"
 	}
-	if pendingPush > 0 {
+	if pendingPush {
 		return "pending_push"
 	}
 	return ""

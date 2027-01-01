@@ -1398,7 +1398,7 @@ func ensureFederationReplicaState(
 	finishDrain := func() {}
 	if releaseAdoption == nil {
 		var err error
-		finishDrain, err = drainSyncForJoin(ctx, store, p)
+		finishDrain, err = drainSyncForAccessChange(ctx, store, p)
 		if err != nil {
 			return EnsureFederationReplicaResult{}, err
 		}
@@ -1590,14 +1590,14 @@ func ensureFederationReplicaState(
 	return result, nil
 }
 
-// drainSyncForJoin waits for running syncs of an attached replica and holds
-// new ones until the join is done. A sync turn reads the binding once, so one
-// that started before push turned off could still send, and one that started
-// before push turned on could reset the project without checking for local
-// changes. It drains even when the join seems to change nothing, because
-// another join can change push in between. Everything after the drain rereads
-// the binding. A relay binding drains later, after its binding is ensured.
-func drainSyncForJoin(ctx context.Context, store db.Storage, p EnsureFederationReplicaParams) (func(), error) {
+// drainSyncForAccessChange waits for running syncs and holds new ones while
+// an attached replica's bound actor moves or push turns on or off. A sync
+// turn reads the binding once; one that started read-only resets the project
+// without checking for local changes, which would delete changes made after
+// writes turn on. A request to stop pushing always waits, because another join
+// can turn push on before it finishes. Everything after the drain rereads the
+// binding. A relay binding drains later, after its binding is ensured.
+func drainSyncForAccessChange(ctx context.Context, store db.Storage, p EnsureFederationReplicaParams) (func(), error) {
 	if p.Relay != nil {
 		return func() {}, nil
 	}
@@ -1609,6 +1609,20 @@ func drainSyncForJoin(ctx context.Context, store db.Storage, p EnsureFederationR
 	}
 	if err != nil {
 		return nil, err
+	}
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		return func() {}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	startsPush := p.PushEnabled && !binding.PushEnabled
+	// A binding for another hub project conflicts later; it has no sync to
+	// drain for this one.
+	if binding.HubProjectUID != p.HubProjectUID ||
+		!p.StopPush && !startsPush && strings.TrimSpace(binding.Actor) == strings.TrimSpace(p.Credential.Actor) {
+		return func() {}, nil
 	}
 	return federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
 }

@@ -2290,15 +2290,17 @@ func TestEnsureFederationReplicaPushOffWaitsForRunningSync(t *testing.T) {
 			result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 			require.NoError(t, err)
 			require.Equal(t, params.PushEnabled, result.Binding.PushEnabled)
-			if name == "other project name" {
-				params.ProjectName = "another-name"
-			}
-			params.PushEnabled, params.StopPush = false, true
 			key := federationcoord.Key(store.InstanceUID(), result.Project.ID)
 			finishSync, err := federationcoord.BeginSync(t.Context(), key, store, result.Project.ID)
 			require.NoError(t, err)
 			finishSync = sync.OnceFunc(finishSync)
 			defer finishSync()
+			_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+			require.NoError(t, err, "a join that changes nothing does not wait")
+			if name == "other project name" {
+				params.ProjectName = "another-name"
+			}
+			params.PushEnabled, params.StopPush = false, true
 			type outcome struct {
 				result replica.EnsureFederationReplicaResult
 				err    error
