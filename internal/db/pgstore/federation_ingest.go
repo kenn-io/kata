@@ -387,6 +387,7 @@ func (s *Store) IngestFederationEvents(
 			cronAffected := false
 			fullReplay := false
 			var issueScope []string
+			var batchEvents []db.FoldEvent
 			seenScope := map[string]struct{}{}
 			addScope := func(eventType string, issueUID *string) {
 				if db.EventRequiredFeatures(eventType) == db.CronEventFeature {
@@ -425,6 +426,7 @@ func (s *Store) IngestFederationEvents(
 					linksAffected = true
 				}
 				addScope(input.event.Type, input.event.IssueUID)
+				batchEvents = append(batchEvents, feddb.FoldEventFromRemoteEvent(input.event))
 				result.InsertedEventUIDs = append(result.InsertedEventUIDs, input.event.EventUID)
 				auditEvents, err := s.annotateFederationIngestClaimWorkTx(
 					ctx, tx, params.ProjectID, input.event, db.ClaimPrincipal{
@@ -472,6 +474,7 @@ func (s *Store) IngestFederationEvents(
 					if feddb.FederationEventAffectsLinks(delta.Type) {
 						linksAffected = true
 					}
+					batchEvents = append(batchEvents, feddb.FoldEventFromDBEvent(event))
 					result.Events = append(result.Events, event)
 					result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
 					// The change comes from the pushing spoke, so a claim another
@@ -507,7 +510,7 @@ func (s *Store) IngestFederationEvents(
 				default:
 					if err := s.materializeFederatedProjectScopedTx(ctx, tx, params.ProjectID, federatedMaterializeOptions{
 						issueScope:        issueScope,
-						batchEventUIDs:    result.InsertedEventUIDs,
+						batchEvents:       batchEvents,
 						reconcileLinks:    linksAffected,
 						reconcileCron:     cronAffected,
 						acceptedEventUIDs: result.InsertedEventUIDs,

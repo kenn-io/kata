@@ -1,12 +1,60 @@
 package feddb
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
 )
+
+// FoldEventsFromDBEvents converts stored db.Event values into db.FoldEvent
+// values for BuildScopedLinkPlan.
+func FoldEventsFromDBEvents(events []db.Event) []db.FoldEvent {
+	if len(events) == 0 {
+		return nil
+	}
+	out := make([]db.FoldEvent, 0, len(events))
+	for _, ev := range events {
+		out = append(out, FoldEventFromDBEvent(ev))
+	}
+	return out
+}
+
+// FoldEventFromDBEvent converts one stored db.Event into a db.FoldEvent for
+// BuildScopedLinkPlan.
+func FoldEventFromDBEvent(ev db.Event) db.FoldEvent {
+	return db.FoldEvent{
+		UID:               ev.UID,
+		OriginInstanceUID: ev.OriginInstanceUID,
+		ProjectUID:        ev.ProjectUID,
+		IssueUID:          db.EventIssueUID(ev.IssueUID),
+		RelatedIssueUID:   db.EventIssueUID(ev.RelatedIssueUID),
+		Type:              ev.Type,
+		Actor:             ev.Actor,
+		Payload:           jsontext.Value(ev.Payload),
+		HLCPhysicalMS:     ev.HLCPhysicalMS,
+		HLCCounter:        ev.HLCCounter,
+	}
+}
+
+// FoldEventFromRemoteEvent converts one db.RemoteEvent into a db.FoldEvent for
+// BuildScopedLinkPlan.
+func FoldEventFromRemoteEvent(ev db.RemoteEvent) db.FoldEvent {
+	return db.FoldEvent{
+		UID:               ev.EventUID,
+		OriginInstanceUID: ev.OriginInstanceUID,
+		ProjectUID:        ev.ProjectUID,
+		IssueUID:          db.EventIssueUID(ev.IssueUID),
+		RelatedIssueUID:   db.EventIssueUID(ev.RelatedIssueUID),
+		Type:              ev.Type,
+		Actor:             ev.Actor,
+		Payload:           ev.Payload,
+		HLCPhysicalMS:     ev.HLCPhysicalMS,
+		HLCCounter:        ev.HLCCounter,
+	}
+}
 
 // ScopedLinkPlan describes the narrow set of links a scoped federation batch
 // must reconcile so apply cost stays proportional to the batch rather than the

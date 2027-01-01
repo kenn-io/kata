@@ -430,7 +430,7 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	}
 	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
 		issueScope:        issueScope,
-		batchEventUIDs:    insertedEventUIDs,
+		batchEvents:       feddb.FoldEventsFromDBEvents(insertedEvents),
 		reconcileLinks:    linksAffected,
 		reconcileCron:     cronAffected,
 		acceptedEventUIDs: insertedEventUIDs,

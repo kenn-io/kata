@@ -28,6 +28,7 @@ type federationMaterialization struct {
 	fullHistory         bool
 	linksAffected       bool
 	issueScope          []string
+	batchEvents         []db.FoldEvent
 	eventStamp          [32]byte
 	rowStamp            [32]byte
 	rowHasher           *federationRowHasher
@@ -221,6 +222,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 				scopedMoves:         true,
 				needsOwnershipFence: true,
 				issueScope:          issueScope,
+				batchEvents:         fresh,
 				linksAffected:       true,
 				cronAffected:        cronAffected,
 			}, nil
@@ -236,6 +238,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 				scopedMoves:         true,
 				needsOwnershipFence: true,
 				issueScope:          issueScope,
+				batchEvents:         fresh,
 				linksAffected:       true,
 				cronAffected:        cronAffected,
 			}, nil

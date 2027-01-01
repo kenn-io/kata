@@ -442,6 +442,7 @@ func (d *Store) ingestFederationEventsOnce(
 	if materialization.needsOwnershipFence && !hasOwnershipFence && anyFreshPrepared(prepared) {
 		return db.FederationIngestResult{}, errNeedsOwnershipFence
 	}
+	var batchEvents []db.FoldEvent
 	for _, in := range prepared {
 		if in.Duplicate {
 			continue
@@ -469,6 +470,7 @@ func (d *Store) ingestFederationEventsOnce(
 			closes = append(closes, db.FoldEvent{UID: ev.EventUID, IssueUID: db.EventIssueUID(ev.IssueUID), Actor: ev.Actor})
 		}
 		result.Accepted++
+		batchEvents = append(batchEvents, feddb.FoldEventFromRemoteEvent(ev))
 		result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.EventUID)
 		result.Events = append(result.Events, auditEvents...)
 		for _, auditEvent := range auditEvents {
@@ -503,6 +505,7 @@ func (d *Store) ingestFederationEventsOnce(
 			if err != nil {
 				return db.FederationIngestResult{}, err
 			}
+			batchEvents = append(batchEvents, feddb.FoldEventFromDBEvent(event))
 			result.Events = append(result.Events, event)
 			result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
 			// The change comes from the pushing spoke, so a claim another
@@ -553,7 +556,7 @@ func (d *Store) ingestFederationEventsOnce(
 			} else {
 				err = d.materializeFederatedProjectScopedTx(ctx, tx, p.ProjectID, federatedMaterializeOptions{
 					issueScope:        scope,
-					batchEventUIDs:    result.InsertedEventUIDs,
+					batchEvents:       batchEvents,
 					reconcileLinks:    linksAffected,
 					reconcileCron:     materialization.cronAffected,
 					acceptedEventUIDs: result.InsertedEventUIDs,

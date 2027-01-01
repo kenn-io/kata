@@ -70,7 +70,7 @@ func (d *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 			}
 			return d.materializeFederatedIssuesAfter(ctx, projectID, federatedMaterializeOptions{
 				issueScope:     materialization.issueScope,
-				batchEventUIDs: eventUIDs,
+				batchEvents:    materialization.batchEvents,
 				reconcileLinks: materialization.linksAffected,
 				reconcileCron:  materialization.cronAffected,
 			}, eventUIDs, nil)

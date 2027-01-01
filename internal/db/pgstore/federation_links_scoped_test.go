@@ -824,6 +824,73 @@ func TestPGScopedLinkReplayEdgeCases(t *testing.T) {
 		require.Equal(t, wantW.Revision, movedW.Revision, "newly created destination W revision must match full replay")
 	})
 
+	t.Run("mixed-project destination page reversing parent before move avoids false cycle", func(t *testing.T) {
+		for _, withOtherMove := range []bool{false, true} {
+			name := "plain"
+			if withOtherMove {
+				name = "with_other_move"
+			}
+			t.Run(name, func(t *testing.T) {
+				store, _ := openConformanceStore(t)
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				src, err := store.CreateProject(ctx, "mix-src-"+name)
+				require.NoError(t, err)
+				dest, err := store.CreateProject(ctx, "mix-dest-"+name)
+				require.NoError(t, err)
+				for _, proj := range []db.Project{src, dest} {
+					_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+						ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+						HubProjectID: proj.ID, HubProjectUID: proj.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+					})
+					require.NoError(t, err)
+				}
+				aIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "A", Author: "tester"})
+				require.NoError(t, err)
+				bIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "B", Author: "tester"})
+				require.NoError(t, err)
+				_, _, err = store.CreateLinkAndEvent(ctx,
+					db.CreateLinkParams{FromIssueID: aIssue.ID, ToIssueID: bIssue.ID, Type: "parent", Author: "tester"},
+					db.LinkEventParams{EventType: "issue.linked", EventIssueID: aIssue.ID, FromUID: aIssue.UID, FromShortID: aIssue.ShortID, ToUID: bIssue.UID, ToShortID: bIssue.ShortID, Actor: "tester"})
+				require.NoError(t, err)
+
+				origin, err := katauid.New()
+				require.NoError(t, err)
+				// Foreign-project envelope stored under src before A's move arrives,
+				// paired with dest's parent reversal in the same pulled page.
+				unlinkAB := pgScopedRemoteEvent(t, src, origin, aIssue.UID, "issue.unlinked",
+					fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"link_from_uid":%q,"link_to_uid":%q,"type":"parent"}`, aIssue.UID, aIssue.UID, bIssue.UID, aIssue.UID, bIssue.UID),
+					9_000_000_000_200)
+				linkBA := pgScopedRemoteEvent(t, dest, origin, bIssue.UID, "issue.linked",
+					fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"parent"}`, bIssue.UID, bIssue.UID, aIssue.UID),
+					9_000_000_000_201)
+				_, err = store.InsertRemoteEvents(ctx, src.ID, []db.RemoteEvent{unlinkAB})
+				require.NoError(t, err)
+				destBatch := []db.RemoteEvent{linkBA}
+				pulled := []string{unlinkAB.EventUID, linkBA.EventUID}
+				if withOtherMove {
+					mIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "M", Author: "tester"})
+					require.NoError(t, err)
+					moveM := pgScopedRemoteEvent(t, src, origin, mIssue.UID, "issue.moved",
+						fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:00:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"M","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}}`,
+							mIssue.UID, dest.UID, mIssue.ShortID, src.UID, mIssue.ShortID, mIssue.UID, mIssue.ShortID),
+						9_000_000_000_202)
+					destBatch = append(destBatch, moveM)
+					pulled = append(pulled, moveM.EventUID)
+				}
+				_, err = store.InsertRemoteEvents(ctx, dest.ID, destBatch)
+				require.NoError(t, err)
+
+				require.NoError(t, db.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(ctx, pulled), store, dest.ID, pulled))
+
+				bParent, err := store.ParentOf(ctx, bIssue.ID)
+				require.NoError(t, err)
+				require.Equal(t, aIssue.UID, bParent.ToIssueUID)
+				_, err = store.ParentOf(ctx, aIssue.ID)
+				require.ErrorIs(t, err, db.ErrNotFound)
+			})
+		}
+	})
+
 	t.Run("acknowledge superseded child snapshot excludes popular parent siblings and restores incoming parent", func(t *testing.T) {
 		store, dsn := openConformanceStore(t)
 		t.Cleanup(func() { require.NoError(t, store.Close()) })

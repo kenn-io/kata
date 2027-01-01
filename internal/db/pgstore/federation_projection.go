@@ -606,7 +606,7 @@ func (s *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 				default:
 					if err := s.materializeFederatedProjectScopedTx(applyCtx, tx, projectID, federatedMaterializeOptions{
 						issueScope:     issueScope,
-						batchEventUIDs: eventUIDs,
+						batchEvents:    feddb.FoldEventsFromDBEvents(events),
 						reconcileLinks: linksAffected,
 						reconcileCron:  cronAffected,
 					}); err != nil {
@@ -821,7 +821,7 @@ type federatedMaterializeOptions struct {
 	issueScope          []string
 	extraLinkScope      []string
 	extraParentChildren []string
-	batchEventUIDs      []string
+	batchEvents         []db.FoldEvent
 	reconcileLinks      bool
 	reconcileCron       bool
 	acceptedEventUIDs   []string
@@ -1138,22 +1138,9 @@ func (s *Store) materializeFederatedProjectScopedTx(
 				}
 			}
 			var plan *feddb.ScopedLinkPlan
-			if len(opts.batchEventUIDs) > 0 {
-				uidSet := make(map[string]struct{}, len(opts.batchEventUIDs))
-				for _, uid := range opts.batchEventUIDs {
-					uidSet[uid] = struct{}{}
-				}
-				var batchEvents []db.FoldEvent
-				for _, ev := range events {
-					if _, ok := uidSet[ev.UID]; ok {
-						batchEvents = append(batchEvents, ev)
-					}
-				}
-				if len(batchEvents) > 0 || len(extraLinkScope) > 0 {
-					plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, batchEvents, true)
-				}
-			}
-			if plan == nil {
+			if len(opts.batchEvents) > 0 {
+				plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, opts.batchEvents, true)
+			} else {
 				plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, nil, false)
 			}
 			for _, uid := range opts.extraParentChildren {
