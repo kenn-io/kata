@@ -18,9 +18,6 @@ func WebDaemonProxyRequestAllowed(r *http.Request, path string) bool {
 	if path == "/api/v1/daemon/settings" {
 		return false
 	}
-	if path == "/api/v1/embeddings/local/restart" {
-		return false
-	}
 	if path == "/api/v1/embeddings/local" {
 		return r.Method == http.MethodGet
 	}
@@ -33,7 +30,7 @@ func WebDaemonProxyRequestAllowed(r *http.Request, path string) bool {
 		return false
 	}
 	// The roster and browser telemetry belong to the daemon serving the page.
-	if path == "/api/v1/ui/daemons" || path == "/api/v1/ui/telemetry" || path == "/api/v1/ui/github-import" || path == "/api/v1/ui/folders" {
+	if path == "/api/v1/ui/daemons" || path == "/api/v1/ui/telemetry" || path == "/api/v1/ui/github-import" || path == "/api/v1/ui/folders" || path == PromoClaimPath {
 		return false
 	}
 	if (path == pathPing || path == pathHealth) && r.Method == http.MethodGet {

@@ -110,8 +110,14 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 	if err := streamExport(enc, KindRecurrence, store.ExportRecurrences(ctx, f)); err != nil {
 		return err
 	}
-	if err := streamExport(enc, KindIssue, store.ExportIssues(ctx, f)); err != nil {
-		return err
+	for issue, err := range store.ExportIssues(ctx, f) {
+		if err != nil {
+			return err
+		}
+		opts.countAttachments(issue.Metadata)
+		if err := writeRecord(enc, KindIssue, issue); err != nil {
+			return err
+		}
 	}
 	if err := streamExport(enc, KindComment, store.ExportComments(ctx, f)); err != nil {
 		return err

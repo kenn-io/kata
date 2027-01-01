@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
-	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -32,19 +31,6 @@ var (
 	// ErrFederationReplicaHubUnavailable classifies a target transport or
 	// server failure without exposing the remote response body.
 	ErrFederationReplicaHubUnavailable = errors.New("federation hub unavailable")
-
-	newFederationRebindHTTPClient = func(
-		_ context.Context, baseURL, token string,
-	) (*http.Client, error) {
-		httpClient := &http.Client{
-			Transport: httpurl.TransportFor(baseURL),
-			Timeout:   federationRebindRequestTimeout,
-		}
-		if err := (config.BearerPolicy{}).ConfigureClient(httpClient, baseURL, token); err != nil {
-			return nil, err
-		}
-		return httpClient, nil
-	}
 )
 
 // FederationRebindState describes whether one call performed the whole local
@@ -200,20 +186,21 @@ func RebindFederationReplica(
 	}
 	targetCredential := credential
 	targetCredential.HubURL = targetURL
+	targetCredential.Certificate = p.HubCatalog.CertificatePEM()
 	targetCredential.AllowInsecure = false
+	if !localState.credentialTarget || !localState.bindingTarget {
+		targetCredential.HubCatalog = p.HubCatalog.Name
+	}
 	finishOperation := FederationReplicaTransitions.registerHubOperation(key)
 	EnsureFederationReplicaMu.Unlock()
 	defer finishOperation()
 
-	fetchMetadata := p.FetchMetadata
-	if fetchMetadata == nil {
-		fetchMetadata = func(ctx context.Context, base, token string, id int64) (api.ProjectFederationBody, error) {
-			return FetchFederationRebindMetadata(ctx, base, token, id, credential.Signing)
-		}
+	var metadata api.ProjectFederationBody
+	if p.FetchMetadata == nil {
+		metadata, err = FetchFederationRebindMetadata(ctx, targetCredential)
+	} else {
+		metadata, err = p.FetchMetadata(ctx, targetURL, credential.Token, binding.HubProjectID)
 	}
-	metadata, err := fetchMetadata(
-		ctx, targetURL, credential.Token, binding.HubProjectID,
-	)
 	if err != nil {
 		return RebindFederationReplicaResult{}, err
 	}
@@ -498,15 +485,10 @@ func canonicalFederationRebindBaseURL(raw string) (string, error) {
 
 // FetchFederationRebindMetadata reads the project's metadata from a
 // replacement hub URL.
-func FetchFederationRebindMetadata(
-	ctx context.Context,
-	hubURL string,
-	token string,
-	hubProjectID int64,
-	signing *signingpolicy.Source,
-) (api.ProjectFederationBody, error) {
-	httpClient, err := newFederationRebindHTTPClient(ctx, hubURL, token)
-	if err != nil {
+func FetchFederationRebindMetadata(ctx context.Context, credential config.FederationCredential) (api.ProjectFederationBody, error) {
+	hubURL, hubProjectID := credential.HubURL, credential.HubProjectID
+	httpClient := &http.Client{Transport: httpurl.TransportFor(hubURL), Timeout: federationRebindRequestTimeout}
+	if err := credential.ConfigureBearerClient(httpClient, false); err != nil {
 		return api.ProjectFederationBody{}, NewFederationReplicaError(
 			ErrFederationReplicaHubUnavailable,
 			"configure replacement hub transport",
@@ -520,7 +502,7 @@ func FetchFederationRebindMetadata(
 			"check the HTTPS catalog endpoint",
 		)
 	}
-	if signing != nil {
+	if signing := credential.Signing; signing != nil {
 		if signing.HubURL != "" {
 			pinnedHubURL, pinErr := canonicalFederationRebindBaseURL(signing.HubURL)
 			requestedHubURL, requestedErr := canonicalFederationRebindBaseURL(hubURL)
@@ -532,7 +514,7 @@ func FetchFederationRebindMetadata(
 				)
 			}
 		}
-		if err := federationsigning.ConfigureClient(httpClient, hubURL, token, *signing); err != nil {
+		if err := federationsigning.ConfigureClient(httpClient, hubURL, credential.Token, *signing); err != nil {
 			return api.ProjectFederationBody{}, err
 		}
 	}

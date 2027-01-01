@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -66,5 +67,27 @@ func TestCatalogClientTokenSources(t *testing.T) {
 				assert.Equal(t, tt.want, got)
 			}
 		})
+	}
+}
+
+func TestDaemonCatalogRejectsInvalidTransport(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	for _, fields := range []string{
+		`certificate = ""`,
+		`certificate = "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----"`,
+		`certificate = "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----"`,
+		`credential_provider = []`,
+		`credential_provider = [" "]`,
+		`credential_provider = ["helper", "\u0000"]`,
+		"credential_provider = ['helper']\ntoken_env = 'EXAMPLE_TOKEN'",
+		"credential_provider = ['helper']\ntoken_file = '~/token'",
+		"credential_provider = ['helper']\ntoken = 'example'",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname='team'\nurl='https://kata.example.test'\n"+fields), 0o600))
+		for _, read := range []func() (*config.DaemonConfig, error){config.ReadDaemonCatalogAndAuthPolicy, config.ReadDaemonConfig} {
+			_, err := read()
+			require.ErrorContains(t, err, strings.Fields(fields)[0])
+		}
 	}
 }

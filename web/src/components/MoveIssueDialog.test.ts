@@ -126,12 +126,12 @@ describe('MoveIssueDialog', () => {
 
     await openMovePicker()
     await fireEvent.input(screen.getByRole('searchbox', { name: 'Find project' }), {
-      target: { value: 'road' },
+      target: { value: 'work shared' },
     })
-    expect(screen.queryByRole('button', { name: /Shared/ })).toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: /Roadmap/ }))
+    expect(screen.queryByRole('button', { name: /Home/i })).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: /Shared.*Work/ }))
 
-    expect(onMoveIssue).toHaveBeenCalledWith('project-roadmap')
+    expect(onMoveIssue).toHaveBeenCalledWith('project-shared-work')
     expect(screen.queryByRole('searchbox', { name: 'Find project' })).toBeNull()
   })
 

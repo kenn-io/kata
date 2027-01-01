@@ -2,6 +2,7 @@
   import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
+  import { SvelteMap } from 'svelte/reactivity'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
   import { TaskDrafts } from './lib/kata/taskDrafts'
@@ -12,9 +13,14 @@
   } from './lib/kata/types'
   import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
+  import { createULID } from './lib/ulid'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
+  import { newestTopLevel } from './lib/kata/view'
+  import { sortSetting } from './lib/kata/sort'
+  import { loadKataTaskColumnVisibility } from './lib/kata/columns'
   import AppShell from './components/AppShell.svelte'
+  import PromoNotice from './components/PromoNotice.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
   import type { MatchingTask } from './components/MatchingTasks.svelte'
@@ -129,7 +135,8 @@
     type UISnapshot,
     type UISnapshotIntent,
   } from './lib/state/snapshot'
-  import { loadPreferences, savePreferences, type Preferences } from './lib/state/preferences'
+  import { preferenceSetting, type Preferences } from './lib/state/preferences'
+  import { themeOptions } from './lib/state/theme'
   import { applicationRoutePath, currentApplicationBaseURL } from './lib/applicationBase'
   import { startSessionEndedReporting } from './lib/session-ended'
 
@@ -139,7 +146,7 @@
   const routePath = applicationRoutePath()
   const mountedApplication = currentApplicationBaseURL().pathname !== '/'
 
-  initTheme({ storageKey: 'kata.kit-ui.theme.v1' })
+  initTheme(themeOptions)
 
   if (window.location.pathname === '/') {
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
@@ -153,6 +160,7 @@
   let route = $state(initialRoute)
   let linkUpgradeRequired = false
   let acceptedRoute = $state<AppRoute | undefined>()
+  let preview = $state.raw<{ snapshot: UISnapshot; route: AppRoute } | undefined>()
   let returnPath = $state(launch.returnPath)
   let mode = $state(initialMode(launch, initialRoute, selectedAuthentication))
   let authority = $state.raw<SnapshotState<UISnapshotIntent, UISnapshot> | undefined>()
@@ -174,7 +182,7 @@
   // share of them. The same inputs keep the same object, so an unchanged
   // revalidation does not re-render the list.
   const shellSnapshot = $derived.by(() => {
-    const source = authority?.snapshot
+    const source = authority?.snapshot ?? preview?.snapshot
     if (!source) return undefined
     // A list shown from a task's snapshot leaves that task's detail behind.
     const listOnly = acceptedRoute !== undefined && acceptedRoute === listFromLoadedSnapshot
@@ -234,7 +242,8 @@
         ? 'host'
         : 'unavailable',
   )
-  let preferences = $state(loadPreferences())
+  const setting = preferenceSetting()
+  const preferences = $derived(setting.value)
   // How many closed issues the board's Closed column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
   let logbookLimit: number | 'all' = logbookPageSize
@@ -291,6 +300,8 @@
     rejectCredentialsAndRequireAuthentication,
   )
   setGeneratedFetch(browserFetch)
+  // A host app that drives the theme, such as the Kenn app, already has this tab.
+  const inHostTab = '__KIT_UI_HOST_THEME_CHOICE__' in globalThis
   let browserTelemetry: ReturnType<typeof startBrowserTelemetry> | undefined
   let stopQuietSubscription: (() => void) | undefined
   let sessionEnded: ReturnType<typeof startSessionEndedReporting> | undefined
@@ -331,6 +342,9 @@
     browserTelemetry = undefined
     reportAppOpened()
   }
+  function reportPromo(event: 'beta_notice_shown' | 'beta_notice_clicked'): void {
+    browserTelemetry?.reportVisit({ event, properties: {} })
+  }
   function reportScreenViewed(): void {
     if (destroyed || mode !== 'ready' || !acceptedRoute || !loadSessionCredentials()) return
     const screen = screenNameForRoute(acceptedRoute)
@@ -339,8 +353,9 @@
   $effect(() => {
     reportScreenViewed()
   })
+  const requestSnapshot = createUISnapshotRequest()
   const snapshots = new SnapshotController(
-    createUISnapshotRequest(),
+    requestSnapshot,
     uiSnapshotIntentKey,
     keepsEditingEnabled,
   )
@@ -422,8 +437,8 @@
     refresh: () => invalidations.refresh(),
     openEvents: () => {
       if (authority?.snapshot) stream.start(authority.cursor)
+      return () => stream.stop()
     },
-    closeEvents: () => stream.stop(),
     wallClockSensitive: () =>
       route.kind !== 'route-error' && route.filters.status.includes('ready'),
   })
@@ -436,6 +451,10 @@
   }
   const unsubscribe = snapshots.subscribe((state) => {
     authority = { ...state }
+    if (preview && (state.snapshot || !state.loading)) {
+      preview = undefined
+      if (!state.snapshot) mode = 'loading'
+    }
     if (
       state.snapshot &&
       !state.loading &&
@@ -474,12 +493,7 @@
   })
 
   $effect(() => {
-    if (
-      versionMismatch ||
-      mode === 'loading' ||
-      route.kind === 'route-error' ||
-      !authority?.snapshot
-    ) {
+    if (versionMismatch || mode === 'loading' || route.kind === 'route-error' || !shellSnapshot) {
       document.title = 'Kata'
     }
   })
@@ -502,15 +516,15 @@
     const popstate = () => {
       logbookLimit = logbookPageSize
       const next = parseRoute(new URL(window.location.href))
-      if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
-        fenceCredentialAudit()
+      const current = route.kind === 'kata' ? route : undefined
+      if (current?.view === 'settings' && current.section === 'access') fenceCredentialAudit()
       route = next
       if (next.kind === 'route-error') {
         mode = 'route-error'
         return
       }
-      mode = authority?.snapshot && !next.link ? 'ready' : 'loading'
-      loadRoute()
+      mode = (authority?.snapshot || preview) && !next.link ? 'ready' : 'loading'
+      if (!keepsOpeningList(current, next)) loadRoute()
     }
     // A tab opened in the background has no change event to report that it is hidden.
     scheduler.visibilityChanged(!document.hidden)
@@ -545,7 +559,6 @@
       browserTelemetry?.stop()
       sessionEnded?.stop()
       scheduler.stop()
-      stream.stop()
       invalidations.stop()
       snapshots.abort()
       daemonRosterAbort?.abort()
@@ -558,11 +571,6 @@
       cleanupTheme()
     }
   })
-
-  function updatePreferences(next: Preferences): void {
-    preferences = next
-    savePreferences(next)
-  }
 
   async function login(token: string, requestedPath: string): Promise<void> {
     const session = await exchangeLoginToken(token, requestedPath)
@@ -643,8 +651,18 @@
     if (next.view !== 'logbook') logbookLimit = logbookPageSize
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
-    mode = authority?.snapshot ? 'ready' : 'loading'
-    loadRoute()
+    mode = authority?.snapshot || preview ? 'ready' : 'loading'
+    if (!keepsOpeningList(current, next)) loadRoute()
+  }
+
+  function keepsOpeningList(current: AppRoute | undefined, next: AppRoute): boolean {
+    return (
+      preview !== undefined &&
+      current !== undefined &&
+      !next.link &&
+      uiSnapshotIntentKey(requestIntentForRoute(current)) ===
+        uiSnapshotIntentKey(requestIntentForRoute(next))
+    )
   }
 
   // Shows a list the accepted snapshot already holds, such as another project,
@@ -847,7 +865,7 @@
       return
     const { detail, data } = mutationState
     const candidates = data?.candidates as MatchingTask[]
-    mutationState = { kind: 'idle' }
+    takeMutationState()
     return { detail, candidates }
   }
 
@@ -876,7 +894,7 @@
             title,
             projectUID: project.uid,
             ...(parent ? { parentIssueUID: parent.issueUID } : {}),
-            key: globalThis.crypto.randomUUID(),
+            key: createULID(),
           }
     pendingCreate = create
     const options = { draft: title, createKey: create.key, actionKind: 'issue_created' }
@@ -1007,7 +1025,7 @@
   // A missing Docbank is a known failure that Attachments names, so it doesn't
   // leave the banner calling the write uncertain.
   function attachmentError(failure: string | undefined): string {
-    if (failure) mutationState = { kind: 'idle' }
+    if (failure) takeMutationState()
     return failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed'
   }
 
@@ -1031,9 +1049,7 @@
     if (!target) return false
     const identity = commentRetryIdentity(uid, body, reply)
     const comment =
-      pendingComment?.identity === identity
-        ? pendingComment
-        : { identity, key: crypto.randomUUID() }
+      pendingComment?.identity === identity ? pendingComment : { identity, key: createULID() }
     pendingComment = comment
     const accepted = await runTaskMutation({ draft: body }, (context) =>
       createComment(
@@ -1312,7 +1328,7 @@
   // two steps of one move; the renewed session is the same browser user, and
   // every guarded step still checks the revision, so nothing the board did not
   // show can be overwritten.
-  function moveBoardIssue(
+  async function moveBoardIssue(
     issue: KataTaskSummary,
     plan: BoardMovePlan,
     run: typeof runTaskMutation = runMutation,
@@ -1320,7 +1336,8 @@
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
-    return run({ draft: plan }, async (context) => {
+    let partial = false
+    const accepted = await run({ draft: plan }, async (context) => {
       let revision = issue.revision
       const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
@@ -1354,6 +1371,7 @@
         result = await step()
         if (result.status < 200 || result.status >= 300) break
         if (index === steps.length - 1) break
+        partial = true
         // The check guards the next step, so the last step skips it: a claim
         // that first clears an expired assignment moves the revision by two.
         // Otherwise each write moves the revision by exactly one, or not at
@@ -1372,6 +1390,8 @@
       }
       return result
     })
+    if (!accepted && partial && mutationState.kind === 'domain-error') await refreshSnapshot(true)
+    return accepted
   }
 
   // The issue revision a write returned, so the next step can expect it.
@@ -1442,7 +1462,7 @@
     const create =
       pendingBoardCreate?.identity === identity
         ? pendingBoardCreate
-        : { identity, key: globalThis.crypto.randomUUID() }
+        : { identity, key: createULID() }
     pendingBoardCreate = create
     const accepted = await runMutation(
       { draft: title, createKey: create.key, actionKind: 'issue_created' },
@@ -1496,11 +1516,14 @@
     controller: MutationController = mutations,
   ): Promise<boolean> {
     mutationPending = true
+    const startedOn = mutationLocation
     try {
       const result = await controller.execute(options, mutate)
       mutationState = { ...controller.state }
-      if (options.actionKind && mutationMessage(controller.state))
-        reportOutcome('error_shown', options.actionKind)
+      const message = mutationMessage(mutationState)
+      if (message) mutationMessages.set(startedOn, mutationState)
+      else mutationMessages.delete(startedOn)
+      if (options.actionKind && message) reportOutcome('error_shown', options.actionKind)
       return result !== false
     } finally {
       mutationPending = false
@@ -1520,6 +1543,26 @@
     })
     return runMutation(options, mutate, controller)
   }
+
+  const mutationMessages = new SvelteMap<string, MutationState>()
+  function locationFor(shown: KataRoute): string {
+    if (shown.kind === 'route-error') return shown.path
+    const account = authority?.snapshot?.capabilities.account
+    const target = shown.issueUID ?? [shown.view, shown.section, shown.projectUID, shown.board]
+    return JSON.stringify([activeDaemonID, account, target])
+  }
+  const mutationLocation = $derived(locationFor(acceptedRoute ?? route))
+
+  // Keep late results until their task is shown. A pending route still shows the old task.
+  const shownLocation = $derived(
+    mode === 'ready' && mutationLocation === locationFor(route) ? mutationLocation : undefined,
+  )
+  $effect(() => {
+    const location = shownLocation
+    return () => {
+      if (location) mutationMessages.delete(location)
+    }
+  })
 
   function selectedIssue(): NonNullable<UISnapshot['selected']>['issue'] | undefined {
     return authority?.snapshot?.selected?.issue
@@ -1575,6 +1618,7 @@
 
   function takeMutationState(): MutationState {
     const state = mutationState
+    mutationMessages.forEach((entry, key) => entry === state && mutationMessages.delete(key))
     mutationState = { kind: 'idle' }
     return state
   }
@@ -1592,7 +1636,7 @@
     return mutationMessage(state) ?? fallback
   }
 
-  function mutationMessage(state: MutationState): string | undefined {
+  function mutationMessage(state: MutationState = { kind: 'idle' }): string | undefined {
     if (state.kind === 'revision-conflict') {
       return `${state.code}: ${state.detail} Your draft was preserved.`
     }
@@ -1638,7 +1682,6 @@
     if (authenticationRecoveryPending || loadSessionCredentials() !== undefined) return false
     fenceCredentialAudit()
     scheduler.stop()
-    stream.stop()
     invalidations.pause()
     if (!snapshots.state.authenticationRequired) snapshots.markAuthenticationRequired()
     returnPath = window.location.pathname + window.location.search
@@ -1698,7 +1741,6 @@
 
   async function startAuthority(): Promise<boolean> {
     scheduler.stop()
-    stream.stop()
     const daemonAvailable = await loadDaemonRoster()
     if (destroyed || !daemonAvailable) return false
     const accepted = await invalidations.resume()
@@ -1841,7 +1883,6 @@
     localSignInRefused = false
     daemonError = undefined
     scheduler.stop()
-    stream.stop()
     invalidations.pause()
     fenceCredentialAudit()
     clearLoadedData()
@@ -1890,6 +1931,27 @@
     }
     daemonSwitching = false
     if (authenticationRecoveryCompletion === recovery) authenticationRecoveryCompletion = undefined
+  }
+
+  function showNewestFirst(next: AppRoute): boolean {
+    if (
+      daemonSwitching ||
+      next.projectUID ||
+      next.issueUID ||
+      next.link ||
+      next.board ||
+      (next.view && next.view !== 'inbox' && next.view !== 'all-open') ||
+      next.filters.status.length ||
+      next.filters.owner.length ||
+      next.filters.label.length ||
+      next.filters.relationship.length ||
+      next.filters.text
+    )
+      return false
+    const sort = sortSetting().value
+    return (
+      sort.key === 'updated' && sort.direction === 'desc' && loadKataTaskColumnVisibility().updated
+    )
   }
 
   async function refreshSnapshot(full: boolean): Promise<boolean> {
@@ -1942,7 +2004,31 @@
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
     const loaded = snapshots.state.intent
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute, loaded), { full })
+    const intent = requestIntentForRoute(snapshotRoute, loaded)
+    const pageAbort =
+      !snapshots.state.snapshot && !preview && showNewestFirst(snapshotRoute)
+        ? new AbortController()
+        : undefined
+    const page =
+      pageAbort &&
+      requestSnapshot({ ...intent, limit: 200 }, { signal: pageAbort.signal, full: true })
+    const load = snapshots.load(intent, { full })
+    const generation = snapshots.state.generation
+    void page
+      ?.then((response) => {
+        const state = snapshots.state
+        if (state.generation !== generation || !state.loading || response.status !== 200) return
+        const snapshot = newestTopLevel(response.snapshot, snapshotRoute.view !== 'all-open')
+        if (snapshot) {
+          preview = { snapshot, route: snapshotRoute }
+          mode = 'ready'
+        }
+      })
+      .catch(() => {
+        // The full request handles errors and retries.
+      })
+    const accepted = await load
+    pageAbort?.abort()
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
@@ -2109,24 +2195,27 @@
         onOpen={() => void refreshDaemonRoster()}
       />
     {/if}
-    {#if authority?.snapshot && mode === 'ready'}
+    {#if shellSnapshot && authority && mode === 'ready'}
+      {@const shownRoute = acceptedRoute ?? preview?.route ?? route}
       <!-- A new account starts with nothing the last one typed. -->
-      {#key shellSnapshot!.capabilities.account}
+      {#key shellSnapshot.capabilities.account}
         <AppShell
           {syncRefreshGeneration}
           {searchSettingsPostFetch}
-          route={acceptedRoute ?? route}
-          requestedRoute={route !== acceptedRoute ? route : undefined}
+          route={shownRoute}
+          requestedRoute={route !== shownRoute ? route : undefined}
           onSearchEmpty={() => reportOutcome('search_empty')}
-          snapshot={shellSnapshot!}
-          selfActor={shellSnapshot!.capabilities.actor_policy === 'identity'
-            ? shellSnapshot!.capabilities.account
+          snapshot={shellSnapshot}
+          selfActor={shellSnapshot.capabilities.actor_policy === 'identity'
+            ? shellSnapshot.capabilities.account
             : requestActor}
+          partial={preview !== undefined}
           loading={authority.loading}
           canMutate={authority.canMutate}
           {mutationPending}
           listBehind={authority.listBehind}
-          mutationMessage={mutationMessage(mutationState)}
+          mutationMessage={shownLocation && mutationMessage(mutationMessages.get(shownLocation))}
+          onDismissMutationMessage={() => mutationMessages.delete(mutationLocation)}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
           {preferences}
@@ -2137,7 +2226,7 @@
           {daemonSwitching}
           reconnecting={liveUpdatesReconnecting}
           stale={authority.stale}
-          readOnly={!authority.snapshot.capabilities.writable}
+          readOnly={!shellSnapshot.capabilities.writable}
           {daemonError}
           {credentialTokens}
           {credentialLoading}
@@ -2146,7 +2235,7 @@
           !authority.stale &&
           !authority.authenticationRequired &&
           issued?.daemonID === activeDaemonID &&
-          issued?.account === authority.snapshot.capabilities.account
+          issued?.account === shellSnapshot.capabilities.account
             ? issued?.plaintext
             : undefined}
           onIssued={(
@@ -2166,7 +2255,7 @@
           onSelectDaemon={(id: string) => void switchDaemon(id)}
           onOpenDaemon={() => void refreshDaemonRoster()}
           onRetryConnection={retryConnection}
-          onPreferencesChange={updatePreferences}
+          onPreferencesChange={(next: Preferences) => setting.set(next)}
           {ownerOptions}
           onNavigate={navigate}
           onShowAround={createGettingStarted}
@@ -2206,3 +2295,7 @@
     {/if}
   {/if}
 </main>
+<!-- An anonymous viewer has no session, so its claim would open the sign-in page. -->
+{#if mode === 'ready' && !versionMismatch && !inHostTab && loadSessionCredentials() !== undefined}
+  <PromoNotice fetch={browserFetch} onReport={reportPromo} />
+{/if}

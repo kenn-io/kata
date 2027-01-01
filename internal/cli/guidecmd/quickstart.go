@@ -59,6 +59,8 @@ Explicit server URLs stay pinned; restore their server or tunnel.
 
 const optionalSetupText = `
 Optional setup:
+For a temporary or sandboxed worker, choose its access before enrolling a spoke:
+https://katatracker.com/docs/operations/sandbox-workers/
 For federation, run kata federation identity on the spoke and give its instance UID
 and intended actor/project to the hub administrator. Keep the selected daemon pointed at the spoke.
 Enrollment, joining, and polling: https://katatracker.com/docs/operations/federation/

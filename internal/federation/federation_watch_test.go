@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,30 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/federationcoord"
 )
+
+func TestWatchAndHeldPollRespectProjectCertificates(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	grant := config.FederationCredential{HubURL: server.URL, HubProjectID: 1, Token: "project-token"}
+	pinned := grant
+	pinned.Certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	first, err := NewClient(t.Context(), server.URL, grant.Token, clientOptsForCredential(client.Opts{}, grant))
+	require.NoError(t, err)
+	second, err := NewClient(t.Context(), server.URL, pinned.Token, clientOptsForCredential(client.Opts{}, pinned))
+	require.NoError(t, err)
+
+	polls := newHubLongPolls(t.Context(), nil, nil, client.Opts{}, time.Minute, nil, nil, NewSyncRetries(), time.Now)
+	t.Cleanup(polls.stopAll)
+	polls.learnHub(server.URL, hubPollAdvertisement{wait: time.Minute, watchMax: 2})
+	group := polls.watchGroup(first, grant)
+	require.NotNil(t, group)
+	require.NotSame(t, group, polls.watchGroup(second, pinned))
+
+	held := heldPollFixture(1, 0, first.heldPollTarget(1))
+	ctx := withHubLongPolls(t.Context(), held)
+	require.Empty(t, hubHeldPullMiss(ctx, 1, 0, first.heldPollTarget(1)))
+	require.NotEmpty(t, hubHeldPullMiss(ctx, 1, 0, second.heldPollTarget(1)))
+}
 
 // awaitTurns waits for the runner to finish a pass for each project in ids, in
 // any order.

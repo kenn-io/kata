@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // RequireRepresentableWorkflows refuses to replace a project's history while
@@ -15,10 +16,10 @@ import (
 // event, a tombstone, or a restored row. Resets would otherwise discard
 // evidence a compatible version needs for recovery.
 func RequireRepresentableWorkflows(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	if err := db.CheckRetainedWorkflowSnapshots(ctx, tx, db.Project{ID: projectID}); err != nil {
+	if err := crondb.CheckRetainedWorkflowSnapshots(ctx, tx, db.Project{ID: projectID}); err != nil {
 		return err
 	}
-	_, err := db.CronSQL{Query: tx}.WorkflowsForReplay(ctx, db.CronList{ProjectID: projectID, IncludeDeleted: true}, true)
+	_, err := crondb.CronSQL{Query: tx}.WorkflowsForReplay(ctx, db.CronList{ProjectID: projectID, IncludeDeleted: true}, true)
 	if errors.Is(err, cron.ErrInvalid) {
 		return fmt.Errorf("%w: retained workflow row: %w", db.ErrFederationIngestValidation, err)
 	}
@@ -29,7 +30,7 @@ func RequireRepresentableWorkflows(ctx context.Context, tx *sql.Tx, projectID in
 // checkpoint whose snapshot retains an undecodable workflow document.
 func RequireRepresentableCheckpoint(snapshot db.RootResetSnapshot) error {
 	return db.EachResetSourceEvent(snapshot, func(event db.RemoteEvent) error {
-		return db.RepresentableWorkflowEvent(event.EventUID, event.Type, string(event.Payload))
+		return crondb.RepresentableWorkflowEvent(event.EventUID, event.Type, string(event.Payload))
 	})
 }
 

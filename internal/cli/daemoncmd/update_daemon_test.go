@@ -25,9 +25,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/selfupdate"
 
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
@@ -57,12 +57,12 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 		home, err := config.KataHome()
 		require.NoError(t, err)
 		release := oldRelease
-		if scenario == "settings helper exit" {
+		if scenario == "live search setup" {
 			release = newRelease
 		}
 		binary := installKata(t, filepath.Join(t.TempDir(), "kata"), release)
 		env := append(append([]string(nil), childEnv...), "KATA_HOME="+home, "KATA_DB="+filepath.Join(home, "kata.db"), "KATA_WORKSPACE="+workspace, "KATA_AUTHOR=user-a")
-		if scenario == "settings helper exit" {
+		if scenario == "live search setup" {
 			env = append(env, "HOME="+home, "USERPROFILE="+home)
 		}
 		if strings.Contains(scenario, "during drain") {
@@ -158,31 +158,36 @@ func TestDaemonLifecycle(t *testing.T) {
 	fixture := daemonLifecycle(t)
 	t.Run("update", func(t *testing.T) { testUpdateInstallDaemonLifecycle(t, fixture) })
 	t.Run("restart", func(t *testing.T) { testDaemonRestartLifecycle(t, fixture) })
-	t.Run("settings helper exit", func(t *testing.T) {
-		clitest.SetupKataEnv(t)
-		f := fixture(t, "settings helper exit")
-		path := filepath.Join(f.home, "config.toml")
-		cfg := []byte("[search.embeddings]\nbase_url = 'http://127.0.0.1:1/v1'\nmodel = 'nomic-embed-text'\ndims = 768\n")
-		require.NoError(t, os.WriteFile(path, cfg, 0o600))
-		t.Cleanup(func() { _ = os.WriteFile(path, cfg, 0o600) })
-		httpClient, baseURL := client.LocalHTTPClient(f.record().Endpoint().ConfigAddress())
-		code, _, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodPost, baseURL+"/api/v1/embeddings/local", nil)
+	t.Run("restore search on read-only TCP", func(t *testing.T) {
+		home := clitest.SetupKataEnv(t)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff=true\nbase_url='http://127.0.0.1:1/v1'\nmodel='example'\n"), 0600))
+		f := fixture(t, "read-only TCP")
+		stubDaemonExecutable(t, func() (string, error) { return f.binary, nil })
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 		require.NoError(t, err)
-		require.Equal(t, http.StatusAccepted, code)
-		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: observes the setup worker
-			_, body, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodGet, baseURL+"/api/v1/embeddings/local", nil)
-			var status api.LocalEmbeddingsStatus
-			return err == nil && json.Unmarshal(body, &status) == nil && status.Job != nil && status.Job.State == "restart"
-		}, 10*time.Second, 20*time.Millisecond)
-		require.NoError(t, os.WriteFile(path, []byte("[invalid"), 0o600))
-		code, _, err = clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodPost, baseURL+"/api/v1/embeddings/local/restart", nil)
+		cfg, err := config.ReadSearchConfig()
 		require.NoError(t, err)
-		require.Equal(t, http.StatusAccepted, code)
-		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: observes the detached helper exit
-			_, body, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodGet, baseURL+"/api/v1/embeddings/local", nil)
-			var status api.LocalEmbeddingsStatus
-			return err == nil && json.Unmarshal(body, &status) == nil && status.Job != nil && status.Job.State == "restart" && status.Job.Error != "" && status.CanRestart
-		}, 10*time.Second, 20*time.Millisecond)
+		require.True(t, cfg.Embeddings.Enabled())
+	})
+	t.Run("Ollama without a built-in server", func(t *testing.T) {
+		home := clitest.SetupKataEnv(t)
+		f := fixture(t, "live search setup")
+		stubDaemonExecutable(t, func() (string, error) { return f.binary, nil })
+		old, endpoint := config.BuiltInAvailable, localEmbeddingsEndpoint
+		t.Cleanup(func() { config.BuiltInAvailable, localEmbeddingsEndpoint = old, endpoint })
+		config.BuiltInAvailable = func() bool { return false }
+		localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+			if opts.SkipOllama {
+				return "", embedlocal.ErrNotFound
+			}
+			return "http://127.0.0.1:11434/v1", nil
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn"), nil, 0600))
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
+		require.NoError(t, err)
+		cfg, err := config.ReadSearchConfig()
+		require.NoError(t, err)
+		require.Equal(t, "http://127.0.0.1:11434/v1", cfg.Embeddings.BaseURL)
 	})
 	t.Run("restart selected generation", func(t *testing.T) {
 		clitest.SetupKataEnv(t)

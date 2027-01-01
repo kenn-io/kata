@@ -390,8 +390,8 @@ func printShowHuman(
 		status = cli.ClosedStatusLabel(b.Issue.ClosedReason, cli.SuccessorDisplay(b.Issue.Successor, ""))
 	}
 	if _, err := fmt.Fprintf(out, "%s  %s  [%s]  by %s\n",
-		b.Issue.ShortID,
-		textsafe.Line(b.Issue.Title),
+		textsafe.Line(b.Issue.ShortID),
+		textsafe.ProseLine(b.Issue.Title),
 		status,
 		textsafe.Line(authorname.Display(b.Issue.Author))); err != nil {
 		return err
@@ -434,7 +434,7 @@ func printShowHuman(
 				}
 			}
 		} else {
-			if _, err := fmt.Fprintln(out, textsafe.Block(b.Issue.Body)); err != nil {
+			if _, err := fmt.Fprintln(out, textsafe.Prose(b.Issue.Body)); err != nil {
 				return err
 			}
 		}
@@ -471,7 +471,7 @@ func printShowHuman(
 				}
 				continue
 			}
-			if _, err := fmt.Fprintf(out, "%s%s\n", prefix, textsafe.Block(c.Body)); err != nil {
+			if _, err := fmt.Fprintf(out, "%s%s\n", prefix, textsafe.Prose(c.Body)); err != nil {
 				return err
 			}
 		}
@@ -720,7 +720,7 @@ func renderShowFields(
 	fields := renderedShowFields{comments: make([][]string, len(response.Comments))}
 	if response.Issue.Body != "" && !view.oneComment {
 		rendered, err := renderer.Render(
-			ctx, cli.MarkdownDescription, textsafe.Block(response.Issue.Body), width,
+			ctx, cli.MarkdownDescription, textsafe.Prose(response.Issue.Body), width,
 		)
 		if err != nil {
 			return renderedShowFields{}, err
@@ -734,7 +734,7 @@ func renderShowFields(
 		prefix := showCommentPrefix(showCommentIdentity(comment, response.Issue.UID), comment.Author, db.CommentDisplayContribution(comment.AttributedTeammate, comment.Teammate))
 		fieldWidth := max(1, width-ansi.StringWidth(prefix))
 		rendered, err := renderer.Render(
-			ctx, cli.MarkdownComment, textsafe.Block(comment.Body), fieldWidth,
+			ctx, cli.MarkdownComment, textsafe.Prose(comment.Body), fieldWidth,
 		)
 		if err != nil {
 			return renderedShowFields{}, err
@@ -801,7 +801,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, operation string, view 
 	if _, err := fmt.Fprintf(w, "OK %s %s\n", operation, cli.AgentValue(b.Issue.ShortID)); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(w, "Issue: %s %s\n", cli.AgentValue(b.Issue.ShortID), cli.AgentValue(b.Issue.Title)); err != nil {
+	if _, err := fmt.Fprintf(w, "Issue: %s %s\n", cli.AgentValue(b.Issue.ShortID), cli.AgentText(b.Issue.Title)); err != nil {
 		return err
 	}
 	if b.Issue.Status != "" {
@@ -1027,7 +1027,7 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI, newest string) er
 			fields = append(fields, cli.AgentRowField("reply_kind", c.Reply.Kind), cli.AgentOptionalRowField("reply_to", &c.Reply.Handle))
 		}
 		excerpt := commentExcerpt(c.Body)
-		fields = append(fields, cli.AgentOptionalRowField("excerpt", &excerpt), cli.AgentOptionalRowField("edited_at", &c.EditedAt))
+		fields = append(fields, cli.AgentOptionalRowField("excerpt", &excerpt).Text(), cli.AgentOptionalRowField("edited_at", &c.EditedAt))
 		if c.Reply != nil && c.Reply.TargetEdited {
 			fields = append(fields, cli.AgentRowField("target_edited", "true"))
 		}
@@ -1041,9 +1041,9 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI, newest string) er
 
 // commentExcerpt is the first 80 bytes of a comment's first line.
 func commentExcerpt(body string) string {
-	line, _, _ := strings.Cut(textsafe.Block(body), "\n")
+	line, _, _ := strings.Cut(textsafe.Prose(body), "\n")
 	line = strings.TrimSpace(line)
-	return textcut.PrefixBytes(line, 80)
+	return textsafe.Prose(textcut.PrefixBytes(line, 80))
 }
 
 func assignmentExpiryTimeSuffix(expiresOn *time.Time) string {

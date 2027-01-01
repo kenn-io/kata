@@ -238,6 +238,31 @@ func TestUISnapshotSearchByMeaningFailureStillAnswers(t *testing.T) {
 	assert.Empty(t, got.titles)
 }
 
+func TestUIMeaningMatchesAfterTurnOff(t *testing.T) {
+	f := newUISemanticFixture(t)
+	cfg := f.config()
+	cfg.UIStore = f.store
+	cfg.CurrentSearch = func() httpd.SearchState { return httpd.SearchState{} }
+	ids, err := uiMeaningMatches(t.Context(), cfg, db.UISnapshotQuery{View: "all-open", Text: uiSemanticQuery})
+	require.NoError(t, err)
+	require.Nil(t, ids)
+}
+
+func TestUISnapshotSearchByMeaningEnabledLive(t *testing.T) {
+	f := newUISemanticFixture(t)
+	f.fill(t)
+	var state httpd.SearchState
+	read := uiSemanticServer(t, httpd.Config{DB: f.store, CurrentSearch: func() httpd.SearchState { return state }})(uiWebLocal)
+	query := uiSearch("all-open", uiSemanticQuery)
+	before := read(query, "")
+	require.Empty(t, before.titles)
+	state = f.config().Search()
+	after := read(query, before.etag)
+	require.Equal(t, http.StatusOK, after.status)
+	require.Equal(t, []string{uiSemanticTarget}, after.titles)
+	require.NotEqual(t, before.capabilities, after.capabilities)
+}
+
 func TestUISnapshotSearchByMeaningListsTasksIndexedSinceTheLastRead(t *testing.T) {
 	f := newUISemanticFixture(t)
 	f.fill(t)

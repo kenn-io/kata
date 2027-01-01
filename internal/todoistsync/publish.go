@@ -108,7 +108,7 @@ func (s *clientSession) addTask(ctx context.Context, title, body string) (string
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", statusCodeError(resp.StatusCode, action)
+		return "", issuesync.RejectedCreate(statusCodeError(resp.StatusCode, action))
 	}
 	var result struct {
 		SyncStatus    map[string]jsontext.Value `json:"sync_status"`
@@ -123,7 +123,7 @@ func (s *clientSession) addTask(ctx context.Context, title, body string) (string
 		HTTPCode int `json:"http_code"`
 	}
 	if status.Kind() == '{' && json.Unmarshal(status, &refused) == nil && refused.HTTPCode >= 400 {
-		return "", statusCodeError(refused.HTTPCode, action)
+		return "", issuesync.RejectedCreate(statusCodeError(refused.HTTPCode, action))
 	}
 	id := result.TempIDMapping[command.TempID.String()]
 	if string(status) != `"ok"` || ValidateID(id) != nil {

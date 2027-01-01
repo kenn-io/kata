@@ -28,6 +28,7 @@ func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
 	registerDaemonSettingsHandlers(humaAPI, cfg)
 	registerDoctorHandlers(humaAPI, cfg)
 	registerTelemetryHandlers(humaAPI, cfg)
+	registerPromoHandler(mux, cfg)
 	registerOpenAPIYAML(mux, cfg.HostAccess)
 	for _, register := range []httpd.RegisterRoutes{
 		projectapi.Register,

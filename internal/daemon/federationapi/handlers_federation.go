@@ -141,7 +141,8 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if in.Auto {
 			mode = "auto"
 		}
-		res, err := search.Hybrid(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, search.HybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
+		state := cfg.Search()
+		res, err := search.Hybrid(ctx, cfg.DB, state.VectorIndex, state.Embedder, search.HybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Downloading: state.Downloading, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
 		if err != nil {
 			if me, ok := errors.AsType[*search.ModeError](err); ok {
 				return nil, api.NewError(me.Status(), "unavailable", me.Error(), "", nil)
@@ -610,6 +611,13 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method:      "POST",
 		Path:        "/api/v1/federation/replicas",
 	}, func(ctx context.Context, in *api.CreateFederationReplicaRequest) (*api.CreateFederationReplicaResponse, error) {
+		var certificate string
+		if in.Body.Certificate != nil {
+			certificate = *in.Body.Certificate
+			if _, err := config.CertificateTransport(in.Body.HubURL, certificate); err != nil {
+				return nil, api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+			}
+		}
 		var signing *signingpolicy.Source
 		if in.Body.SigningKeyID != "" || in.Body.SigningKeyFile != "" || in.Body.SigningKeyEnv != "" {
 			if err := requireSigningSourceAuthority(ctx); err != nil {
@@ -644,6 +652,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				ReplayHorizonEventID: in.Body.ReplayHorizonEventID,
 				Credential: config.FederationCredential{
 					Signing:       signing,
+					Certificate:   certificate,
 					HubURL:        in.Body.HubURL,
 					HubProjectID:  in.Body.HubProjectID,
 					Token:         in.Body.Token,
@@ -665,11 +674,16 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, replica.FederationReplicaAPIError(err)
 		}
+		movedIssues, err := cfg.DB.LocallyMovedIssues(ctx, result.Project.ID)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
 		return &api.CreateFederationReplicaResponse{Body: api.CreateFederationReplicaResponseBody{
 			Project:               httpd.DbProjectToOut(result.Project),
 			Binding:               federationBindingToOut(result.Binding),
 			Adopted:               result.Adopted,
 			AdoptionSnapshotCount: result.AdoptionSnapshotCount,
+			MovedIssues:           api.FederationMovedIssuesOut(movedIssues),
 		}}, nil
 	})
 
@@ -1681,14 +1695,17 @@ func federationProjectStatus(
 			credentialMetadata = config.FederationCredentialMetadataFromStore(ctx, credentialStore, project.UID)
 		}
 	}
-	// The credential's allow_insecure is only meaningful for the hub it was
-	// recorded for: a stale credential from an older enrollment (e.g. a
+	// The credential's allow_insecure and hub_catalog are only meaningful for the
+	// hub it was recorded for: a stale credential from an older enrollment (e.g. a
 	// tokenless rejoin that skipped the credential rewrite) must not authorize
 	// plaintext bearer transport to the binding's CURRENT hub. Same URL
 	// normalization as the leave client's catalog matching.
-	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
-		credentialMetadata.HubProjectID == binding.HubProjectID &&
+	credentialMatchesHub := credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	var hubCatalog string
+	if credentialMatchesHub && httpd.ProjectOwnerAuthority(ctx) {
+		hubCatalog = credentialMetadata.HubCatalog
+	}
 	var lastError *string
 	var lastHubErrors []api.ErrorBody
 	if syncStatus.LastError != nil {
@@ -1718,13 +1735,14 @@ func federationProjectStatus(
 		PushEnabled:   binding.PushEnabled,
 		BoundActor:    binding.Actor,
 		HubURL:        binding.HubURL,
+		HubCatalog:    hubCatalog,
 		HubProjectID:  binding.HubProjectID,
 		HubProjectUID: binding.HubProjectUID,
 		Capabilities:  credentialMetadata.Capabilities,
 		// Opt-ins union: the binding is the durable record (it survives a
 		// credential loss during leave recovery); the same-hub credential copy
 		// keeps bindings recorded before allow_insecure was persisted working.
-		AllowInsecure:               binding.AllowInsecure || credentialAllowInsecure,
+		AllowInsecure:               binding.AllowInsecure || (credentialMatchesHub && credentialMetadata.AllowInsecure),
 		CredentialStatus:            credentialMetadata.Status,
 		ProviderStatus:              credentialMetadata.ProviderStatus,
 		CredentialExpiresAt:         credentialMetadata.ExpiresAt,
@@ -1906,10 +1924,14 @@ func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID
 			return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
 		}
 		if resetTo > 0 {
-			binding, _, err = store.RefreshProjectFederationBaseline(ctx, projectID, "federation")
+			// The reset may only tell local clients to reload. The federation
+			// read refreshes the baseline only when history was lost: a needless
+			// refresh restamps every issue and overrides spokes' offline edits.
+			result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projectID, Features: db.SupportedEventFeatures, Metadata: true})
 			if err != nil {
-				return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
+				return api.ProjectFederationBody{}, replica.FederationError(err)
 			}
+			binding = result.Binding
 		}
 	}
 	through := binding.ReplayHorizonEventID

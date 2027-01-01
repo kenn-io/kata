@@ -10,6 +10,7 @@ const (
 	TokenSourceToken     TokenSource = config.TokenKindToken
 	TokenSourceTokenFile TokenSource = config.TokenKindTokenFile
 	TokenSourceTokenEnv  TokenSource = config.TokenKindTokenEnv
+	TokenSourceProvider  TokenSource = config.TokenKindProvider
 	TokenSourceNone      TokenSource = config.TokenKindNone
 )
 
@@ -27,6 +28,8 @@ type CatalogDaemon struct {
 	// Unix socket entry it is the absolute unix:// URL as configured. It is
 	// empty for a local entry and for a relative socket path or unparsable URL.
 	URL string
+	// Certificate is the configured PEM trust bundle. Empty uses system roots.
+	Certificate string
 	// Home is the pinned local profile's KATA_HOME. Empty for any other entry.
 	Home string
 	// InstanceUID is the pinned local profile's expected database instance
@@ -34,10 +37,10 @@ type CatalogDaemon struct {
 	InstanceUID string
 	// AllowInsecure reports the entry's allow_insecure setting.
 	AllowInsecure bool
-	// TokenSource names which of token, token_file or token_env the entry
-	// sets, or none. Secrets and the files and variables they name are not read.
+	// TokenSource names the static selector or credential_provider, or none.
+	// Listing neither runs helpers nor discloses their arguments.
 	TokenSource TokenSource
-	// HasToken reports that the entry sets token, token_file or token_env.
+	// HasToken reports that the entry has a credential source.
 	// Credential files and environment variables are not read.
 	HasToken bool
 	// Active reports that active_daemon names this entry.
@@ -54,6 +57,7 @@ func DaemonCatalog() ([]CatalogDaemon, error) {
 	daemons := make([]CatalogDaemon, 0, len(cfg.Daemons))
 	for _, d := range cfg.Daemons {
 		daemons = append(daemons, CatalogDaemon{
+			Certificate:   d.CertificatePEM(),
 			Name:          d.Name,
 			Local:         d.Local,
 			Endpoint:      d.DisplayEndpoint(),

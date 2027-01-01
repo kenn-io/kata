@@ -214,6 +214,7 @@ type federationRecovery struct {
 
 type federationRecoveryCommand struct {
 	HubURL                 string
+	Certificate            string
 	HubProjectID           int64
 	HubProjectUID          string
 	ProjectName            string
@@ -347,6 +348,7 @@ func (m Model) handleFederationOpResult(out federationOpOutcome) (Model, tea.Cmd
 	m.federation.op.enroll = out.enroll
 	m.federation.op.leave = out.leave
 	m.federation.mode = federationModeResult
+	m.federation.detailScroll = 0
 	m.federation.loading = true
 	m.federation.err = nil
 	m.federation.gen++
@@ -424,28 +426,30 @@ func (m Model) routeFederationViewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
+// scrollFederationBody moves the detail or result screen by one row.
+func (m Model) scrollFederationBody(delta int) Model {
+	if m.height <= 0 {
+		return m
+	}
+	full := m
+	full.height = 0
+	full.federation.detailScroll = 0
+	lineCount := len(strings.Split(renderFederation(full), "\n"))
+	limit := max(0, lineCount-m.height+1)
+	m.federation.detailScroll = max(0, min(limit, min(m.federation.detailScroll, limit)+delta))
+	return m
+}
+
 func (m Model) routeFederationDetailKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "backspace":
 		m.federation.mode = federationModeList
 		m.federation.detailScroll = 0
 		return m, nil
-	case "up", "down":
-		if m.height <= 0 {
-			return m, nil
-		}
-		full := m
-		full.height = 0
-		full.federation.detailScroll = 0
-		lineCount := len(strings.Split(renderFederation(full), "\n"))
-		limit := max(0, lineCount-m.height+1)
-		m.federation.detailScroll = min(m.federation.detailScroll, limit)
-		if msg.String() == "up" {
-			m.federation.detailScroll = max(0, m.federation.detailScroll-1)
-		} else {
-			m.federation.detailScroll = min(limit, m.federation.detailScroll+1)
-		}
-		return m, nil
+	case "up":
+		return m.scrollFederationBody(-1), nil
+	case "down":
+		return m.scrollFederationBody(1), nil
 	case "r":
 		m.federation.loading = true
 		m.federation.err = nil
@@ -651,7 +655,12 @@ func (m Model) routeFederationResultKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "enter":
 		m.federation.mode = federationModeList
+		m.federation.detailScroll = 0
 		return m, nil
+	case "up":
+		return m.scrollFederationBody(-1), nil
+	case "down":
+		return m.scrollFederationBody(1), nil
 	}
 	return m, nil
 }
@@ -1338,8 +1347,10 @@ func runFederationEnrollment(
 	}
 	result.Enrollment = enrollment
 	result.Metadata = metadata
+	certificate := resolvedHub.resolved.Transport.CertificatePEM()
 	recovery := baseFederationRecovery(draft, active, resolvedHub, hubURL, hubProject, enrollment)
-	enrollmentClient, err := newFederationEnrollmentClient(ctx, hubURL, enrollment.Token, draft.AllowInsecure)
+	recovery.Command.Certificate = certificate
+	enrollmentClient, err := newFederationEnrollmentClient(ctx, hubURL, enrollment.Token, draft.AllowInsecure, certificate)
 	if err != nil {
 		recovery.Stage = "metadata"
 		recovery.Err = fmt.Errorf("hub %s: enrollment metadata fetch failed: %w", daemonName(resolvedHub), err)
@@ -1367,6 +1378,7 @@ func runFederationEnrollment(
 	}
 	replica, err := spoke.CreateFederationReplica(ctx, tuiclient.CreateFederationReplicaInput{
 		HubURL:                 hubURL,
+		Certificate:            certificate,
 		HubProjectID:           hubProject.ID,
 		HubProjectUID:          metadata.ProjectUID,
 		ProjectName:            replicaProjectName,

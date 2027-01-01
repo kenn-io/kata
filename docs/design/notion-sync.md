@@ -4,15 +4,19 @@
 issue-sync lifecycle, existing persisted storage, and native import
 rules. Commands and the shipped operating contract are documented in the
 [Notion sync guide](../operations/notion-sync.md). No database schema change was
-required. Completion write-back and the future assessment below remain deferred.
+required. Status sync is one-way by default; optional two-way status write-back
+(`--status-sync=two-way`) is now implemented (see
+[issue status sync](issue-status-sync.md)).
 
 ## Purpose and assumptions
 
 Mirror one Notion task data source into one Kata project. A task created,
 reassigned, edited, completed, or reopened in Notion becomes a native Kata issue
 on the next successful sync, subject to the existing import timestamp rules.
-An agent can work with those issues using normal Kata commands. Closing an
-issue locally does **not** complete the Notion task in v1.
+An agent can work with those issues using normal Kata commands. Status sync is
+one-way by default (closing an issue locally does not update the Notion task);
+optional two-way status (`--status-sync=two-way`) writes local close and reopen
+actions back to Notion.
 
 The requested behavior is the current [GitHub mirror](github-sync.md): Notion
 owns upstream state; Kata polls from the daemon and stores native issues,
@@ -27,8 +31,9 @@ Operating assumptions:
   guess completion from English names, colors, group order, or a localized UI.
 - A data source fits the bounded read limits below. Very large collections need
   a later partitioning or webhook design.
-- Matching GitHub's one-way behavior matters more than covering every Notion
-  feature. Comments, native due dates, relations, and write-back are deferred.
+- Matching GitHub's one-way default matters more than covering every Notion
+  feature. Comments, native due dates, and relations remain deferred; optional
+  two-way status write-back is supported via `--status-sync=two-way`.
 
 ## Existing mechanisms and choice
 
@@ -268,7 +273,7 @@ request headers, or transport dumps in durable errors or logs.
 | --- | --- |
 | Page UUID | Stable `page:<uuid>` import mapping under the data source key |
 | Title property's complete plain text | `[Notion] <title>` by default; `--title-prefix=false` retains the title and adds the `notion` label. Empty text becomes `(untitled)`, prefixed when enabled. |
-| Enhanced markdown | Body followed by `\n---\nImported from Notion: <page-url>` |
+| Enhanced markdown | Body with an empty line between top-level blocks, followed by `\n\n---\nImported from Notion: <page-url>`. Sync compares the text Notion returned, without the signatures in file addresses. |
 | Selected completed status option ID | `status=closed`, `closed_reason=done` |
 | Any other valid status option, or null status | `status=open`, no closed fields |
 | First person in complete selected people property | Owner `notion:<user_uuid>`; empty means unassigned |
@@ -308,8 +313,9 @@ and add/remove the presentation label at the latest observed source version,
 including after local scalar edits. Other labels retain their normal ownership
 and timestamp rules; existing local labels are never adopted by the source.
 Older replays cannot refresh presentation labels, and the latest observed source
-timestamp is retained so repeated older replays stay stale. Local updates never
-go to Notion.
+timestamp is retained so repeated older replays stay stale. In the default
+one-way mode, local updates never go to Notion; with optional two-way status
+sync, only local close and reopen status actions are written back.
 
 Due dates are explicitly deferred: `db.ImportItem` currently has no
 `scheduled_on` or `deadline_on`. Existing columns alone do not make import,
@@ -436,7 +442,7 @@ V1 is ready when these observable contracts hold:
    ambiguous discovery and unknown inputs fail before durable enablement.
 2. Completion, reopen, title/body, and owner changes appear after a successful
    sync according to the local-edit rules above; replay creates no duplicate issue or
-   event, and local close causes no Notion request that mutates content.
+   event, and in one-way mode local close causes no Notion request that mutates content.
 3. Renames retain stable mappings; semantic remapping and source retargeting
    are rejected. Since changes reset the cursor without deleting old imports.
 4. Paginated, rate-limited, partial, oversized, concurrently changed, and
@@ -448,7 +454,8 @@ V1 is ready when these observable contracts hold:
    points; late updates cannot overwrite a successor. GitHub tests retain
    their existing parent/comment/presentation/progress behavior.
 7. Credentials stay daemon-side and fixed-origin; redirect and error fixtures
-   demonstrate no token leakage. Operator docs label this as one-way and
+   demonstrate no token leakage. Operator docs label status sync as one-way by
+   default (with optional two-way status) and
    explain the source, mapping, size, permission, and timestamp limits.
 
 The original read-only scope below is superseded for explicit status updates by
@@ -494,6 +501,6 @@ Any new persisted outbox/state requires separate explicit schema consent.
 The HTTP status write itself is small. A standalone connector is moderate
 provider/conformance work using existing machinery; safely combining collection
 mirroring and completion has greater lifecycle/ownership scope. Neither is
-inherently impractical. Keep v1 one-way as requested and assess that follow-up
-on these concrete boundaries, without promising
-that local closure will already update Notion.
+inherently impractical. Keep the default one-way and make two-way status
+write-back an explicit opt-in (implemented in
+[issue status sync](issue-status-sync.md)).

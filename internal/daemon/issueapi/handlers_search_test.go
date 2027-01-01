@@ -2,6 +2,7 @@ package issueapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -35,6 +37,20 @@ func TestSearchEndpoint_ReturnsHitsWithScores(t *testing.T) {
 		"baseline lexical responses omit optional degradation fields")
 	assert.NotContains(t, body, `"title":"unrelated"`,
 		"unrelated issue should not appear in results")
+}
+
+func TestSearchEndpoint_DownloadingModel(t *testing.T) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.CurrentSearch = func() httpd.SearchState { return httpd.SearchState{Downloading: true} }
+	})
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	daemontest.CreateIssueViaHTTP(t, env, pid, "fix login crash")
+
+	resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=login&mode=hybrid")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "fix login crash")
+	require.Contains(t, string(body), "downloading the local search model")
+	require.Equal(t, "true", resp.Header.Get("X-Kata-Embeddings-Configured"))
 }
 
 func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *testing.T) {
@@ -229,5 +245,147 @@ func TestSearchEndpointMissingKeyIsValidation(t *testing.T) {
 		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 		assert.Contains(t, string(bs), "no embedding API key")
 		assert.NotContains(t, string(bs), "internal")
+	}
+}
+
+func TestSearchAllIssues(t *testing.T) {
+	env := testenv.New(t)
+	a := daemontest.InitLocalWorkspace(t, env, "proj-a")
+	b := daemontest.InitLocalWorkspace(t, env, "proj-b")
+	first := daemontest.MakeIssue(t, env, a, "history one")
+	second := daemontest.MakeIssue(t, env, b, "history two")
+	_, err := env.DB.AddLabel(t.Context(), second.ID, "bug", "tester")
+	require.NoError(t, err)
+	const path = "/api/v1/search?q=history&mode=lexical&limit=1"
+	type hit struct {
+		Issue       db.Issue `json:"issue"`
+		ProjectName string   `json:"project_name"`
+		QualifiedID string   `json:"qualified_id"`
+	}
+	var page struct {
+		Results  []hit  `json:"results"`
+		Next     string `json:"next_cursor"`
+		Complete bool   `json:"complete"`
+	}
+	daemontest.EnvGetJSON(t, env, path, &page)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "proj-a#"+first.ShortID, page.Results[0].QualifiedID)
+	assert.Equal(t, "proj-a", page.Results[0].ProjectName)
+	assert.NotEmpty(t, page.Results[0].Issue.ProjectUID)
+	require.NotEmpty(t, page.Next)
+	next := path + "&cursor=" + url.QueryEscape(page.Next)
+	scope := map[string]string{"X-Kata-Project-Scope": `["` + second.ProjectUID + `"]`}
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, scope)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), "history two")
+	assert.NotContains(t, string(body), "history one")
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodGet, next, nil, scope)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	daemontest.EnvGetJSON(t, env, next, &page)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, second.ID, page.Results[0].Issue.ID)
+	assert.True(t, page.Complete)
+	for _, suffix := range []string{"&status=closed", "&exclude_label=bug", "&project_ids=1"} {
+		resp, _ := daemontest.EnvGetRaw(t, env, next+suffix)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	}
+	for _, suffix := range []string{fmt.Sprintf("&project_ids=%d", b), "&label=bug&status=open"} {
+		daemontest.EnvGetJSON(t, env, path+suffix, &page)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, second.ID, page.Results[0].Issue.ID)
+	}
+	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), first.ID, "tester", "fixture cleanup")
+	require.NoError(t, err)
+	daemontest.EnvGetJSON(t, env, path+"&exclude_label=bug", &page)
+	require.Empty(t, page.Results)
+	daemontest.EnvGetJSON(t, env, path+"&include_deleted=true&exclude_label=bug", &page)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, first.ID, page.Results[0].Issue.ID)
+}
+
+func TestSearchAllMatchingComment(t *testing.T) {
+	env := testenv.New(t)
+	for _, name := range []string{"proj-a", "proj-b"} {
+		issue := daemontest.MakeIssue(t, env, daemontest.InitLocalWorkspace(t, env, name), "packing list")
+		_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "zephyr crates for " + name})
+		require.NoError(t, err)
+	}
+	var page struct {
+		Results []api.SearchHit `json:"results"`
+	}
+	daemontest.EnvGetJSON(t, env, "/api/v1/search?q=zephyr&mode=lexical", &page)
+	require.Len(t, page.Results, 2)
+	for i, name := range []string{"proj-a", "proj-b"} {
+		require.NotNil(t, page.Results[i].MatchedComment)
+		assert.Regexp(t, "^c:[a-z0-9]{6,26}$", page.Results[i].MatchedComment.Handle)
+		assert.Equal(t, "zephyr crates for "+name, page.Results[i].MatchedComment.Excerpt)
+	}
+}
+
+func TestSearchAllValidation(t *testing.T) {
+	env := testenv.New(t)
+	visible := daemontest.InitLocalWorkspace(t, env, "visible-project")
+	for _, suffix := range []string{"", "&mode=hybrid", "&mode=semantic", "&mode=auto"} {
+		resp, body := daemontest.EnvGetRaw(t, env, "/api/v1/search?q=history"+suffix)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, suffix)
+		assert.Contains(t, string(body), "mode", suffix)
+	}
+	for _, tc := range []struct{ suffix, message string }{
+		{"&project_ids=", "project_ids must contain positive integers"},
+		{"&status=", "status must be open or closed"},
+		{"&project_id=", "project_id is unsupported; use project_ids"},
+		{fmt.Sprintf("&project_id=%d", visible), "project_id is unsupported; use project_ids"},
+	} {
+		t.Run(tc.suffix, func(t *testing.T) {
+			resp, body := daemontest.EnvGetRaw(t, env, "/api/v1/search?q=history&mode=lexical"+tc.suffix)
+			require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+			assert.Contains(t, string(body), tc.message)
+		})
+	}
+}
+
+func TestSearchEndpoint_IncludesBlockedState(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+
+	blockerID := daemontest.CreateIssueViaHTTP(t, env, pid, "Prepare artifact release")
+	blockedID := daemontest.CreateIssueViaHTTP(t, env, pid, "Publish artifact zzzblocked")
+	readyID := daemontest.CreateIssueViaHTTP(t, env, pid, "Verify artifact zzzblocked")
+	_, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
+		FromIssueID: blockerID,
+		ToIssueID:   blockedID,
+		Type:        "blocks",
+		Author:      "alice",
+	})
+	require.NoError(t, err)
+
+	var out struct {
+		Results []struct {
+			Issue struct {
+				ID int64 `json:"id"`
+			} `json:"issue"`
+			Blocked bool `json:"blocked"`
+		} `json:"results"`
+	}
+	paths := []string{daemontest.ProjectPath(pid) + "/search?q=zzzblocked", "/api/v1/search?q=zzzblocked&mode=lexical"}
+	for _, path := range paths {
+		out.Results = nil
+		daemontest.EnvGetJSON(t, env, path, &out)
+		byID := map[int64]bool{}
+		for _, hit := range out.Results {
+			byID[hit.Issue.ID] = hit.Blocked
+		}
+		assert.Equal(t, map[int64]bool{blockedID: true, readyID: false}, byID, path)
+	}
+
+	_, _, _, err = env.DB.CloseIssue(t.Context(), blockerID, "done", "alice", "", nil)
+	require.NoError(t, err)
+	for _, path := range paths {
+		out.Results = nil
+		daemontest.EnvGetJSON(t, env, path, &out)
+		assert.Len(t, out.Results, 2, path)
+		for _, hit := range out.Results {
+			assert.False(t, hit.Blocked, "search hit %d should be unblocked after blocker closes", hit.Issue.ID)
+		}
 	}
 }

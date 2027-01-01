@@ -478,7 +478,9 @@ func TestStoppedSeries(t *testing.T) {
 			d := newRepeatDaemon(t, closed, closed)
 			var response api.MutationResponse
 			response.Body.Issue, response.Body.Event, response.Body.Changed = closed.issue, fakeEvent(closed.issue), true
-			response.Body.ParentReady = &api.IssueRef{ShortID: "ccc3", QualifiedID: "example-project#ccc3", Title: "Reports", Status: "open"}
+			parent := fakeIssue("ccc3", "Reports")
+			response.Body.ParentReady = &api.IssueRef{UID: parent.UID, ShortID: parent.ShortID, QualifiedID: parent.QualifiedID, Title: parent.Title, Status: parent.Status}
+			d.Respond("GET "+fakeIssuePath(parent.UID, "/graph"), api.ReachableGraphResponse{})
 			d.Respond("POST "+fakeIssuesPath+"/aaa1/actions/close", response)
 			var got struct {
 				Hints []cli.Hint `json:"hints"`

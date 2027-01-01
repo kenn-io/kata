@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-24
+last_edited: 2026-12-30
 ---
 
 # Backup and restore
@@ -21,6 +21,11 @@ Use `kata import` to rebuild a database from a backup or add one scoped
 project snapshot to an existing database.
 
 ## Use JSONL exports
+
+Back up Docbank separately before moving or deleting the original data.
+Kata exports references to attached files, but the files stay in Docbank.
+If the exported issues have attachments, `kata export` prints the count
+to stderr unless you use `--quiet`.
 
 Do not copy `~/.kata/kata.db` while the daemon is running. Kata uses SQLite WAL
 mode, so recent writes can live in `kata.db-wal`; a plain file copy can look
@@ -204,13 +209,13 @@ are read-only. Run `kata daemon restart` after editing `config.toml` by hand.
 With backups enabled, an auto-started daemon stays up between backups; disabling
 backups releases it to shut down when idle.
 
-Set `KATA_BACKUP_DIR=/data/backups` to configure scheduled backups through the
-environment. The daemon takes a full JSONL snapshot shortly after startup (or
-right away when you save a new schedule in Settings), then takes another every
-`24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to positive Go
-durations such as `6h` and `720h`. Retention can instead be a count of newest
-backups, including the new one. Retention defaults to `720h`, or 30 days. You
-can configure the same settings in `config.toml`:
+To configure scheduled backups through the environment, set
+`KATA_BACKUP_DIR=/data/backups`. The daemon takes a full JSONL snapshot shortly
+after startup (or right away when you save a new schedule in **Settings**), then
+takes another every `24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN`
+to positive Go durations such as `6h` and `720h`. Retention defaults to `720h`
+(30 days), or it can instead be a count of newest backups, including the new
+one. You can configure the same settings in `config.toml`:
 
 ```toml
 [backup]
@@ -220,9 +225,10 @@ retain = "720h"
 # retain = "7"
 ```
 
-Environment settings override the matching config keys. Without `dir`,
-scheduling is disabled and the interval and retention can remain configured.
-An invalid duration stops startup. Each daemon creates its owner-only storage subdirectory when its schedule starts.
+Environment settings override the matching config keys, and an invalid duration
+stops startup. Without `dir`, scheduling is disabled, though the interval and
+retention can remain configured. Each daemon creates its owner-only storage
+subdirectory when its schedule starts.
 
 Kata exports all projects, including soft-deleted rows, through the same
 consistent snapshot exporter as `kata export`. Exports run serially, and each
@@ -628,30 +634,30 @@ mapping, see [Migrating from Beads](../guide/migrating-from-beads.md).
 
 ## Restore with published issues
 
-Issue publication adds a local recovery journal. JSONL exports
-omit this journal and imports ignore injected journal records. Exported mappings
-still identify publications attached before the backup. A raw database snapshot
+Issue publication adds a local recovery journal. JSONL exports omit this journal
+and imports ignore injected journal records, though exported mappings still
+identify publications attached before the backup. A raw database snapshot
 contains only the state present when that snapshot was taken.
 
-Restoring older data cannot undo remote creations. Kata cannot universally
+Restoring older data cannot undo remote creations, and Kata cannot universally
 prevent duplicates after a rollback that erased a publication or its mapping.
 
-1. Stop every daemon using the target database before raw database replacement.
+1. Before raw database replacement, stop every daemon using the target database.
    Keep provider credentials unavailable during the first restored startup so
    scheduled sync cannot run before reconciliation.
-2. Disable each restored provider binding with
-   `kata sync <provider> disable` in its project. Restore credential access
-   only after the bindings are disabled.
+2. Disable each restored provider binding in its project with
+   `kata sync <provider> disable`, and restore credential access only after the
+   bindings are disabled.
 3. Inspect upstream objects created since the backup. For each confirmed
    publication whose native issue exists in the restored project, attach its
    identity with `kata sync <provider> publish <issue-ref> --adopt <remote-id>`.
    Adoption requires the same source and does not create another object. If the
    native issue is absent or ownership conflicts, reconcile the records before
    continuing.
-4. Resolve any retained pending attempts using the
+4. Resolve any retained pending attempts with the
    [publication recovery commands](../reference/cli.md#recover-an-uncertain-result).
    Re-enable bindings only after reconciliation, then resume ordinary sync and
    new publications.
 
 A live unresolved attempt also blocks destructive in-place JSONL replay.
-Resolve that attempt before replay; do not discard the journal to bypass it.
+Resolve that attempt before replay, and do not discard the journal to bypass it.

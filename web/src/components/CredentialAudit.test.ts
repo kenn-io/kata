@@ -66,7 +66,6 @@ describe('CredentialAudit', () => {
       return true
     }
     const onRefresh = vi.fn()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const onIssued = vi.fn()
     const onDismissIssued = vi.fn()
     const view = render(CredentialAudit, {
@@ -100,10 +99,13 @@ describe('CredentialAudit', () => {
     )
     await view.rerender({ error: undefined })
     await fireEvent.click(screen.getByRole('button', { name: 'Revoke Build worker' }))
-    expect(confirm).toHaveBeenCalledWith('Revoke Build worker?')
+    const question = screen.getByRole('dialog', { name: 'Revoke Build worker?' })
+    await fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    expect(calls).toEqual(['/api/v1/tokens'])
+    await fireEvent.click(screen.getByRole('button', { name: 'Revoke Build worker' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Revoke token' }))
     expect(calls).toEqual(['/api/v1/tokens', '/api/v1/tokens/7/actions/revoke'])
     await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2))
-    confirm.mockRestore()
   })
 
   it('explains the switch and sends nothing on Cancel', async () => {

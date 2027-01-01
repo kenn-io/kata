@@ -40,8 +40,9 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if cfg.ReconcilerHealth != nil {
-			h := cfg.ReconcilerHealth()
+		state := cfg.Search()
+		if state.ReconcilerHealth != nil {
+			h := state.ReconcilerHealth()
 			if h.LastSuccessAt == nil || h.Backlog > 0 || h.LastError != "" {
 				snapshot.Indexing = &api.LocalEmbeddingsIndexing{
 					Done: h.Embedded + h.Skipped, Total: h.Embedded + h.Skipped + h.Backlog,
@@ -88,20 +89,5 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, httpd.InternalAPIError(err)
 		}
 		return status(ctx)
-	})
-	huma.Register(humaAPI, huma.Operation{OperationID: "restartLocalEmbeddings", Method: http.MethodPost, Path: "/api/v1/embeddings/local/restart", DefaultStatus: http.StatusAccepted, Errors: []int{403, 404, 409}}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
-		if cfg.LocalEmbeddings == nil {
-			return nil, api.NewError(404, "not_found", "local embeddings setup is unavailable", "", nil)
-		}
-		if !httpd.LocalEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
-			return nil, api.NewError(403, "forbidden", "local embeddings setup requires daemon administration", "", nil)
-		}
-		if err := cfg.LocalEmbeddings.Restart(ctx); err != nil {
-			if errors.Is(err, httpd.ErrLocalEmbeddingsBusy) {
-				return nil, api.NewError(409, "conflict", err.Error(), "", nil)
-			}
-			return nil, httpd.InternalAPIError(err)
-		}
-		return &struct{}{}, nil
 	})
 }

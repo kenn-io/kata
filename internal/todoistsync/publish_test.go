@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/issuesync"
 )
 
 // itemAdd is the item_add command of one Sync API request.
@@ -44,7 +46,7 @@ func TestPublishTodoist(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer destination.Close()
-	for _, scenario := range []string{"success", "empty_body", "null_updated", "wrong_project", "refused", "drop", "503", "empty_response", "unmapped", "malformed", "redirect", "admission"} {
+	for _, scenario := range []string{"success", "empty_body", "null_updated", "wrong_project", "refused", "drop", "400", "409", "503", "empty_response", "unmapped", "malformed", "redirect", "admission"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates, admissions := 0, 0
 			cfg := testConfig()
@@ -73,8 +75,10 @@ func TestPublishTodoist(t *testing.T) {
 						require.NoError(t, err)
 						_ = conn.Close()
 						return
-					case "503":
-						w.WriteHeader(503)
+					case "400", "409", "503":
+						status, err := strconv.Atoi(scenario)
+						require.NoError(t, err)
+						w.WriteHeader(status)
 						_, _ = w.Write([]byte("secret diagnostic"))
 						return
 					case "refused":
@@ -144,6 +148,8 @@ func TestPublishTodoist(t *testing.T) {
 			} else {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "secret")
+				_, definitive := errors.AsType[*issuesync.DefinitiveCreateError](err)
+				require.Equal(t, scenario == "400" || scenario == "refused", definitive, "only a proven rejection may allow another create")
 				if scenario == "wrong_project" {
 					require.Equal(t, "task:"+row.ID, remote.ExternalID, "a created task keeps its ID for recovery")
 				} else {

@@ -55,8 +55,9 @@ func registerHealthHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if diagnostics {
 			out.Body.DBPath = cfg.DB.Path()
 		}
-		if diagnostics && cfg.ReconcilerHealth != nil {
-			h := cfg.ReconcilerHealth()
+		state := cfg.Search()
+		if diagnostics && state.ReconcilerHealth != nil {
+			h := state.ReconcilerHealth()
 			out.Body.Embeddings = &api.EmbeddingsHealth{
 				Configured:      h.Configured,
 				ErrorPresent:    h.LastError != "",
@@ -70,8 +71,8 @@ func registerHealthHandlers(humaAPI huma.API, cfg httpd.Config) {
 				StartedAt:       h.StartedAt,
 				LastProgressAt:  h.LastProgressAt,
 			}
-			if cfg.Embedder != nil {
-				c := cfg.Embedder.CredentialHealth()
+			if state.Embedder != nil {
+				c := state.Embedder.CredentialHealth()
 				out.Body.Embeddings.Credential = c.Credential
 				out.Body.Embeddings.CredentialSource = c.CredentialSource
 				out.Body.Embeddings.CredentialReason = c.CredentialReason

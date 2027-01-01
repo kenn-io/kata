@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
@@ -74,7 +75,7 @@ func (d *Store) relayCheckpointSizeTx(ctx context.Context, tx *sql.Tx, project d
 	if err != nil {
 		return db.RelayCheckpointSize{}, err
 	}
-	cron, err := db.CronDefinitionSnapshots(ctx, tx, project)
+	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)
 	if err != nil {
 		return db.RelayCheckpointSize{}, err
 	}
@@ -167,7 +168,7 @@ func relayOmittedIssueClocksTx(ctx context.Context, tx *sql.Tx, projectID int64)
 // checks never run against an open cursor.
 func relayCheckpointEventPageTx(ctx context.Context, tx *sql.Tx, projectID, after int64) ([]db.Event, error) {
 	// #nosec G202 -- The event-type predicate is fixed native SQL; all project and cursor values remain bound.
-	rows, err := tx.QueryContext(ctx, eventSelect+` WHERE e.project_id=$1 AND e.id>$2 AND `+pgFederationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT $3`, projectID, after, relayCheckpointEventPage)
+	rows, err := tx.QueryContext(ctx, eventSelect+` WHERE e.project_id=$1 AND e.id>$2 AND `+pgFederationPushEventTypeCondition("e.type")+` AND NOT `+db.FederationPrivateEventSQL("e")+` ORDER BY e.id LIMIT $3`, projectID, after, relayCheckpointEventPage)
 	if err != nil {
 		return nil, err
 	}

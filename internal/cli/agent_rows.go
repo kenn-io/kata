@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -11,11 +12,18 @@ import (
 type AgentField struct {
 	Name  string
 	Value *string
+	prose bool
 }
 
 // AgentRowField returns a field with value.
 func AgentRowField(name, value string) AgentField {
 	return AgentField{Name: name, Value: &value}
+}
+
+// Text marks the field as prose, such as a title or a message. See AgentText.
+func (f AgentField) Text() AgentField {
+	f.prose = true
+	return f
 }
 
 // AgentOptionalRowField returns a field that is absent when value is nil or
@@ -36,9 +44,9 @@ func AgentRowIntField(name string, value *int64) AgentField {
 	return AgentField{Name: name, Value: &s}
 }
 
-// AgentRowFloatField returns a field with two decimals.
-func AgentRowFloatField(name string, value float64) AgentField {
-	s := fmt.Sprintf("%.2f", value)
+// AgentRowFloatField returns a field with the given number of decimals.
+func AgentRowFloatField(name string, value float64, decimals int) AgentField {
+	s := strconv.FormatFloat(value, 'f', decimals, 64)
 	return AgentField{Name: name, Value: &s}
 }
 
@@ -71,7 +79,11 @@ func writeAgentFieldLine(w io.Writer, lead string, fields ...AgentField) error {
 		if f.Value == nil {
 			continue
 		}
-		if _, err := fmt.Fprintf(w, " %s=%s", f.Name, AgentValue(*f.Value)); err != nil {
+		value := AgentValue(*f.Value)
+		if f.prose {
+			value = AgentText(*f.Value)
+		}
+		if _, err := fmt.Fprintf(w, " %s=%s", f.Name, value); err != nil {
 			return err
 		}
 	}

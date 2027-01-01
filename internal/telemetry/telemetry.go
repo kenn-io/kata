@@ -76,6 +76,8 @@ func NewReporter(opts Options) (*Reporter, error) {
 		Source:      "daemon",
 	},
 		posthog.WithAllowedEvent("setup_finished"),
+		posthog.WithAllowedEvent("beta_notice_shown"),
+		posthog.WithAllowedEvent("beta_notice_clicked"),
 		posthog.WithAllowedEvent("daemon_active",
 			posthog.AllowProperty("project_count", projectCountBuckets),
 		),

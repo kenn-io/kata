@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { isRecord } from '../src/test/fetch'
 import { commandWidthExcess } from './copy-command'
 import { expect, test } from './fixtures'
@@ -170,6 +170,43 @@ const right = (box: { x: number; width: number } | null) => box!.x + box!.width
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
+
+  for (const layout of ['list', 'board']) {
+    test(`a long refusal leaves Dismiss and Complete reachable in the ${layout}`, async ({
+      page,
+      kata,
+    }) => {
+      const credentials = await kata.launch(page)
+      const parent = await kata.seedIssue(page, credentials, { title: 'Publish release notes' })
+      for (let i = 1; i <= 10; i++) {
+        await kata.seedIssue(page, credentials, {
+          title: `Check section ${i} for missing links and update the examples to match the latest release before publishing the guide`,
+          links: [{ type: 'parent', to_ref: parent.uid }],
+        })
+      }
+      const board = layout === 'board' ? '&layout=board' : ''
+      await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&issue=${parent.uid}${board}`)
+      const complete = page.getByRole('button', { name: 'Complete…' })
+      await complete.tap()
+      const dialog = page.getByRole('dialog', { name: 'Complete task' })
+      await dialog.getByRole('button', { name: 'Complete' }).tap()
+      await expect(dialog).toContainText('10 open children')
+      await dialog.getByRole('button', { name: 'Cancel' }).tap()
+
+      const dismiss = page.getByRole('button', { name: 'Dismiss' })
+      await expect(dismiss).toBeInViewport()
+      await expect(complete).toBeInViewport()
+      await complete.click({ trial: true })
+      const message = page.getByText(/10 open children/)
+      const scrolled = await message.evaluate((node) => {
+        node.scrollTop = node.scrollHeight
+        return node.scrollTop
+      })
+      expect(scrolled).toBeGreaterThan(0)
+      await dismiss.tap()
+      await expect(message).toHaveCount(0)
+    })
+  }
 
   test('Settings pills wrap and remain reachable by keyboard', async ({ page, kata }) => {
     await kata.launch(page)
@@ -655,6 +692,15 @@ test('the task count sits beside the list title', async ({ page, kata }) => {
   expect(count.x - (title.x + title.width)).toBeLessThan(40)
 })
 
+async function dragSidebar(page: Page, delta: number) {
+  const handle = page.getByRole('separator', { name: 'Resize sidebar' })
+  const grip = (await handle.boundingBox())!
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + grip.width / 2 + delta, grip.y + grip.height / 2, { steps: 5 })
+  return handle
+}
+
 test('the navigation sidebar resizes and collapses, and keeps both across reloads', async ({
   page,
   kata,
@@ -664,15 +710,11 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
   await kata.seedIssue(page, credentials, { title: 'Divider example task' })
   await page.goto(`${kata.origin}/kata?view=all-open`)
   const sidebar = page.locator('.kata-sidebar')
-  const handle = page.getByRole('separator', { name: 'Resize sidebar' })
   const header = page.locator('.table-header')
   await expect(header).toBeVisible()
   const startWidth = (await sidebar.boundingBox())!.width
 
-  const grip = (await handle.boundingBox())!
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(grip.x + grip.width / 2 + 120, grip.y + grip.height / 2, { steps: 5 })
+  const handle = await dragSidebar(page, 120)
   // The lit divider spills 1px into the list, which the column header must not cover.
   const seam = (await handle.boundingBox())!
   const row = (await header.boundingBox())!
@@ -839,3 +881,30 @@ function iconOffsets(options: Locator) {
     }),
   )
 }
+
+test('resizing the sidebar keeps the theme chosen in another tab', async ({
+  page,
+  context,
+  kata,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await kata.launch(page)
+  const settings = await context.newPage()
+  await settings.goto(page.url())
+  await settings.getByRole('button', { name: 'Settings', exact: true }).click()
+  await settings.getByRole('button', { name: 'General' }).click()
+  await settings.getByRole('radio', { name: 'Dark' }).click()
+  await expect(settings.locator('html')).toHaveClass(/\bdark\b/)
+
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+  const sidebar = page.locator('.kata-sidebar')
+  const width = (await sidebar.boundingBox())!.width
+  await dragSidebar(page, 90)
+  await page.mouse.up()
+  await expect(sidebar).toHaveCSS('width', `${width + 90}px`)
+
+  await expect(settings.locator('.kata-sidebar')).toHaveCSS('width', `${width + 90}px`)
+  await page.reload()
+  await expect(sidebar).toHaveCSS('width', `${width + 90}px`)
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+})
