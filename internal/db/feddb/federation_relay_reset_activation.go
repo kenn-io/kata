@@ -4,27 +4,39 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 
 	"go.kenn.io/kata/internal/db"
 )
 
-// RelayReceiptEnvelopeMatchesLive reports whether an unacknowledged receipt
-// outbox envelope still matches the project's live provenance receipt. Rolled-
-// back or purged receipts absent from provenance, and older receipts replaced
-// at a new root position, must not be carried into an activated reset epoch.
-func RelayReceiptEnvelopeMatchesLive(rawEnvelope string, liveReceipt sql.NullString) (bool, error) {
-	if !liveReceipt.Valid {
-		return false, nil
-	}
+// RelayReceiptEnvelopeLiveTx reports whether an unacknowledged receipt outbox
+// envelope still matches the project's live provenance receipt. Lookups use the
+// signed receipt's EventUID rather than the outbox source_uid so reissued
+// receipts (stored under eventUID:digest) remain eligible while rolled-back,
+// purged, or displaced receipts are dropped instead of carried into a reset
+// epoch.
+func RelayReceiptEnvelopeLiveTx(ctx context.Context, tx db.Transaction, rawEnvelope string) (bool, error) {
 	var env db.RelayEnvelope
 	if err := json.Unmarshal([]byte(rawEnvelope), &env, json.RejectUnknownMembers(true)); err != nil {
 		return false, err
 	}
-	var queued, live db.AttributionReceipt
+	var queued db.AttributionReceipt
 	if err := json.Unmarshal(env.Body, &queued); err != nil {
 		return false, err
 	}
-	if err := json.Unmarshal([]byte(liveReceipt.String), &live); err != nil {
+	var rawLive string
+	err := tx.QueryRowContext(ctx,
+		`SELECT receipt FROM federation_event_provenance WHERE project_uid=$1 AND event_uid=$2 AND content_hash=$3`,
+		queued.ProjectUID, queued.EventUID, queued.ContentHash,
+	).Scan(&rawLive)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var live db.AttributionReceipt
+	if err := json.Unmarshal([]byte(rawLive), &live); err != nil {
 		return false, err
 	}
 	return queued.ResetEpoch == live.ResetEpoch &&

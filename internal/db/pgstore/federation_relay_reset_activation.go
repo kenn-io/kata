@@ -43,13 +43,8 @@ func (b relayResetBackend) RootPin(ctx context.Context, projectUID, keyID string
 }
 
 func (b relayResetBackend) RelayUnacknowledgedEnvelopes(ctx context.Context, bindingUID string, epoch int64, keepStream string, boundaryID int64) ([]string, error) {
-	rows, err := b.tx.QueryContext(ctx, `SELECT o.stream, o.envelope, p.receipt
+	rows, err := b.tx.QueryContext(ctx, `SELECT o.stream, o.envelope
 FROM federation_relay_outbox o
-LEFT JOIN federation_event_provenance p
-  ON o.stream='receipts'
- AND p.project_uid=o.project_uid
- AND p.event_uid=o.source_uid
- AND p.content_hash=o.source_hash
 WHERE o.binding_uid=$1 AND o.reset_epoch=$2
   AND (
     (o.acknowledged=0 AND (o.stream=$3 OR o.id>$4))
@@ -68,15 +63,28 @@ ORDER BY o.id`, bindingUID, epoch, keepStream, boundaryID)
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var envelopes []string
+	type pendingRow struct {
+		stream   string
+		envelope string
+	}
+	var candidates []pendingRow
 	for rows.Next() {
-		var stream, envelope string
-		var liveReceipt sql.NullString
-		if err := rows.Scan(&stream, &envelope, &liveReceipt); err != nil {
+		var row pendingRow
+		if err := rows.Scan(&row.stream, &row.envelope); err != nil {
 			return nil, err
 		}
-		if stream == db.RelayStreamReceipt {
-			keep, err := feddb.RelayReceiptEnvelopeMatchesLive(envelope, liveReceipt)
+		candidates = append(candidates, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	envelopes := make([]string, 0, len(candidates))
+	for _, row := range candidates {
+		if row.stream == db.RelayStreamReceipt {
+			keep, err := feddb.RelayReceiptEnvelopeLiveTx(ctx, b.tx, row.envelope)
 			if err != nil {
 				return nil, err
 			}
@@ -84,12 +92,9 @@ ORDER BY o.id`, bindingUID, epoch, keepStream, boundaryID)
 				continue
 			}
 		}
-		envelopes = append(envelopes, envelope)
+		envelopes = append(envelopes, row.envelope)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return envelopes, rows.Close()
+	return envelopes, nil
 }
 
 func (b relayResetBackend) SetRelayGrantEpoch(ctx context.Context, grantID, epoch int64) error {

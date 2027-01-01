@@ -1123,16 +1123,22 @@ func TestRelayHubRestoreSpokeBFirstIntermediateRelayFailedFirstPush(t *testing.T
 			federationtest.EnrollRelayMatrixReplica(t, spokeA, childA, "child-a-project", false)
 			federationtest.SyncRelayMatrixNode(t, childA)
 
-			// Purge a task to require epoch 2, then back up root immediately after the purge.
+			// Create two root tasks before backup: purge the first before backup to
+			// require epoch 2, and purge the second immediately after restore to verify
+			// the intermediate relay fallback still installs the replacement purge.
 			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
-			purged, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+			purgedBeforeBackup, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
 				ProjectID: root.Project.ID, Title: "Purge before intermediate relay backup", Author: root.Account,
+			})
+			require.NoError(t, err)
+			purgedAfterRestore, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purge after restore before spoke B", Author: root.Account,
 			})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, spokeA)
 			federationtest.SyncRelayMatrixNode(t, childA)
 			federationtest.SyncRelayMatrixNode(t, spokeB)
-			_, err = root.Store.PurgeIssue(ctx, purged.ID, root.Account, new("trigger epoch 2"))
+			_, err = root.Store.PurgeIssue(ctx, purgedBeforeBackup.ID, root.Account, new("trigger epoch 2"))
 			require.NoError(t, err)
 			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
 
@@ -1161,18 +1167,23 @@ func TestRelayHubRestoreSpokeBFirstIntermediateRelayFailedFirstPush(t *testing.T
 			proxyCred.HubURL = proxy.URL
 			require.Error(t, federation.SyncFederationOnce(ctx, spokeA.Store, bindingA, proxyCred))
 
-			// Restore hub to the post-purge backup and reconnect Spoke B first
-			// (advancing root manifest epoch to 3 before Spoke A reconnects).
+			// Restore hub to the post-purge backup, purge the second task immediately,
+			// and reconnect Spoke B first (advancing root manifest epoch to 3 before
+			// Spoke A reconnects).
 			restoredRoot := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
 			root.Store = restoredRoot
 			root.Serve(t)
+			restoredPurged, err := root.Store.IssueByUID(ctx, purgedAfterRestore.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.Store.PurgeIssue(ctx, restoredPurged.ID, root.Account, new("purge after hub restore"))
+			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, spokeB)
 
 			// Spoke A (an intermediate relay with an active child enrollment and
 			// pending local edit) must NOT stall with federation reset blocked by
-			// pending push: it activates epoch 2, pushes its pending task, and
-			// converges across root, Spoke A, child A, and Spoke B.
+			// pending push AND must still install the replacement checkpoint so the
+			// post-restore purge propagates to Spoke A and child A.
 			for range 3 {
 				federationtest.SyncRelayMatrixNode(t, spokeA)
 				federationtest.SyncRelayMatrixNode(t, childA)
@@ -1182,7 +1193,90 @@ func TestRelayHubRestoreSpokeBFirstIntermediateRelayFailedFirstPush(t *testing.T
 				got, gotErr := node.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
 				require.NoError(t, gotErr, "node %s must receive intermediate relay task after recovery", node.Account)
 				require.Equal(t, "Intermediate relay failed-push task", got.Title)
+				_, purgedErr := node.Store.IssueByUID(ctx, purgedAfterRestore.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, purgedErr, db.ErrNotFound, "node %s must drop task purged after restore", node.Account)
 			}
+		})
+	}
+}
+
+func TestRelayRestoreForwardsReissuedReceiptAcrossCheckpointActivation(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			author := federationtest.NewRelayMatrixNode(t, backend, "author-member")
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			child := federationtest.NewRelayMatrixNode(t, backend, "child-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, author, "author-project", true)
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, child, "child-project", true)
+			federationtest.SyncRelayMatrixNode(t, child)
+
+			// Trigger a purge so relay prepares a forwarded checkpoint for child
+			// before the root backup, while keeping child offline through the
+			// subsequent root restore and receipt reissuance.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			purged, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Prepare forwarded checkpoint", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, child)
+			_, err = root.Store.PurgeIssue(ctx, purged.ID, root.Account, new("prepare child reset"))
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			records := collectPreparedRelayBackupRecords(t, root.Store)
+
+			first, event, err := author.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: author.Project.ID, Title: "Retained edit across child reset activation", Author: author.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.Store = restored
+			root.Serve(t)
+			_, _, err = restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "New root edit displacing receipt position", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			_, _, err = author.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: author.Project.ID, Title: "Trigger receipt reissuance", Author: author.Account,
+			})
+			require.NoError(t, err)
+			binding, err := author.Store.FederationBindingByProject(ctx, author.Project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, author.Store, binding, author.Credential), "root hub lost")
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, author)
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+
+			// Child reconnects after staying offline through checkpoint preparation
+			// and receipt reissuance: activation must carry forward the reissued
+			// receipt (stored under eventUID:digest) so child has verified attribution.
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, child)
+			}
+			got, err := child.Store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, "Retained edit across child reset activation", got.Title)
+			proof, err := child.Store.EntityAttribution(ctx, root.Project.UID, "issue", first.UID)
+			require.NoError(t, err, "child must retain verified attribution from reissued receipt across checkpoint activation")
+			require.Equal(t, event.Actor, proof.SourceActor)
+			pin, err := child.Store.RootAuthority(ctx, root.Project.UID)
+			require.NoError(t, err)
+			require.NoError(t, db.VerifyRootReceipt(pin, proof))
 		})
 	}
 }

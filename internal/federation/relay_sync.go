@@ -519,6 +519,7 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				return n, false, metaErr
 			}
 			superseded := false
+			supersededBlocked := false
 			if unactivated && installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch > installedRootEpoch {
 				// This hop never exchanged traffic in c.ResetEpoch (activation
 				// was interrupted) and upstream replaced its prepared checkpoint
@@ -527,7 +528,8 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				// before activating epoch. Intermediate relays with active
 				// downstream enrollments and pending pushes cannot preserve
 				// edits during an in-place supersede, so fall through to
-				// activate epoch and push pending edits first when refused.
+				// activate epoch, drain pending edits, and then install a fresh
+				// checkpoint so purges in the newer manifest are not missed.
 				installer, ok := store.(db.RelayResetStore)
 				if !ok {
 					return n, false, ErrFederationResetRequired
@@ -543,6 +545,7 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 					if !errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
 						return n, false, err
 					}
+					supersededBlocked = true
 				} else {
 					superseded = true
 				}
@@ -562,6 +565,9 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				rootOmitted, err = cursorStore.RecordRelayCheckpointOmissions(ctx, binding.ProjectID, binding.HubProjectUID, c.BindingUID, c.ResetEpoch, receiptUIDs)
 				if err != nil {
 					return n, false, err
+				}
+				if supersededBlocked {
+					rootOmitted = true
 				}
 			}
 		}
