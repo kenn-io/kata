@@ -260,10 +260,10 @@ scoped_operation_forbidden`, and callers restricted by team visibility or
 can still upload new files with `kata docbank attachments add`.
 
 In a shared project, upgrade Kata on your computer, any relay between, and the
-hub. When an older computer or relay shares only some of the hub's projects, an
-upgraded hub refuses its links, and the command fails with `502
-hub_credential_rejected`. The credential is fine; upgrade that computer or
-relay. Uploads and downloads keep working meanwhile.
+hub. An upgraded hub can refuse links that come from or through an older one,
+and the command then fails with `502 hub_credential_rejected`. The credential
+is fine; upgrade that computer or relay. Uploads and downloads keep working
+meanwhile.
 
 Kata refuses directories, trashed files, versions belonging to another node,
 and file names that fail the same rules as uploads. Names must be valid UTF-8,

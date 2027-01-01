@@ -13,7 +13,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   daemon, because the vault has no access rules of its own. Before, anyone who
   could edit one task could link, and so download, any file in the vault.
   Uploading still works for everyone who can edit the task. Upgrade computers
-  and relays together with the hub, or their links can fail with
+  and relays together with the hub, or linking from them can fail with
   `hub_credential_rejected`. See
   [Link a file](guide/attachments.md#link-a-file-already-in-docbank).
 - Keep using the Docbank vault you approved. `kata docbank setup` now saves the
