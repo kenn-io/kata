@@ -53,8 +53,10 @@ type Schedule struct {
 }
 
 // New validates settings and prepares a schedule for the storage's backup
-// subdirectory. The subdirectory is created on each snapshot attempt so an
-// unavailable destination (such as a disconnected drive) does not stop startup.
+// subdirectory. The subdirectory is created on the first reachable snapshot
+// attempt (and validated thereafter so an unmounted drive is not recreated on
+// an empty mount point), allowing startup to proceed when the destination is
+// unavailable.
 func New(settings Settings) (*Schedule, error) {
 	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || settings.InitialDelay < 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
 		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, non-negative initial delay, and an exporter")

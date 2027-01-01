@@ -30,10 +30,10 @@ import (
 // config.toml and applies them to the running daemon. It can connect Docbank
 // or switch to per-person tokens, both of which require a restart.
 type daemonSettings struct {
-	mu          sync.Mutex
-	config      config.DaemonConfig
-	storageID   string
-	zone        atomic.Pointer[string]
+	mu             sync.Mutex
+	config         config.DaemonConfig
+	storageID      string
+	zone           atomic.Pointer[string]
 	backups        func(config.BackupConfig) error
 	backupError    func() string
 	backupPrepared func() bool
