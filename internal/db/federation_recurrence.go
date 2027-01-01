@@ -1,9 +1,17 @@
 package db
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // FederationRecurrenceMetadataPrefix starts the meta keys that hold saved repeat links.
 const FederationRecurrenceMetadataPrefix = "federation_recurrence."
+
+// ErrFederationReplayHorizonChanged reports that a newer reset changed the
+// binding's replay horizon or cleared a pull's applied events while that pull
+// was in flight.
+var ErrFederationReplayHorizonChanged = errors.New("federation replay horizon changed during pull")
 
 // FederationBaselineCompletion identifies the replay boundary that a pull pass
 // or idle held poll finished reading so only a matching pull can finalize
@@ -11,6 +19,7 @@ const FederationRecurrenceMetadataPrefix = "federation_recurrence."
 type FederationBaselineCompletion struct {
 	ReplayHorizonEventID int64
 	ExpectedCursor       int64
+	LastEventUID         string
 	RequireCursorMatch   bool
 }
 
@@ -29,4 +38,20 @@ func WithFederationBaselineComplete(ctx context.Context, completion FederationBa
 func FederationBaselineComplete(ctx context.Context) (FederationBaselineCompletion, bool) {
 	completion, ok := ctx.Value(federationBaselineCompleteKey{}).(FederationBaselineCompletion)
 	return completion, ok
+}
+
+type federationExpectedReplayHorizonKey struct{}
+
+// WithFederationExpectedReplayHorizon attaches the binding's replay horizon
+// observed by a pull so InsertRemoteEvents and AdvanceFederationPullCursor can
+// reject stale overlapping pulls atomically inside the write transaction.
+func WithFederationExpectedReplayHorizon(ctx context.Context, horizon int64) context.Context {
+	return context.WithValue(ctx, federationExpectedReplayHorizonKey{}, horizon)
+}
+
+// FederationExpectedReplayHorizon returns the replay horizon guard attached to
+// ctx, if any.
+func FederationExpectedReplayHorizon(ctx context.Context) (int64, bool) {
+	horizon, ok := ctx.Value(federationExpectedReplayHorizonKey{}).(int64)
+	return horizon, ok
 }

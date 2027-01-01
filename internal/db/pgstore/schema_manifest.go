@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "5bcd9bbdbe11f6c14fff591a86e687a5b4947d1a568c88d53a974e3d729cff7d"
-	canonicalConstraintFingerprint = "e7dd945f1a716abb004ca9f3a4ba278aead63b459a11c53aa2a4e322dce3b39b"
-	canonicalIndexFingerprint      = "e17d9081f738bea3054edec93d2121718106ee69f513676809f5d59f13cf09ba"
+	canonicalColumnFingerprint     = "2f7203e6659a28d0b99a6d224ece7dca70c4a45f3b0142ff94981ac18c924e1a"
+	canonicalConstraintFingerprint = "51519b9366cdc8be6bdbbf4e238c305d2a889f6c2216b84aa1a230437fd67c49"
+	canonicalIndexFingerprint      = "c9f9facf42aca4bc4979c0fcb249a4083fcda6c8b0d87dd6edba44c2682e9d3e"
 	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
 	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
 	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
@@ -50,7 +50,7 @@ var canonicalTableColumns = map[string]string{
 	"federation_bindings":              "project_id,role,hub_url,hub_project_id,hub_project_uid,replay_horizon_event_id,pull_cursor_event_id,push_enabled,push_cursor_event_id,bound_actor,allow_insecure,enabled,created_at,updated_at,last_sync_at,relay_config",
 	"federation_enrollments":           "id,token_hash,spoke_instance_uid,project_id,capabilities,bound_actor,allow_adoption_snapshot_authors,adoption_baseline_open,adoption_baseline_next_source_event_id,adoption_baseline_end_source_event_id,created_at,updated_at,revoked_at,relay_binding_uid,relay_protocol_version,parent_token_id,relay_reset_epoch,relay_serve_downstream",
 	"federation_quarantine":            "id,project_id,direction,first_event_id,last_event_id,event_uids,error,created_at,skipped_at,skipped_by,skip_reason",
-	"federation_reset_import_mappings": "project_id,source,external_id,object_type,issue_uid,comment_uid,link_from_uid,link_to_uid,link_type,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot",
+	"federation_reset_import_mappings": "project_id,owner_project_id,source,external_id,object_type,issue_uid,comment_uid,link_from_uid,link_to_uid,link_type,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot",
 	"federation_sync_status":           "project_id,last_pull_started_at,last_pull_success_at,last_push_started_at,last_push_success_at,last_error_at,last_error,last_reset_at",
 	"import_mappings":                  "id,source,external_id,object_type,project_id,issue_id,comment_id,link_id,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot",
 	"issue_claims":                     "id,claim_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,purpose,claim_kind,acquired_at,expires_at,released_at,release_reason,revision,updated_at",

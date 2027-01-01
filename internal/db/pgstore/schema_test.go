@@ -133,7 +133,7 @@ var expectedFKCounts = map[string]int{
 	"federation_bindings":              1, // -> projects
 	"federation_sync_status":           1, // -> projects
 	"federation_quarantine":            1, // -> projects
-	"federation_reset_import_mappings": 1, // -> projects
+	"federation_reset_import_mappings": 2, // -> projects (project_id, owner_project_id)
 	"federation_enrollments":           2, // -> projects, api_tokens
 	"federation_relay_outbox":          1,
 	"federation_relay_inbox":           1,

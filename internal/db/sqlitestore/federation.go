@@ -865,6 +865,7 @@ func (d *Store) effectiveLocalEventActorTx(
 // spoke binding.
 func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
 	completion, complete := db.FederationBaselineComplete(ctx)
+	expectedHorizon, hasHorizon := db.FederationExpectedReplayHorizon(ctx)
 	return d.RetryTransient(ctx, func() error {
 		const updateSQL = `
 			UPDATE federation_bindings
@@ -872,7 +873,7 @@ func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
 			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE project_id = ?`
-		if !complete {
+		if !complete && !hasHorizon {
 			res, err := d.ExecContext(ctx, updateSQL, nextCursor, projectID)
 			if err != nil {
 				return fmt.Errorf("advance federation pull cursor: %w", err)
@@ -900,10 +901,29 @@ func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 			}
 			return fmt.Errorf("read federation binding before cursor advance: %w", err)
 		}
+		if hasHorizon && currentHorizon != expectedHorizon {
+			return db.ErrFederationReplayHorizonChanged
+		}
+		if complete {
+			if currentHorizon != completion.ReplayHorizonEventID {
+				return db.ErrFederationReplayHorizonChanged
+			}
+			if completion.LastEventUID != "" {
+				var exists bool
+				if err := tx.QueryRowContext(ctx,
+					`SELECT EXISTS(SELECT 1 FROM events WHERE project_id = ? AND uid = ?)`,
+					projectID, completion.LastEventUID).Scan(&exists); err != nil {
+					return fmt.Errorf("verify pull event before cursor advance: %w", err)
+				}
+				if !exists {
+					return db.ErrFederationReplayHorizonChanged
+				}
+			}
+		}
 		if _, err := tx.ExecContext(ctx, updateSQL, nextCursor, projectID); err != nil {
 			return fmt.Errorf("advance federation pull cursor: %w", err)
 		}
-		if currentHorizon == completion.ReplayHorizonEventID && nextCursor >= currentCursor {
+		if complete && nextCursor >= currentCursor && (!completion.RequireCursorMatch || currentCursor == completion.ExpectedCursor) {
 			if err := feddb.CompleteFederationImportMappings(ctx, tx, projectID); err != nil {
 				return err
 			}
@@ -972,6 +992,19 @@ func (d *Store) insertRemoteEvents(ctx context.Context, projectID int64, events 
 		return nil, fmt.Errorf("begin remote event insert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if expectedHorizon, ok := db.FederationExpectedReplayHorizon(ctx); ok {
+		var currentHorizon int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT replay_horizon_event_id FROM federation_bindings WHERE project_id = ?`,
+			projectID).Scan(&currentHorizon)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && currentHorizon != expectedHorizon) {
+			return nil, db.ErrFederationReplayHorizonChanged
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read federation replay horizon before insert: %w", err)
+		}
+	}
 
 	validator := crondb.NewCronReplayValidator(tx, false)
 	inserted := make([]bool, len(events))

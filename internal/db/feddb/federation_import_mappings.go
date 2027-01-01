@@ -13,6 +13,7 @@ import (
 )
 
 type savedResetImportMapping struct {
+	ownerProjectID   int64
 	source           string
 	externalID       string
 	objectType       string
@@ -31,19 +32,20 @@ type savedResetImportMapping struct {
 	sourceSnapshot   *string
 }
 
-// SaveFederationImportMappings snapshots a project's import_mappings by
-// immutable issue, comment, and link UIDs into federation_reset_import_mappings
-// before a federation reset deletes the local projection.
+// SaveFederationImportMappings snapshots a resetting project's import_mappings
+// (plus any cross-project link mappings whose link touches an issue in
+// projectID and will cascade-delete during reset) by immutable issue, comment,
+// and link UIDs into federation_reset_import_mappings.
 func SaveFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO federation_reset_import_mappings(
-	project_id, source, external_id, object_type,
+	project_id, owner_project_id, source, external_id, object_type,
 	issue_uid, comment_uid, link_from_uid, link_to_uid, link_type, label,
 	source_updated_at, imported_at, observed_status, observed_status_at,
 	pending_event_uid, remote_locator, source_snapshot
 )
 SELECT
-	m.project_id, m.source, m.external_id, m.object_type,
+	$1, m.project_id, m.source, m.external_id, m.object_type,
 	i.uid, c.uid, l.from_issue_uid, l.to_issue_uid, l.type, m.label,
 	CAST(m.source_updated_at AS TEXT), CAST(m.imported_at AS TEXT),
 	m.observed_status, CAST(m.observed_status_at AS TEXT),
@@ -52,11 +54,17 @@ FROM import_mappings m
 JOIN issues i ON i.id = m.issue_id
 LEFT JOIN comments c ON c.id = m.comment_id
 LEFT JOIN links l ON l.id = m.link_id
-WHERE m.project_id = $1
+WHERE (
+    m.project_id = $1
+    OR (m.object_type = 'link' AND (
+      l.from_issue_id IN (SELECT id FROM issues WHERE project_id = $1)
+      OR l.to_issue_id IN (SELECT id FROM issues WHERE project_id = $1)
+    ))
+  )
   AND (m.object_type <> 'comment' OR c.uid IS NOT NULL)
   AND (m.object_type <> 'link' OR (l.from_issue_uid IS NOT NULL AND l.to_issue_uid IS NOT NULL AND l.type IS NOT NULL))
   AND (m.object_type <> 'label' OR m.label IS NOT NULL)
-ON CONFLICT(project_id, source, external_id, object_type) DO UPDATE SET
+ON CONFLICT(project_id, owner_project_id, source, external_id, object_type) DO UPDATE SET
 	issue_uid = excluded.issue_uid,
 	comment_uid = excluded.comment_uid,
 	link_from_uid = excluded.link_from_uid,
@@ -105,9 +113,10 @@ func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, p
 }
 
 // RestoreFederationImportMappings restores saved issue, comment, and link
-// mappings whose targets have been materialized from replayed events. Label
-// mappings wait for CompleteFederationImportMappings so a label removed on a
-// later replay page does not briefly regain import ownership.
+// mappings whose targets have been materialized from replayed events. Saved
+// rows remain in federation_reset_import_mappings until replay completes so
+// overlapping imports stay blocked across multi-page baselines and label
+// mappings wait for CompleteFederationImportMappings.
 func RestoreFederationImportMappings(ctx context.Context, tx *sql.Tx, projectIDs ...int64) error {
 	seen := make([]int64, 0, len(projectIDs))
 	for _, projectID := range projectIDs {
@@ -122,11 +131,22 @@ func RestoreFederationImportMappings(ctx context.Context, tx *sql.Tx, projectIDs
 	return nil
 }
 
-// CompleteFederationImportMappings finishes replay for projectID: it restores
-// any remaining issue, comment, link, and label mappings whose targets exist
-// in the replayed projection, discards all unmatched rows (so purged issue
-// bodies do not linger), and clears any stale pending_event_uid references.
+// CompleteFederationImportMappings finishes replay for projectID: when no
+// saved reset mappings exist it returns immediately without scanning
+// import_mappings; otherwise it restores any remaining issue, comment, link,
+// and label mappings whose targets exist in the replayed projection, deletes
+// all saved rows for projectID (so purged issue bodies do not linger), and
+// clears any stale pending_event_uid references.
 func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	var hasSaved bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM federation_reset_import_mappings WHERE project_id = $1)`,
+		projectID).Scan(&hasSaved); err != nil {
+		return fmt.Errorf("check saved federation import mappings: %w", err)
+	}
+	if !hasSaved {
+		return nil
+	}
 	if err := restoreFederationImportMappingsTx(ctx, tx, projectID, true); err != nil {
 		return err
 	}
@@ -165,7 +185,7 @@ UPDATE import_mappings
 
 func restoreFederationImportMappingsTx(ctx context.Context, tx *sql.Tx, projectID int64, includeLabels bool) error {
 	query := `
-SELECT source, external_id, object_type, issue_uid,
+SELECT owner_project_id, source, external_id, object_type, issue_uid,
        comment_uid, link_from_uid, link_to_uid, link_type, label,
        source_updated_at, imported_at, observed_status, observed_status_at,
        pending_event_uid, remote_locator, source_snapshot
@@ -182,7 +202,7 @@ SELECT source, external_id, object_type, issue_uid,
 	for rows.Next() {
 		var m savedResetImportMapping
 		if err := rows.Scan(
-			&m.source, &m.externalID, &m.objectType, &m.issueUID,
+			&m.ownerProjectID, &m.source, &m.externalID, &m.objectType, &m.issueUID,
 			&m.commentUID, &m.linkFromUID, &m.linkToUID, &m.linkType, &m.label,
 			&m.sourceUpdatedAt, &m.importedAt, &m.observedStatus, &m.observedStatusAt,
 			&m.pendingEventUID, &m.remoteLocator, &m.sourceSnapshot,
@@ -202,14 +222,29 @@ SELECT source, external_id, object_type, issue_uid,
 		return nil
 	}
 
-	issueIDs := make(map[string]int64, len(saved))
+	type issueKey struct {
+		projectID int64
+		issueUID  string
+	}
+	issueIDs := make(map[issueKey]int64, len(saved))
 	for _, m := range saved {
 		if !validSavedResetImportMapping(m) {
 			continue
 		}
-		issueID, ok, err := lookupReplayedIssueID(ctx, tx, projectID, m.issueUID, issueIDs)
-		if err != nil {
-			return err
+		ownerProjectID := m.ownerProjectID
+		if ownerProjectID <= 0 {
+			ownerProjectID = projectID
+		}
+		key := issueKey{projectID: ownerProjectID, issueUID: m.issueUID}
+		issueID, cached := issueIDs[key]
+		ok := issueID > 0
+		if !cached {
+			var err error
+			issueID, ok, err = lookupReplayedIssueID(ctx, tx, ownerProjectID, m.issueUID)
+			if err != nil {
+				return err
+			}
+			issueIDs[key] = issueID
 		}
 		if !ok {
 			continue
@@ -252,7 +287,7 @@ SELECT source, external_id, object_type, issue_uid,
 			continue
 		}
 
-		pendingEventUID, err := validateReplayedPendingEventUID(ctx, tx, projectID, m.pendingEventUID)
+		pendingEventUID, err := validateReplayedPendingEventUID(ctx, tx, ownerProjectID, m.pendingEventUID)
 		if err != nil {
 			return err
 		}
@@ -279,18 +314,12 @@ ON CONFLICT(source, external_id, object_type, project_id) DO UPDATE SET
 	pending_event_uid = excluded.pending_event_uid,
 	remote_locator = excluded.remote_locator,
 	source_snapshot = excluded.source_snapshot`,
-			m.source, m.externalID, m.objectType, projectID,
+			m.source, m.externalID, m.objectType, ownerProjectID,
 			issueID, commentID, linkID, label,
 			m.sourceUpdatedAt, importedAt, m.observedStatus, m.observedStatusAt,
 			pendingEventUID, m.remoteLocator, m.sourceSnapshot,
 		); err != nil {
 			return fmt.Errorf("restore federation import mapping: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-DELETE FROM federation_reset_import_mappings
- WHERE project_id = $1 AND source = $2 AND external_id = $3 AND object_type = $4`,
-			projectID, m.source, m.externalID, m.objectType); err != nil {
-			return fmt.Errorf("delete restored federation import mapping: %w", err)
 		}
 	}
 	return nil
@@ -315,10 +344,7 @@ func validSavedResetImportMapping(m savedResetImportMapping) bool {
 	}
 }
 
-func lookupReplayedIssueID(ctx context.Context, tx *sql.Tx, projectID int64, issueUID string, cache map[string]int64) (int64, bool, error) {
-	if id, cached := cache[issueUID]; cached {
-		return id, id > 0, nil
-	}
+func lookupReplayedIssueID(ctx context.Context, tx *sql.Tx, projectID int64, issueUID string) (int64, bool, error) {
 	// Require a replayed event for issue_uid so a claim-retained placeholder
 	// does not consume the saved mapping before replay actually delivers the
 	// issue; if the claim is later rejected, the saved mapping stays intact.
@@ -331,13 +357,11 @@ SELECT i.id
    AND EXISTS (SELECT 1 FROM events e WHERE e.project_id = $1 AND e.issue_uid = $2)`,
 		projectID, issueUID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		cache[issueUID] = 0
 		return 0, false, nil
 	}
 	if err != nil {
 		return 0, false, fmt.Errorf("lookup replayed issue %s: %w", issueUID, err)
 	}
-	cache[issueUID] = id
 	return id, true, nil
 }
 

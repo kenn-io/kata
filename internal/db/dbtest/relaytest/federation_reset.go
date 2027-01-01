@@ -365,10 +365,16 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	// A second reset arrives mid-replay before issue 2 has returned.
 	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
 
-	// Full replay brings back both remaining issues, comment, labels, and links.
+	// Replay all surviving issues without completing baseline yet (simulating a
+	// multi-page baseline where mapped issues fit on page 1): overlapping import
+	// must STILL be refused until baseline completion runs.
 	replayFor(issue1.UID, 400)
 	replayFor(issue2.UID, 450)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationExpectedReplayHorizon(ctx, 1), project.ID, 499))
+	_, _, err = store.ImportBatch(ctx, survivingBatch)
+	require.ErrorIs(t, err, db.ErrImportValidation, "overlapping import must stay blocked until baseline replay completes")
 
 	// Completing the baseline pull discards any remaining unmatched mappings
 	// (such as bd-purged's body) so purged content does not linger.
@@ -619,6 +625,21 @@ func runFederationResetCrossProjectLinkMappings(t *testing.T, store db.Storage) 
 	restoredLinkMapping, err := store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
 	require.NoError(t, err)
 	require.NotNil(t, restoredLinkMapping.LinkID)
+
+	// Resetting ONLY target project B (leaving A untouched) cascades the A->B
+	// link row; replaying B must still preserve and restore A's link mapping.
+	require.NoError(t, store.ResetFederatedProject(ctx, projB.ID, 2, 1))
+	_, err = store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
+	require.ErrorIs(t, err, db.ErrNotFound, "target reset cascades the cross-project link row")
+	_, err = store.InsertRemoteEvent(ctx, projB.ID, dbtest.NewRemoteEvent(t, projB, &issueB.UID, evB.Type, evB.Actor, hub, 710, jsontext.Value(evB.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, projB.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ExpectedCursor: 711}),
+		projB.ID, 711))
+	restoredAfterTargetReset, err := store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
+	require.NoError(t, err)
+	require.NotNil(t, restoredAfterTargetReset.LinkID)
 }
 
 func runFederationResetPendingStatusAndRestore(t *testing.T, store db.Storage) {
@@ -877,14 +898,30 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 
 	// Page 1 replays only other (not claimed yet), while claimed is still a
 	// claim-retained placeholder.
-	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &other.UID, otherEv.Type, otherEv.Actor, hub, 950, jsontext.Value(otherEv.Payload)))
+	otherRemote := dbtest.NewRemoteEvent(t, project, &other.UID, otherEv.Type, otherEv.Actor, hub, 950, jsontext.Value(otherEv.Payload))
+	// A stale pull still at horizon 1 must be rejected atomically before insert.
+	_, err = store.InsertRemoteEvent(db.WithFederationExpectedReplayHorizon(ctx, 1), project.ID, otherRemote)
+	require.ErrorIs(t, err, db.ErrFederationReplayHorizonChanged)
+	_, err = store.InsertRemoteEvent(db.WithFederationExpectedReplayHorizon(ctx, 2), project.ID, otherRemote)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
 
-	// The older pull finishing for horizon 1 must NOT finalize the horizon-2 reset.
-	require.NoError(t, store.AdvanceFederationPullCursor(
-		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 950}),
-		project.ID, 950))
+	// The older pull finishing for horizon 1 must be rejected and NOT finalize the horizon-2 reset.
+	require.ErrorIs(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ExpectedCursor: 950, LastEventUID: otherRemote.EventUID}),
+		project.ID, 950), db.ErrFederationReplayHorizonChanged)
+
+	// A second overlapping reset at the SAME horizon 2 deletes otherRemote;
+	// an earlier pull that materialized otherRemote before that reset must be
+	// rejected instead of discarding the newly reset project's saved mappings.
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 2, 0))
+	require.ErrorIs(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ExpectedCursor: 950, LastEventUID: otherRemote.EventUID}),
+		project.ID, 950), db.ErrFederationReplayHorizonChanged)
+	var savedAfterSameHorizon int
+	require.NoError(t, sqlStore.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1`, project.ID).Scan(&savedAfterSameHorizon))
+	require.Positive(t, savedAfterSameHorizon, "stale same-horizon pull must not discard saved mappings")
 
 	// Rejecting ALL pending claims (leaving zero open claims) before claimed's
 	// replay page arrives deletes the placeholder issue row on materialization;
@@ -896,11 +933,12 @@ func runFederationResetHeldPollAndClaimRetainedStatus(t *testing.T, store db.Sto
 	require.ErrorIs(t, err, db.ErrNotFound, "placeholder must be pruned after last pending claim rejection")
 
 	// Page 2 finally replays claimed and the horizon-2 pull finishes replay.
-	_, err = store.InsertRemoteEvent(ctx, project.ID, dbtest.NewRemoteEvent(t, project, &claimed.UID, createdEv.Type, createdEv.Actor, hub, 951, jsontext.Value(createdEv.Payload)))
+	claimedRemote := dbtest.NewRemoteEvent(t, project, &claimed.UID, createdEv.Type, createdEv.Actor, hub, 951, jsontext.Value(createdEv.Payload))
+	_, err = store.InsertRemoteEvent(db.WithFederationExpectedReplayHorizon(ctx, 2), project.ID, claimedRemote)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
 	require.NoError(t, store.AdvanceFederationPullCursor(
-		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ExpectedCursor: 951}),
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ExpectedCursor: 951, LastEventUID: claimedRemote.EventUID}),
 		project.ID, 951))
 
 	// Reimporting claimed-99 must match the restored mapping with zero duplicates.

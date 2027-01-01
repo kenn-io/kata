@@ -1115,6 +1115,10 @@ func pullDirectSpoke(
 		if err != nil {
 			return err
 		}
+		if currentBinding.ReplayHorizonEventID != binding.ReplayHorizonEventID {
+			return ErrFederationResetRequired
+		}
+		horizonCtx := db.WithFederationExpectedReplayHorizon(ctx, binding.ReplayHorizonEventID)
 		shouldDeliverPage := len(body.Events) > 0 && body.NextAfterID > currentBinding.PullCursorEventID
 		recovery := newPulledDuplicateRecovery(store, currentBinding, body.Events, resumePull)
 		localInstanceUID := store.InstanceUID()
@@ -1168,8 +1172,11 @@ func pullDirectSpoke(
 			for j, i := range pending {
 				batch[j] = remoteEventFromEnvelope(body.Events[i])
 			}
-			inserted, err := store.InsertRemoteEvents(ctx, binding.ProjectID, batch)
+			inserted, err := store.InsertRemoteEvents(horizonCtx, binding.ProjectID, batch)
 			if err != nil {
+				if errors.Is(err, db.ErrFederationReplayHorizonChanged) {
+					return ErrFederationResetRequired
+				}
 				return err
 			}
 			for j, i := range pending {
@@ -1260,14 +1267,32 @@ func pullDirectSpoke(
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		cursorCtx := ctx
+		cursorCtx := horizonCtx
 		if rawPageLen < federationPollLimit {
-			cursorCtx = db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{
+			var lastProjectEventUID string
+			for _, ev := range body.Events {
+				if ev.ProjectUID == binding.HubProjectUID {
+					lastProjectEventUID = ev.EventUID
+				}
+			}
+			completion := db.FederationBaselineCompletion{
 				ReplayHorizonEventID: binding.ReplayHorizonEventID,
 				ExpectedCursor:       body.NextAfterID,
-			})
+				LastEventUID:         lastProjectEventUID,
+				RequireCursorMatch:   lastProjectEventUID == "",
+			}
+			if lastProjectEventUID == "" {
+				completion.ExpectedCursor = binding.PullCursorEventID
+			}
+			cursorCtx = db.WithFederationBaselineComplete(horizonCtx, completion)
 		}
-		return store.AdvanceFederationPullCursor(cursorCtx, binding.ProjectID, body.NextAfterID)
+		if err := store.AdvanceFederationPullCursor(cursorCtx, binding.ProjectID, body.NextAfterID); err != nil {
+			if errors.Is(err, db.ErrFederationReplayHorizonChanged) {
+				return ErrFederationResetRequired
+			}
+			return err
+		}
+		return nil
 	}); err != nil {
 		return recordPullError(err)
 	}

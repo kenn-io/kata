@@ -280,7 +280,8 @@ func (s *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueU
 // AdvanceFederationPullCursor records the highest consumed hub event id.
 func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
 	completion, complete := db.FederationBaselineComplete(ctx)
-	if !complete {
+	expectedHorizon, hasHorizon := db.FederationExpectedReplayHorizon(ctx)
+	if !complete && !hasHorizon {
 		return s.updateFederationCursor(ctx, projectID, nextCursor, false)
 	}
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
@@ -293,10 +294,29 @@ func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 			}
 			return mapSQLError(err, nil)
 		}
+		if hasHorizon && currentHorizon != expectedHorizon {
+			return db.ErrFederationReplayHorizonChanged
+		}
+		if complete {
+			if currentHorizon != completion.ReplayHorizonEventID {
+				return db.ErrFederationReplayHorizonChanged
+			}
+			if completion.LastEventUID != "" {
+				var exists bool
+				if err := tx.QueryRowContext(ctx,
+					`SELECT EXISTS(SELECT 1 FROM events WHERE project_id=$1 AND uid=$2)`,
+					projectID, completion.LastEventUID).Scan(&exists); err != nil {
+					return mapSQLError(err, nil)
+				}
+				if !exists {
+					return db.ErrFederationReplayHorizonChanged
+				}
+			}
+		}
 		if err := updateFederationCursor(ctx, tx, projectID, nextCursor, false); err != nil {
 			return mapSQLError(err, nil)
 		}
-		if currentHorizon == completion.ReplayHorizonEventID && nextCursor >= currentCursor {
+		if complete && nextCursor >= currentCursor && (!completion.RequireCursorMatch || currentCursor == completion.ExpectedCursor) {
 			return mapSQLError(feddb.CompleteFederationImportMappings(ctx, tx, projectID), nil)
 		}
 		return nil

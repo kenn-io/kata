@@ -786,6 +786,7 @@ CREATE INDEX idx_import_mappings_link ON import_mappings(link_id);
 
 CREATE TABLE federation_reset_import_mappings (
   project_id         BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  owner_project_id   BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   source             TEXT NOT NULL,
   external_id        TEXT NOT NULL,
   object_type        TEXT NOT NULL,
@@ -802,7 +803,7 @@ CREATE TABLE federation_reset_import_mappings (
   pending_event_uid  TEXT,
   remote_locator     TEXT,
   source_snapshot    TEXT,
-  PRIMARY KEY (project_id, source, external_id, object_type)
+  PRIMARY KEY (project_id, owner_project_id, source, external_id, object_type)
 );
 
 CREATE TABLE external_root_bindings (
