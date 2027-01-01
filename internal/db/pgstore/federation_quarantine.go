@@ -137,10 +137,7 @@ func (s *Store) SkipFederationQuarantine(
 		if quarantine.Direction != db.FederationQuarantineDirectionPush {
 			return fmt.Errorf("skip federation quarantine: unsupported direction %q", quarantine.Direction)
 		}
-		if err := db.KeepSkippedFederationEvents(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs, s.InstanceUID(), true); err != nil {
-			return mapSQLError(err, nil)
-		}
-		if err := db.RecordFederationSkippedEvents(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs); err != nil {
+		if err := db.SkipFederationEvents(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs, s.InstanceUID()); err != nil {
 			return mapSQLError(err, nil)
 		}
 		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, quarantine.ProjectID, s.InstanceUID()); err != nil {

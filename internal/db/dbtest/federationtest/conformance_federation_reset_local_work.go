@@ -132,15 +132,20 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		taskA := createHubIssue(t, store, projects[0])
 		taskB := createHubIssue(t, store, projects[0])
 		unrelated := createHubIssue(t, store, projects[0])
-		commentA, commentAEvent, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: taskA.ID, Author: "new-actor", Body: "local note"})
+		_, err := store.LeaveFederationReplica(ctx, projects[0].ID)
 		require.NoError(t, err)
-		skipFederationPush(t, store, projects[0], commentAEvent)
+		commentA, commentAEvent, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: taskA.ID, Author: "old-actor", Body: "local note"})
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, projects[0])
+		kept, err := store.KeepFederationEventLocal(ctx, projects[0].ID, commentAEvent.ID)
+		require.NoError(t, err)
+		require.True(t, kept)
 		_, replyEvent, err := store.CreateComment(ctx, db.CreateCommentParams{
 			IssueID: taskB.ID, Author: "new-actor", Body: "local note",
 			ReplyToUID: commentA.UID, ReplyKind: "reply",
 		})
 		require.NoError(t, err)
-		kept, err := store.KeepFederationCommentDependentLocal(ctx, projects[0].ID, replyEvent.ID)
+		kept, err = store.KeepFederationCommentDependentLocal(ctx, projects[0].ID, replyEvent.ID)
 		require.NoError(t, err)
 		require.True(t, kept)
 
@@ -294,6 +299,15 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		bindRejoinSpokes(t, store, project)
 		first := createHubIssue(t, store, project)
 		second := createHubIssue(t, store, project)
+		// Add a related link that survives, plus a blocks link that is removed.
+		_, relatedEvent, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+			FromIssueID: first.ID, ToIssueID: second.ID, Type: "related", Author: "new-actor",
+		}, db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: first.ID,
+			FromShortID: first.ShortID, FromUID: first.UID,
+			ToShortID: second.ShortID, ToUID: second.UID, Actor: "new-actor",
+		})
+		require.NoError(t, err)
 		link, added, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
 			FromIssueID: first.ID, ToIssueID: second.ID, Type: "blocks", Author: "new-actor",
 		}, db.LinkEventParams{
@@ -308,16 +322,95 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 			ToShortID: second.ShortID, ToUID: second.UID, Actor: "new-actor",
 		})
 		require.NoError(t, err)
-		skipFederationPush(t, store, project, added, removed)
+		skipFederationPush(t, store, project, relatedEvent, added, removed)
 		binding, err := store.FederationBindingByProject(ctx, project.ID)
 		require.NoError(t, err)
 		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
-		pullHubSnapshot(t, store, project, first)
-		reloaded, err := store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+		// Restore both tasks so a retained blocks link would actually materialize.
+		pullHubSnapshot(t, store, project, first, second)
+		reloadedFirst, err := store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)
-		links, err := store.LinksByIssue(ctx, reloaded.ID)
+		_, err = store.IssueByUID(ctx, second.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)
-		require.Empty(t, links)
+		links, err := store.LinksByIssue(ctx, reloadedFirst.ID)
+		require.NoError(t, err)
+		require.Len(t, links, 1)
+		require.Equal(t, "related", links[0].Type)
+	})
+	t.Run("skipped label removed later and pushed stays removed after reset", func(t *testing.T) {
+		ctx := t.Context()
+		project, err := store.CreateProject(ctx, "skipped-label-pushed-remove")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, project)
+		shared := createHubIssue(t, store, project)
+		_, added, err := store.AddLabelAndEvent(ctx, shared.ID, db.LabelEventParams{Label: "ephemeral", EventType: "issue.labeled", Actor: "new-actor"})
+		require.NoError(t, err)
+		skipFederationPush(t, store, project, added)
+		removed, err := store.RemoveLabelAndEvent(ctx, shared.ID, db.LabelEventParams{Label: "ephemeral", EventType: "issue.unlabeled", Actor: "new-actor"})
+		require.NoError(t, err)
+		require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, removed.ID))
+		binding, err := store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, project, shared)
+		reloaded, err := store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		labels, err := store.LabelsByIssue(ctx, reloaded.ID)
+		require.NoError(t, err)
+		require.Empty(t, labels)
+	})
+	t.Run("skipped title behind pending work clears when destination resets", func(t *testing.T) {
+		ctx := t.Context()
+		projects := make([]db.Project, 3)
+		for i, name := range []string{"pending-title-a", "pending-title-b", "pending-title-c"} {
+			var err error
+			projects[i], err = store.CreateProject(ctx, name)
+			require.NoError(t, err)
+		}
+		bindRejoinSpokes(t, store, projects...)
+		shared := createHubIssue(t, store, projects[0])
+		// Unrelated pending local task keeps project A's push cursor at 0.
+		_, _, _ = createLocalWork(t, store, projects[0])
+		_, edit, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: shared.ID, Title: new("skipped rename"), Actor: "new-actor"})
+		require.NoError(t, err)
+		skipFederationPush(t, store, projects[0], *edit)
+		moved := hubMoveIssue(t, store, shared, projects[0], projects[1])
+		requireRejoinMove(t, store, moved, projects[1], projects[2], db.ErrFederatedMoveUnsharedHistory)
+
+		binding, err := store.FederationBindingByProject(ctx, projects[1].ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projects[1].ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, projects[1], shared)
+		reloaded, err := store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, "shared", reloaded.Title)
+		requireRejoinMove(t, store, reloaded, projects[1], projects[2], nil)
+	})
+	t.Run("skipped comment on previously moved task unblocks moves after reset", func(t *testing.T) {
+		ctx := t.Context()
+		projects := make([]db.Project, 3)
+		for i, name := range []string{"moved-comment-a", "moved-comment-b", "moved-comment-c"} {
+			var err error
+			projects[i], err = store.CreateProject(ctx, name)
+			require.NoError(t, err)
+		}
+		bindRejoinSpokes(t, store, projects...)
+		issue := createHubIssue(t, store, projects[0])
+		moved := hubMoveIssue(t, store, issue, projects[0], projects[1])
+		comment := createLocalComment(t, store, moved)
+		skipFederationPush(t, store, projects[1], comment)
+		requireRejoinMove(t, store, moved, projects[1], projects[2], db.ErrFederatedMoveUnsharedHistory)
+
+		binding, err := store.FederationBindingByProject(ctx, projects[1].ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projects[1].ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, projects[1], moved)
+		reloaded, err := store.IssueByUID(ctx, moved.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		comments, err := store.CommentsByIssue(ctx, reloaded.ID)
+		require.NoError(t, err)
+		require.Empty(t, comments)
+		requireRejoinMove(t, store, reloaded, projects[1], projects[2], nil)
 	})
 	t.Run("read-only rejoin drops earlier skipped scalar edit on reset", func(t *testing.T) {
 		ctx := t.Context()
@@ -417,16 +510,23 @@ func requireLocalWork(t *testing.T, store db.Storage, want db.Issue) {
 
 // pullHubSnapshot applies the baseline page a spoke pulls right after a reset.
 // It is older than the local edits, so any edit the reset kept would win.
-func pullHubSnapshot(t *testing.T, store db.Storage, project db.Project, issue db.Issue) {
+func pullHubSnapshot(t *testing.T, store db.Storage, project db.Project, issues ...db.Issue) {
 	t.Helper()
 	origin, err := uid.New()
 	require.NoError(t, err)
-	page := []db.RemoteEvent{
-		dbtest.NewRemoteEvent(t, project, nil, "project.federation_enabled", "hub-actor", origin, 400, jsontext.Value(`{"project_uid":"`+project.UID+`","project_name":"`+project.Name+`","metadata":{}}`)),
-		dbtest.NewRemoteEvent(t, project, &issue.UID, "issue.snapshot", "hub-actor", origin, 401, dbtest.IssueDocument(t, issue.UID, jsontext.Value(`{"uid":"`+issue.UID+`","title":"shared","author":"hub-actor","status":"open","metadata":{}}`))),
+	page := make([]db.RemoteEvent, 0, 1+len(issues))
+	page = append(page, dbtest.NewRemoteEvent(t, project, nil, "project.federation_enabled", "hub-actor", origin, 400, jsontext.Value(`{"project_uid":"`+project.UID+`","project_name":"`+project.Name+`","metadata":{}}`)))
+	uids := []string{page[0].EventUID}
+	for i, issue := range issues {
+		uidCopy := issue.UID
+		ev := dbtest.NewRemoteEvent(t, project, &uidCopy, "issue.snapshot", "hub-actor", origin, int64(401+i), dbtest.IssueDocument(t, issue.UID, jsontext.Value(`{"uid":"`+issue.UID+`","title":"shared","author":"hub-actor","status":"open","metadata":{}}`)))
+		page = append(page, ev)
+		uids = append(uids, ev.EventUID)
 	}
 	inserted, err := store.InsertRemoteEvents(t.Context(), project.ID, page)
 	require.NoError(t, err)
-	require.Equal(t, []bool{true, true}, inserted)
-	require.NoError(t, db.MaterializeFederatedEvents(t.Context(), store, project.ID, []string{page[0].EventUID, page[1].EventUID}))
+	for _, ok := range inserted {
+		require.True(t, ok)
+	}
+	require.NoError(t, db.MaterializeFederatedEvents(t.Context(), store, project.ID, uids))
 }
