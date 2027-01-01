@@ -21,6 +21,7 @@ func checkPrivateIssues(t *testing.T, store db.Storage) error {
 	t.Run("hub stream cannot reach it", func(t *testing.T) { checkPrivateIssueIgnoresHub(t, store) })
 	t.Run("its project cannot be shared", func(t *testing.T) { checkPrivateIssueBlocksSharing(t, store) })
 	t.Run("returning publishes it", func(t *testing.T) { checkReturnedPrivateIssue(t, store) })
+	t.Run("passes through other projects", func(t *testing.T) { checkPassedIssueStaysLocal(t, store) })
 	t.Run("moved before marks existed", func(t *testing.T) { checkUnmarkedPrivateIssue(t, store) })
 	t.Run("follows its shared project", func(t *testing.T) { checkPrivateIssueHome(t, store) })
 	return nil
@@ -48,6 +49,74 @@ func newPrivateIssue(t *testing.T, store db.Storage, name string) privateIssue {
 	require.NoError(t, err)
 	moveLocally(t, store, issue, shared, holder)
 	return privateIssue{shared: shared, holder: holder, issue: editPrivately(t, store, issue.UID, "private text"), early: early}
+}
+
+// checkPassedIssueStaysLocal moves a private issue through projects whose hubs
+// were never given it. Those projects can be shared, merged and rejoined as if
+// it had never been there, and nothing about it waits for their hubs.
+func checkPassedIssueStaysLocal(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	create := func(name string) db.Project {
+		t.Helper()
+		project, err := store.CreateProject(ctx, name)
+		require.NoError(t, err)
+		return project
+	}
+	leave := func(project db.Project) {
+		t.Helper()
+		last, err := store.MaxEventID(ctx)
+		require.NoError(t, err)
+		require.NoError(t, store.AcknowledgeFederationPush(ctx, project.ID, last, nil))
+		_, err = store.LeaveFederationReplica(ctx, project.ID)
+		require.NoError(t, err)
+	}
+	share := func(project db.Project) {
+		t.Helper()
+		_, err := store.EnableProjectFederation(ctx, project.ID, "new-actor")
+		require.NoError(t, err, project.Name)
+	}
+
+	// The project that held it was shared for a while, so its edits no longer
+	// travel along.
+	edited := newPrivateIssue(t, store, "edited on the way")
+	_, err := store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: edited.holder.ID, HubURL: "https://second.example", HubProjectID: 9, HubProjectUID: edited.holder.UID, HubEventFeatures: db.SupportedEventFeatures, Actor: "new-actor"})
+	require.NoError(t, err)
+	leave(edited.holder)
+	between, end := create("edited between"), create("edited end")
+	bindRejoinSpokes(t, store, between)
+	leave(between)
+	moveLocally(t, store, edited.issue, edited.holder, between)
+	editPrivately(t, store, edited.issue.UID, "text for no hub")
+	moveLocally(t, store, edited.issue, between, end)
+	bindRejoinSpokes(t, store, between)
+	pending, err := store.PendingFederationPushEvents(ctx, between.ID, store.InstanceUID(), 0, 100)
+	require.NoError(t, err)
+	for _, event := range pending {
+		require.NotEqual(t, edited.issue.UID, db.EventIssueUID(event.IssueUID), event.Type)
+	}
+
+	// A merge keeps the moves in another project.
+	merged := newPrivateIssue(t, store, "merged on the way")
+	source, target, last := create("merged between"), create("merged target"), create("merged end")
+	moveLocally(t, store, merged.issue, merged.holder, source)
+	moveLocally(t, store, merged.issue, source, last)
+	_, err = store.MergeProjects(ctx, db.MergeProjectsParams{SourceProjectID: source.ID, TargetProjectID: target.ID, Actor: "new-actor"})
+	require.NoError(t, err)
+	share(target)
+	share(last)
+
+	// The issue passed through before any project was shared.
+	first, early, home, final := create("early origin"), create("early between"), create("early home"), create("early end")
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: first.ID, Title: "Early", Author: "new-actor"})
+	require.NoError(t, err)
+	moveLocally(t, store, issue, first, early)
+	moveLocally(t, store, issue, early, home)
+	_, err = store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: home.ID, HubURL: "https://first.example", HubProjectID: 8, HubProjectUID: home.UID, HubEventFeatures: db.SupportedEventFeatures, Actor: "new-actor"})
+	require.NoError(t, err)
+	leave(home)
+	moveLocally(t, store, issue, home, final)
+	share(early)
+	share(final)
 }
 
 func requireHeldElsewhere(t *testing.T, err error) {

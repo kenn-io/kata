@@ -667,7 +667,7 @@ func (d *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.L
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return db.ListLocallyMovedIssues(ctx, tx, projectID)
+	return db.ListLocallyMovedIssues(ctx, tx, projectID, false)
 }
 
 // LeaveFederationReplica detaches a spoke project: it deletes the binding,

@@ -79,7 +79,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := rejectFederatedProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
-	if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID); err != nil {
+	if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID, false); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if err := rejectIssueSyncProjectMerge(ctx, tx, source.ID, target.ID); err != nil {

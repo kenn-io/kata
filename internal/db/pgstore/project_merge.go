@@ -81,7 +81,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
 			return err
 		}
-		if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID); err != nil {
+		if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID, true); err != nil {
 			return mapSQLError(err, nil)
 		}
 		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {

@@ -146,7 +146,7 @@ func (s *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.L
 		return nil, mapSQLError(err, nil)
 	}
 	defer func() { _ = tx.Rollback() }()
-	issues, err := db.ListLocallyMovedIssues(ctx, tx, projectID)
+	issues, err := db.ListLocallyMovedIssues(ctx, tx, projectID, true)
 	return issues, mapSQLError(err, nil)
 }
 
