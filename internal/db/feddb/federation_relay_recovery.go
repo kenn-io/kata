@@ -11,11 +11,10 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func hasRelayResetRollbackBlockerTx(ctx context.Context, tx db.Transaction, projectID int64, bindingUID string, epoch int64) (bool, error) {
+func hasRelayResetRollbackBlockerTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID, bindingUID string, epoch int64) (bool, error) {
 	var blocked bool
-	// Both outbox checks probe idx_relay_outbox_pending starting on binding_uid
-	// and stream; filtering federation_enrollments by project_id first avoids
-	// scanning other projects' pending rows on leaf spokes.
+	// Probe idx_relay_outbox_pending for earlier-epoch upstream work and check
+	// open claim requests first.
 	err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS(
 			SELECT 1 FROM federation_relay_outbox
@@ -24,24 +23,79 @@ func hasRelayResetRollbackBlockerTx(ctx context.Context, tx db.Transaction, proj
 			  AND reset_epoch<>$2
 			  AND acknowledged=0
 		) OR EXISTS(
-			SELECT 1 FROM federation_enrollments e
-			WHERE e.project_id=$3
-			  AND e.relay_protocol_version=1
-			  AND e.revoked_at IS NULL
-			  AND EXISTS(
-			      SELECT 1 FROM federation_relay_outbox o
-			      WHERE o.binding_uid=e.relay_binding_uid
-			        AND o.stream IN ('events','receipts','artifacts')
-			        AND o.reset_epoch=e.relay_reset_epoch
-			        AND o.acknowledged=0
-			  )
-		) OR EXISTS(
 			SELECT 1 FROM pending_claim_requests
 			WHERE project_id=$3 AND rejected_at IS NULL AND resolved_at IS NULL
 		)`,
 		bindingUID, epoch, projectID,
 	).Scan(&blocked)
-	return blocked, err
+	if err != nil || blocked {
+		return blocked, err
+	}
+	// For downstream enrollments, match RelayDeliverySupersedable: receipts,
+	// artifacts, root-receipted events, and rows already covered by an earlier
+	// forwarded checkpoint do not block recovery when a leaf is offline.
+	rows, err := tx.QueryContext(ctx,
+		`SELECT e.relay_binding_uid, e.relay_reset_epoch, MAX(o.id)
+		 FROM federation_enrollments e
+		 JOIN federation_relay_outbox o
+		   ON o.binding_uid=e.relay_binding_uid
+		  AND o.stream='events'
+		  AND o.reset_epoch=e.relay_reset_epoch
+		  AND o.acknowledged=0
+		 WHERE e.project_id=$1
+		   AND e.relay_protocol_version=1
+		   AND e.revoked_at IS NULL
+		   AND NOT EXISTS(
+		       SELECT 1 FROM federation_event_provenance p
+		       WHERE p.project_uid=o.project_uid
+		         AND p.event_uid=o.source_uid
+		         AND p.content_hash=o.source_hash
+		   )
+		 GROUP BY e.relay_binding_uid, e.relay_reset_epoch`,
+		projectID,
+	)
+	if err != nil {
+		return false, err
+	}
+	type downstreamPending struct {
+		bindingUID string
+		epoch      int64
+		maxID      int64
+	}
+	var candidates []downstreamPending
+	for rows.Next() {
+		var c downstreamPending
+		if err := rows.Scan(&c.bindingUID, &c.epoch, &c.maxID); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return false, err
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	for _, c := range candidates {
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayResetSupersededMetadataKey(projectUID, c.bindingUID)).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var superseded db.RelayResetSupersededDeliveries
+		if err := json.Unmarshal([]byte(raw), &superseded, json.RejectUnknownMembers(true)); err != nil {
+			return false, err
+		}
+		if superseded.Epoch != c.epoch || c.maxID > superseded.ThroughID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // RelayCheckpointMetadataTx reads the root manifest epoch of the installed
@@ -182,7 +236,7 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 	// Do not ask the hub to advance reset_epoch while earlier-epoch upstream
 	// rows, active non-superseded downstream deliveries, or open claim requests
 	// would block InstallRelayReset.
-	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, q.ProjectID, q.BindingUID, q.Epoch)
+	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, q.ProjectID, q.ProjectUID, q.BindingUID, q.Epoch)
 	if err != nil {
 		return info, fmt.Errorf("check relay root rollback blockers: %w", err)
 	}
@@ -230,6 +284,63 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 			continue
 		}
 		if w.Receipt.IngressInstanceUID != w.Receipt.AuthorityUID {
+			return db.RelayRootRollbackInfo{}, nil
+		}
+		info.RootOnlyCount++
+	}
+
+	// 1b. Check displaced inbound events rewound by a hub sequence-replacement
+	// conflict (for example after a lost ACK followed by replacement hub writes).
+	evPrefix := db.RelayDisplacedEventMetadataPrefix + q.ProjectUID + "."
+	eRows, err := tx.QueryContext(ctx,
+		`SELECT value FROM meta WHERE key >= $1 AND key <= $2`,
+		evPrefix+"0", evPrefix+"ZZZZZZZZZZZZZZZZZZZZZZZZZZ")
+	if err != nil {
+		return info, fmt.Errorf("read displaced relay events: %w", err)
+	}
+	var displacedEvents []db.DisplacedRelayEvent
+	for eRows.Next() {
+		var raw string
+		if err := eRows.Scan(&raw); err != nil {
+			_ = eRows.Close()
+			return info, err
+		}
+		var w db.DisplacedRelayEvent
+		if err := json.Unmarshal([]byte(raw), &w, json.RejectUnknownMembers(true)); err != nil {
+			_ = eRows.Close()
+			return info, err
+		}
+		displacedEvents = append(displacedEvents, w)
+	}
+	if err := eRows.Err(); err != nil {
+		_ = eRows.Close()
+		return info, err
+	}
+	if err := eRows.Close(); err != nil {
+		return info, err
+	}
+	for _, w := range displacedEvents {
+		// If the event was re-delivered at a new sequence in the current epoch,
+		// it is no longer displaced.
+		var reaccepted bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND source_uid=$4)`,
+			q.BindingUID, db.RelayStreamEvent, q.Epoch, w.EventUID).Scan(&reaccepted); err != nil {
+			return info, err
+		}
+		if reaccepted {
+			continue
+		}
+		var alive bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM events WHERE project_id=$1 AND uid=$2)`,
+			q.ProjectID, w.EventUID).Scan(&alive); err != nil {
+			return info, err
+		}
+		if !alive {
+			continue
+		}
+		if w.OriginInstanceUID != authorityUID {
 			return db.RelayRootRollbackInfo{}, nil
 		}
 		info.RootOnlyCount++
@@ -449,7 +560,7 @@ func RecordRelayCheckpointOmissionsTx(ctx context.Context, tx *sql.Tx, projectID
 	if rootCount == 0 || siblingCount > 0 {
 		return false, nil
 	}
-	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, projectID, bindingUID, epoch)
+	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, projectID, projectUID, bindingUID, epoch)
 	if err != nil {
 		return false, fmt.Errorf("check relay root rollback blockers: %w", err)
 	}

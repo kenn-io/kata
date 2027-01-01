@@ -334,19 +334,32 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		var minRootEpoch int64
-		if handshake.ResetRequired {
+		var requestedEpoch, minRootEpoch int64
+		// When a spoke restored from an earlier epoch reconnects to a hub that
+		// already delivered or accepted work in handshake.ResetEpoch, reusing
+		// the cached handshake.ResetEpoch checkpoint would leave the hub's
+		// acknowledged cursors past post-checkpoint work and hide that history.
+		// Request a fresh checkpoint at handshake.ResetEpoch+1 instead.
+		if handshake.ResetEpoch > c.ResetEpoch && handshake.HasCursors &&
+			(handshake.EventAcknowledgedThrough > 0 || handshake.ReceiptAcknowledgedThrough > 0 || handshake.AcceptedEventThrough > 0) {
+			requestedEpoch = handshake.ResetEpoch + 1
+		}
+		if handshake.ResetRequired || requestedEpoch > 0 {
 			if cursorStore, ok := store.(db.RelayCursorStore); ok {
 				if installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); metaErr == nil && installedRootEpoch > 0 {
 					minRootEpoch = installedRootEpoch + 1
 				}
 			}
 		}
-		checkpoint, err := client.RelayReset(ctx, remoteProjectID, 0, minRootEpoch)
+		checkpoint, err := client.RelayReset(ctx, remoteProjectID, requestedEpoch, minRootEpoch)
 		if err != nil {
 			return err
 		}
-		if (!handshake.ResetRequired && checkpoint.Translation.Authority.Epoch != handshake.ResetEpoch) || (handshake.ResetRequired && checkpoint.Translation.Authority.Epoch < c.ResetEpoch) {
+		if requestedEpoch > 0 {
+			if checkpoint.Translation.Authority.Epoch < requestedEpoch {
+				return errors.New("relay reset differs from requested recovery epoch")
+			}
+		} else if (!handshake.ResetRequired && checkpoint.Translation.Authority.Epoch != handshake.ResetEpoch) || (handshake.ResetRequired && checkpoint.Translation.Authority.Epoch < c.ResetEpoch) {
 			return errors.New("relay reset differs from advertised epoch")
 		}
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -644,7 +657,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
-			if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, stream, accepted); err != nil {
+			if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, stream, capRelayBatchAck(batch, accepted)); err != nil {
 				return err
 			}
 			if turn.spent(batches) {
@@ -811,7 +824,7 @@ func syncRelayPullReceiptsBeforeReset(ctx context.Context, store db.Storage, bin
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, db.RelayStreamReceipt, accepted); err != nil {
+		if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, db.RelayStreamReceipt, capRelayBatchAck(batch, accepted)); err != nil {
 			return err
 		}
 		if turn.spent(batches) {
@@ -819,6 +832,22 @@ func syncRelayPullReceiptsBeforeReset(ctx context.Context, store db.Storage, bin
 		}
 	}
 	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
+}
+
+// capRelayBatchAck bounds an ACK to the highest sequence the peer offered in
+// batch. When a restored hub re-offers an earlier matching prefix while this
+// spoke still holds a higher pre-restore accepted_through, capping prevents
+// acknowledging a sequence past what the restored hub has emitted.
+func capRelayBatchAck(batch db.RelayBatch, accepted db.RelayAcceptance) db.RelayAcceptance {
+	if len(batch.Envelopes) == 0 {
+		return accepted
+	}
+	last := batch.Envelopes[len(batch.Envelopes)-1]
+	if accepted.Through > last.Sequence {
+		accepted.Through = last.Sequence
+		accepted.Digest = last.Digest
+	}
+	return accepted
 }
 
 // Validate the complete replacement path before changing a pin. An authenticated

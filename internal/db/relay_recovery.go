@@ -15,6 +15,25 @@ func RelayRootRollbackKey(projectUID string) string {
 	return RelayRootRollbackMetadataPrefix + projectUID
 }
 
+// RelayDisplacedEventMetadataPrefix records inbound relay events that were
+// rewound from federation_relay_inbox when an upstream hub replaced earlier
+// sequence positions after a backup restore, so rollback reconciliation keeps
+// visibility even after a lost ACK before receipts arrived.
+const RelayDisplacedEventMetadataPrefix = "federation_relay_displaced_event."
+
+// RelayDisplacedEventKey returns the metadata key for one displaced inbound event.
+func RelayDisplacedEventKey(projectUID, eventUID string) string {
+	return RelayDisplacedEventMetadataPrefix + projectUID + "." + eventUID
+}
+
+// DisplacedRelayEvent records one inbound relay event removed from the inbox
+// suffix by a hub sequence-replacement rewind.
+type DisplacedRelayEvent struct {
+	ProjectUID        string `json:"project_uid"`
+	EventUID          string `json:"event_uid"`
+	OriginInstanceUID string `json:"origin_instance_uid"`
+}
+
 // ErrRelayResetNeedsUpstream reports that an intermediate relay has no
 // installed root checkpoint yet and must obtain one from its upstream before
 // issuing a fresh checkpoint to a child.

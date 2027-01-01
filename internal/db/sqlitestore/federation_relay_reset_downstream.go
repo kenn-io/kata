@@ -28,7 +28,7 @@ func (b relayResetBackend) RelayActiveDownstreamGrants(ctx context.Context, proj
 }
 
 func (b relayResetBackend) RelayUnacknowledgedDeliveries(ctx context.Context, bindingUID string, epoch int64) ([]feddb.RelayDeliveryRow, error) {
-	rows, err := b.tx.QueryContext(ctx, `SELECT o.stream,o.source_uid,o.source_hash,
+	rows, err := b.tx.QueryContext(ctx, `SELECT o.id,o.stream,o.source_uid,o.source_hash,
   EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=o.project_uid AND p.event_uid=o.source_uid AND p.content_hash=o.source_hash)
 FROM federation_relay_outbox o
 WHERE o.binding_uid=? AND o.reset_epoch=? AND o.acknowledged=0
@@ -40,7 +40,7 @@ ORDER BY o.id`, bindingUID, epoch)
 	var deliveries []feddb.RelayDeliveryRow
 	for rows.Next() {
 		var delivery feddb.RelayDeliveryRow
-		if err := rows.Scan(&delivery.Stream, &delivery.SourceUID, &delivery.SourceHash, &delivery.HasReceipt); err != nil {
+		if err := rows.Scan(&delivery.ID, &delivery.Stream, &delivery.SourceUID, &delivery.SourceHash, &delivery.HasReceipt); err != nil {
 			return nil, err
 		}
 		deliveries = append(deliveries, delivery)

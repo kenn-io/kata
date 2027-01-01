@@ -14,9 +14,13 @@ import (
 func ClearDisplacedRelayReceipts(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, projectUID string) error {
-	prefix := db.DisplacedRelayReceiptPrefix + projectUID + "."
-	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, prefix)
-	return err
+	for _, base := range []string{db.DisplacedRelayReceiptPrefix, db.RelayDisplacedEventMetadataPrefix} {
+		prefix := base + projectUID + "."
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key >= $1 AND key <= $2`, prefix+"0", prefix+"ZZZZZZZZZZZZZZZZZZZZZZZZZZ"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RelayIncomingConflict finds the first changed position in an accepted prefix.
@@ -43,8 +47,58 @@ func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, b
 	return first, nil
 }
 
-// RewindRelayIncoming clears the changed suffix and rewinds its cursor.
+// RewindRelayIncoming clears the changed suffix and rewinds its cursor,
+// recording displaced event witnesses before deleting rewound event envelopes
+// so a hub backup restore after a lost ACK cannot hide rolled-back events.
 func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64) error {
+	if stream == db.RelayStreamEvent {
+		rows, err := tx.QueryContext(ctx,
+			`SELECT project_uid, source_uid, envelope FROM federation_relay_inbox
+			 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`,
+			bindingUID, stream, epoch, from)
+		if err != nil {
+			return err
+		}
+		var displaced []db.DisplacedRelayEvent
+		for rows.Next() {
+			var projectUID, sourceUID, raw string
+			if err := rows.Scan(&projectUID, &sourceUID, &raw); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			var env db.RelayEnvelope
+			if json.Unmarshal([]byte(raw), &env) != nil {
+				continue
+			}
+			source, err := db.DecodeRelaySourceEvent(env.Body)
+			if err != nil || source.EventUID == "" {
+				continue
+			}
+			displaced = append(displaced, db.DisplacedRelayEvent{
+				ProjectUID:        projectUID,
+				EventUID:          source.EventUID,
+				OriginInstanceUID: source.OriginInstanceUID,
+			})
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, witness := range displaced {
+			raw, err := json.Marshal(witness)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`,
+				db.RelayDisplacedEventKey(witness.ProjectUID, witness.EventUID), string(raw)); err != nil {
+				return err
+			}
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`, bindingUID, stream, epoch, from); err != nil {
 		return err
 	}

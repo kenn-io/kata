@@ -11,10 +11,25 @@ import (
 // RelayDeliveryRow is one unacknowledged outbox delivery owed to a downstream
 // grant, with whether the root has already receipted its source.
 type RelayDeliveryRow struct {
+	ID         int64
 	Stream     string
 	SourceUID  string
 	SourceHash string
 	HasReceipt bool
+}
+
+func filterUnsupersededDeliveries(deliveries []RelayDeliveryRow, epoch int64, superseded db.RelayResetSupersededDeliveries) []RelayDeliveryRow {
+	if superseded.Epoch != epoch || superseded.ThroughID <= 0 {
+		return deliveries
+	}
+	out := make([]RelayDeliveryRow, 0, len(deliveries))
+	for _, d := range deliveries {
+		if d.ID > 0 && d.ID <= superseded.ThroughID && (d.Stream == db.RelayStreamEvent || d.Stream == db.RelayStreamArtifact) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 // RelayOutboxEpochSummary describes one downstream grant's outbox epoch at
@@ -54,6 +69,10 @@ func RelayDownstreamOwesRootWork(grant db.FederationEnrollment, deliveries []Rel
 // stands in for that work, so installation is refused until the downstream
 // synchronizes or is revoked.
 func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int64, rootAccepted map[string]string) ([]db.FederationEnrollment, error) {
+	projectUID, err := p.Backend.ProjectUID(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
 	grants, err := p.Backend.RelayActiveDownstreamGrants(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -62,6 +81,13 @@ func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int6
 		deliveries, err := p.Backend.RelayUnacknowledgedDeliveries(ctx, grant.RelayBindingUID, grant.RelayResetEpoch)
 		if err != nil {
 			return nil, err
+		}
+		superseded, foundSuperseded, err := p.SupersededDeliveries(ctx, projectUID, grant.RelayBindingUID)
+		if err != nil {
+			return nil, err
+		}
+		if foundSuperseded {
+			deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded)
 		}
 		if err := RelayDownstreamOwesRootWork(grant, deliveries, rootAccepted); err != nil {
 			return nil, err

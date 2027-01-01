@@ -176,6 +176,13 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
+	superseded, foundSuperseded, err := p.SupersededDeliveries(ctx, project.UID, bindingUID)
+	if err != nil {
+		return db.RelayResetCheckpoint{}, err
+	}
+	if foundSuperseded {
+		deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded)
+	}
 	if err := RelayDownstreamOwesRootWork(grant, deliveries, nil); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
@@ -217,11 +224,13 @@ func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relay
 		return db.RelayResetCheckpoint{}, false, err
 	}
 	// When an installing peer requests a fresh checkpoint (requestedEpoch == 0),
-	// rebuild if newer history arrived after the unactivated checkpoint was
-	// captured. When a peer already at epoch+1 explicitly requests epoch+1 to
-	// recover and activate the prepared checkpoint, reuse it without rebuilding
-	// past checkpoint capacity.
-	if !refresh && requestedEpoch != create.grant.RelayResetEpoch+1 && result.Translation.Authority.Epoch == create.grant.RelayResetEpoch+1 {
+	// rebuild if newer history arrived on the root after the unactivated
+	// checkpoint was captured. Non-root relays compare SnapshotUID in
+	// RelayCheckpointNeedsRefresh above; their local event IDs are independent
+	// of the root's Manifest.HistoryEventID. When a peer already at epoch+1
+	// explicitly requests epoch+1 to recover and activate the prepared checkpoint,
+	// reuse it without rebuilding past checkpoint capacity.
+	if !refresh && create.pin.AuthorityUID == p.InstanceUID && requestedEpoch != create.grant.RelayResetEpoch+1 && result.Translation.Authority.Epoch == create.grant.RelayResetEpoch+1 {
 		latest, err := p.Backend.LatestEventID(ctx, create.project.ID)
 		if err != nil {
 			return db.RelayResetCheckpoint{}, false, err

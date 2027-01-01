@@ -5,7 +5,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
@@ -144,6 +146,15 @@ func TestRelaySpokeEarlierEpochBackupAndIntermediateRelayCatchUp(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, spoke)
 
 			// Restore spoke from its epoch 1 backup and create a post-restore local task.
+			// First also sync a spoke-created task in epoch 2 before restoring so
+			// recovery must catch up post-checkpoint epoch-2 work despite the hub's
+			// epoch-2 acknowledged cursor.
+			epoch2Synced, _, err := spoke.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: spoke.Project.ID, Title: "Epoch 2 synced spoke task", Author: spoke.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
 			restoredSpoke := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, restoredSpoke.ImportReplay(ctx, spokeBackup, db.ImportOptions{}))
 			spoke.Store = restoredSpoke
@@ -160,6 +171,9 @@ func TestRelaySpokeEarlierEpochBackupAndIntermediateRelayCatchUp(t *testing.T) {
 			got, err := root.Store.IssueByUID(ctx, localAfter.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			require.Equal(t, localAfter.Title, got.Title)
+			gotEpoch2, err := spoke.Store.IssueByUID(ctx, epoch2Synced.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "earlier-epoch restore must catch up work synced in epoch 2")
+			require.Equal(t, epoch2Synced.Title, gotEpoch2.Title)
 			_, err = spoke.Store.IssueByUID(ctx, toPurge.UID, db.IncludeDeletedYes)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
@@ -444,6 +458,170 @@ func TestRelayHubRollbackMultiSpokeAndIntermediateRelayForward(t *testing.T) {
 			require.ErrorIs(t, err, db.ErrNotFound, "intermediate relay must reconcile rolled-back root task")
 			_, err = leaf.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedYes)
 			require.ErrorIs(t, err, db.ErrNotFound, "leaf behind intermediate relay must reconcile rolled-back root task")
+		})
+	}
+}
+
+func TestRelayHubLostAckWithTwoReplacementTasksConverges(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-project", false)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Hub creates rolledBack, spoke pulls and accepts it locally, but the
+			// ACK reply to hub is lost (and receipts never arrive).
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolledBack, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Rolled back after lost ACK", Author: root.Account,
+			})
+			require.NoError(t, err)
+
+			binding, err := spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			fedClient, err := federation.NewClient(ctx, spoke.Credential.HubURL, spoke.Credential.Token, client.Opts{})
+			require.NoError(t, err)
+			batch, err := fedClient.OfferRelayDeliveries(ctx, binding.HubProjectID, db.RelayStreamEvent, 100, binding.RelayConfig.ResetEpoch)
+			require.NoError(t, err)
+			require.NotEmpty(t, batch.Envelopes)
+			_, err = spoke.Store.AcceptRelayDeliveries(ctx, binding.RelayConfig.BindingUID, batch)
+			require.NoError(t, err)
+			_, err = spoke.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore hub and create TWO replacement tasks occupying sequences 1 and 2.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			r1, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Replacement task 1", Author: root.Account,
+			})
+			require.NoError(t, err)
+			r2, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Replacement task 2", Author: root.Account,
+			})
+			require.NoError(t, err)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, spoke)
+			}
+			_, err = spoke.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "rolled-back task displaced after lost ACK must be removed")
+			_, err = spoke.Store.IssueByUID(ctx, r1.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = spoke.Store.IssueByUID(ctx, r2.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestRelayHubMixedAuthorRollbackConvergesSiblingSpoke(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			author := federationtest.NewRelayMatrixNode(t, backend, "author-member")
+			sibling := federationtest.NewRelayMatrixNode(t, backend, "sibling-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, author, "author-project", false)
+			federationtest.EnrollRelayMatrixReplica(t, root, sibling, "sibling-project", false)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, sibling)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Author spoke creates a task, followed by a root-created task; sibling syncs both.
+			spokeTask, _, err := author.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: author.Project.ID, Title: "Author spoke task", Author: author.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, author)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rootTask, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Rolled-back root task", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, author)
+			federationtest.SyncRelayMatrixNode(t, sibling)
+			_, err = sibling.Store.IssueByUID(ctx, spokeTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = sibling.Store.IssueByUID(ctx, rootTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore hub; author resends spokeTask; sibling must ACK without error
+			// and converge by removing rootTask while retaining spokeTask.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			// First pass on author rewinds lost ACKs; second pass resends spokeTask.
+			binding, err := author.Store.FederationBindingByProject(ctx, author.Project.ID)
+			require.NoError(t, err)
+			_ = federation.SyncFederationOnce(ctx, author.Store, binding, author.Credential)
+			federationtest.SyncRelayMatrixNode(t, author)
+			_, err = root.Store.IssueByUID(ctx, spokeTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, sibling)
+			}
+			_, err = sibling.Store.IssueByUID(ctx, spokeTask.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "sibling spoke must retain author-resent task")
+			_, err = sibling.Store.IssueByUID(ctx, rootTask.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "sibling spoke must remove rolled-back root task")
+		})
+	}
+}
+
+func TestRelayOfflineLeafDoesNotBlockIntermediateRelayRollback(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			rootBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Hub creates a root task; ONLY relay syncs (leaf stays offline with
+			// pending root-accepted deliveries queued on relay's downstream outbox).
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			rolledBack, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Rolled back while leaf offline", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			_, err = relay.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Restore hub while leaf is STILL offline; relay must immediately reconcile
+			// rolledBack so the leaf never receives it when it later reconnects.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, rootBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+			_, err = relay.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "offline leaf must not block intermediate relay rollback recovery")
+
+			// When leaf reconnects, it receives the reconciled checkpoint and never sees rolledBack.
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			_, err = leaf.Store.IssueByUID(ctx, rolledBack.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
 }
