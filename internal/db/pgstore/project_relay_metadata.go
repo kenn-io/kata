@@ -29,6 +29,7 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 		   OR key = $2
 		   OR key = $7
 		   OR key = $13
+		   OR key = $14
 		   OR left(key, length($3)) = $3
 		   OR left(key, length($4)) = $4
 		   OR left(key, length($5)) = $5
@@ -38,7 +39,7 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 		   OR left(key, length($10)) = $10
 		   OR left(key, length($11)) = $11
 		   OR left(key, length($12)) = $12`,
-		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix, recurrencePrefix, db.RelayRootRollbackKey(projectUID))
+		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix, recurrencePrefix, db.RelayRootRollbackKey(projectUID), db.RelayPendingReplacementRootEpochKey(projectUID))
 	if err != nil {
 		return mapSQLError(err, nil)
 	}

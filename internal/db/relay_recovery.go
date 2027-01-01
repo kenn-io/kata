@@ -15,6 +15,20 @@ func RelayRootRollbackKey(projectUID string) string {
 	return RelayRootRollbackMetadataPrefix + projectUID
 }
 
+// RelayPendingReplacementRootEpochPrefix records the minimum root manifest
+// epoch a spoke must install via a fresh replacement checkpoint after
+// activating a recovered hop epoch whose upstream manifest superseded the
+// local installed manifest. Persisting it before epoch activation guarantees
+// the replacement survives rewound acknowledged edits, transient HTTP 503s,
+// and restarts.
+const RelayPendingReplacementRootEpochPrefix = "federation_relay_pending_replacement_root_epoch."
+
+// RelayPendingReplacementRootEpochKey returns the metadata key recording a
+// pending replacement root manifest epoch for one project.
+func RelayPendingReplacementRootEpochKey(projectUID string) string {
+	return RelayPendingReplacementRootEpochPrefix + projectUID
+}
+
 // RelayDisplacedEventMetadataPrefix records inbound relay events that were
 // rewound from federation_relay_inbox when an upstream hub replaced earlier
 // sequence positions after a backup restore, so rollback reconciliation keeps
@@ -92,6 +106,13 @@ type RelayCursorStore interface {
 	// whether only root-authored events were omitted and no local reset blocker
 	// is active.
 	RecordRelayCheckpointOmissions(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, checkpointReceiptUIDs map[string]struct{}) (bool, error)
+	// RecordRelayPendingReplacementRootEpoch durably records that the project
+	// must install a fresh replacement checkpoint at or above minRootEpoch
+	// after draining pending pushes.
+	RecordRelayPendingReplacementRootEpoch(ctx context.Context, projectUID string, minRootEpoch int64) error
+	// RelayPendingReplacementRootEpoch returns the minimum root manifest epoch
+	// still owed for a pending replacement checkpoint, or zero if none.
+	RelayPendingReplacementRootEpoch(ctx context.Context, projectUID string) (int64, error)
 }
 
 type relaySpokeRestorePreserveLocalKey struct{}

@@ -81,6 +81,28 @@ func (d *Store) RelayCheckpointMetadata(ctx context.Context, projectUID string) 
 	return feddb.RelayCheckpointMetadataTx(ctx, tx, projectUID)
 }
 
+// RecordRelayPendingReplacementRootEpoch durably records that projectUID still
+// requires a fresh replacement checkpoint at or above minRootEpoch.
+func (d *Store) RecordRelayPendingReplacementRootEpoch(ctx context.Context, projectUID string, minRootEpoch int64) error {
+	return d.relayTx(ctx, func(tx *sql.Tx) error {
+		if err := lockProjectAccess(ctx, tx); err != nil {
+			return err
+		}
+		return feddb.RecordRelayPendingReplacementRootEpochTx(ctx, tx, projectUID, minRootEpoch)
+	})
+}
+
+// RelayPendingReplacementRootEpoch returns any pending replacement root
+// manifest epoch still owed for projectUID.
+func (d *Store) RelayPendingReplacementRootEpoch(ctx context.Context, projectUID string) (int64, error) {
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return feddb.RelayPendingReplacementRootEpochTx(ctx, tx, projectUID)
+}
+
 func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectID int64, _ string, bindingUID string, epoch int64, originUID string) ([]db.RemoteEvent, bool, error) {
 	var otherStream bool
 	if err := b.tx.QueryRowContext(ctx,

@@ -115,6 +115,46 @@ func hasRelayResetRollbackBlockerTx(ctx context.Context, tx *sql.Tx, projectID i
 	return false, nil
 }
 
+// RecordRelayPendingReplacementRootEpochTx durably records the highest
+// minimum root manifest epoch still owed by a pending replacement checkpoint.
+func RecordRelayPendingReplacementRootEpochTx(ctx context.Context, tx db.Transaction, projectUID string, minRootEpoch int64) error {
+	if projectUID == "" || minRootEpoch <= 0 {
+		return nil
+	}
+	existing, err := RelayPendingReplacementRootEpochTx(ctx, tx, projectUID)
+	if err != nil {
+		return err
+	}
+	if existing >= minRootEpoch {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO meta(key, value) VALUES($1, $2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		db.RelayPendingReplacementRootEpochKey(projectUID), strconv.FormatInt(minRootEpoch, 10))
+	return err
+}
+
+// RelayPendingReplacementRootEpochTx reads the minimum root manifest epoch
+// still owed by a pending replacement checkpoint for projectUID, or zero.
+func RelayPendingReplacementRootEpochTx(ctx context.Context, tx db.Transaction, projectUID string) (int64, error) {
+	if projectUID == "" {
+		return 0, nil
+	}
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayPendingReplacementRootEpochKey(projectUID)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	parsed, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || parsed <= 0 {
+		return 0, nil
+	}
+	return parsed, nil
+}
+
 // RelayCheckpointMetadataTx reads the root manifest epoch of the installed
 // checkpoint and any recorded root-rollback epoch using exact PK lookups.
 func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUID string) (installedRootEpoch, rollbackRootEpoch int64, err error) {

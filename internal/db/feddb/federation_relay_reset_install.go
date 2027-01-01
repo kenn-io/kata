@@ -395,6 +395,16 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			return err
 		}
 	}
+	if rawPending, found, err := p.Backend.Meta(ctx, db.RelayPendingReplacementRootEpochKey(install.projectUID)); err != nil {
+		return err
+	} else if found {
+		pendingEpoch, parseErr := strconv.ParseInt(rawPending, 10, 64)
+		if parseErr != nil || install.checkpoint.Manifest.ResetEpoch >= pendingEpoch {
+			if err := p.Backend.DeleteMeta(ctx, db.RelayPendingReplacementRootEpochKey(install.projectUID)); err != nil {
+				return err
+			}
+		}
+	}
 	if install.retireOldLocal {
 		localBackend, ok := p.Backend.(RelaySpokeRestoreLocalBackend)
 		if !ok {

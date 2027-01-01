@@ -316,6 +316,37 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			}
 		}
 	}
+	if handshake.ResetEpoch == c.ResetEpoch && !handshake.ResetRequired {
+		if cursorStore, ok := store.(db.RelayCursorStore); ok {
+			pendingRootEpoch, err := cursorStore.RelayPendingReplacementRootEpoch(ctx, project.UID)
+			if err != nil {
+				return err
+			}
+			if pendingRootEpoch > 0 {
+				installedRootEpoch, _, err := cursorStore.RelayCheckpointMetadata(ctx, project.UID)
+				if err != nil {
+					return err
+				}
+				quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+				if err != nil {
+					return err
+				}
+				if pendingRootEpoch > installedRootEpoch && len(quarantines) == 0 {
+					if err := syncRelayPushBeforeReset(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
+						return err
+					}
+					if turn.remaining {
+						return nil
+					}
+					updated, err := installRelayFreshCheckpoint(ctx, store, binding, remoteProjectID, client, false, true, validateLease)
+					if err != nil {
+						return err
+					}
+					return syncRelayStreams(ctx, store, updated, remoteProjectID, client, onPulledEvents, validateLease, turn)
+				}
+			}
+		}
+	}
 	if handshake.ResetRequired && handshake.ResetEpoch == c.ResetEpoch && !spokeBehindOnReset {
 		// A fresh signed baseline can contain state needed to apply queued root
 		// mutations. Drain only this replica's outbound intent before requesting
@@ -351,6 +382,9 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			if cursorStore, ok := store.(db.RelayCursorStore); ok {
 				if installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); metaErr == nil && installedRootEpoch > 0 {
 					minRootEpoch = installedRootEpoch + 1
+				}
+				if pendingRootEpoch, pendErr := cursorStore.RelayPendingReplacementRootEpoch(ctx, project.UID); pendErr == nil && pendingRootEpoch > minRootEpoch {
+					minRootEpoch = pendingRootEpoch
 				}
 			}
 		}
@@ -437,6 +471,9 @@ func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding 
 	if cursorStore, ok := store.(db.RelayCursorStore); ok {
 		if installedRootEpoch, _, metaErr := cursorStore.RelayCheckpointMetadata(ctx, binding.HubProjectUID); metaErr == nil && installedRootEpoch > 0 {
 			minRootEpoch = installedRootEpoch + 1
+		}
+		if pendingRootEpoch, pendErr := cursorStore.RelayPendingReplacementRootEpoch(ctx, binding.HubProjectUID); pendErr == nil && pendingRootEpoch > minRootEpoch {
+			minRootEpoch = pendingRootEpoch
 		}
 	}
 	checkpoint, err := client.RelayReset(ctx, remoteProjectID, nextEpoch, minRootEpoch)
@@ -566,8 +603,17 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				if err != nil {
 					return n, false, err
 				}
-				if supersededBlocked {
+				if supersededBlocked || checkpoint.Manifest.ResetEpoch > installedRootEpoch {
 					rootOmitted = true
+				}
+				// Persist the replacement requirement BEFORE activating epoch on
+				// the hub so it survives rewound acknowledged-edit retries,
+				// transient HTTP 503s on the replacement fetch, and restarts.
+				if rootOmitted {
+					requiredRootEpoch := max(installedRootEpoch+1, checkpoint.Manifest.ResetEpoch)
+					if err := cursorStore.RecordRelayPendingReplacementRootEpoch(ctx, binding.HubProjectUID, requiredRootEpoch); err != nil {
+						return n, false, err
+					}
 				}
 			}
 		}

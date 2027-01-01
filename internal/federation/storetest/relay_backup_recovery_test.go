@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -1056,10 +1057,16 @@ func TestRelayHubRestoreSpokeBFirstStillRecoversSpokeAEpoch2Task(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, spokeA)
 			federationtest.SyncRelayMatrixNode(t, spokeB)
 
-			// Purge a task so the hub requires epoch 2, then back up immediately after the purge.
+			// Create two root tasks before backup: purge the first before backup to
+			// require epoch 2, and purge the second right after restore before
+			// reconnecting Spoke B so manifest 3 carries a post-restore purge.
 			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
 			purged, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
 				ProjectID: root.Project.ID, Title: "Purge before backup", Author: root.Account,
+			})
+			require.NoError(t, err)
+			purgedAfterRestore, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purge after restore before spoke B", Author: root.Account,
 			})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, spokeA)
@@ -1078,17 +1085,23 @@ func TestRelayHubRestoreSpokeBFirstStillRecoversSpokeAEpoch2Task(t *testing.T) {
 			_, err = root.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 
-			// Restore hub to the post-purge backup and reconnect Spoke B FIRST
-			// (advancing root manifest epoch to 3 before Spoke A reconnects).
+			// Restore hub to the post-purge backup, purge the second task immediately,
+			// and reconnect Spoke B FIRST (advancing root manifest epoch to 3 before
+			// Spoke A reconnects).
 			restoredRoot := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
 			root.Store = restoredRoot
 			root.Serve(t)
+			restoredPurged, err := root.Store.IssueByUID(ctx, purgedAfterRestore.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.Store.PurgeIssue(ctx, restoredPurged.ID, root.Account, new("purge after hub restore"))
+			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, spokeB)
 
 			// Spoke A reconnects after Spoke B: it already activated epoch 2, so it
-			// must rewind and replay its acknowledged task back to the restored hub
-			// instead of overwriting its epoch with manifest 3.
+			// must rewind and replay its acknowledged task back to the restored hub,
+			// AND still install the replacement checkpoint so it drops the task
+			// purged after the hub restore.
 			bindingA, err := spokeA.Store.FederationBindingByProject(ctx, spokeA.Project.ID)
 			require.NoError(t, err)
 			err = federation.SyncFederationOnce(ctx, spokeA.Store, bindingA, spokeA.Credential)
@@ -1098,12 +1111,13 @@ func TestRelayHubRestoreSpokeBFirstStillRecoversSpokeAEpoch2Task(t *testing.T) {
 				federationtest.SyncRelayMatrixNode(t, spokeA)
 				federationtest.SyncRelayMatrixNode(t, spokeB)
 			}
-			gotRoot, err := root.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
-			require.NoError(t, err, "Spoke A's acknowledged epoch-2 task must return to the restored hub even when Spoke B reconnected first")
-			require.Equal(t, "Spoke A epoch-2 acknowledged task", gotRoot.Title)
-			gotB, err := spokeB.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			require.Equal(t, "Spoke A epoch-2 acknowledged task", gotB.Title)
+			for _, node := range []*federationtest.RelayMatrixNode{root, spokeA, spokeB} {
+				got, gotErr := node.Store.IssueByUID(ctx, spokeATask.UID, db.IncludeDeletedNo)
+				require.NoError(t, gotErr, "node %s must have Spoke A's acknowledged epoch-2 task", node.Account)
+				require.Equal(t, "Spoke A epoch-2 acknowledged task", got.Title)
+				_, purgedErr := node.Store.IssueByUID(ctx, purgedAfterRestore.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, purgedErr, db.ErrNotFound, "node %s must drop task purged after hub restore", node.Account)
+			}
 		})
 	}
 }
@@ -1182,9 +1196,31 @@ func TestRelayHubRestoreSpokeBFirstIntermediateRelayFailedFirstPush(t *testing.T
 
 			// Spoke A (an intermediate relay with an active child enrollment and
 			// pending local edit) must NOT stall with federation reset blocked by
-			// pending push AND must still install the replacement checkpoint so the
-			// post-restore purge propagates to Spoke A and child A.
-			for range 3 {
+			// pending push, AND even if the replacement checkpoint fetch fails
+			// once with HTTP 503 after activating epoch 2, the durable replacement
+			// requirement must ensure the post-restore purge still installs on
+			// Spoke A and propagates to child A on retry.
+			var failReplacementOnce atomic.Bool
+			failReplacementOnce.Store(true)
+			interruptProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/federation/relay/reset") &&
+					r.URL.Query().Get("epoch") == "3" && r.URL.Query().Get("min_root_epoch") == "3" &&
+					failReplacementOnce.CompareAndSwap(true, false) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"status":503,"error":{"code":"unavailable","message":"interrupted replacement checkpoint fetch"}}`))
+					return
+				}
+				root.HTTP.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(interruptProxy.Close)
+			interruptCred := spokeA.Credential
+			interruptCred.HubURL = interruptProxy.URL
+			bindingA, err = spokeA.Store.FederationBindingByProject(ctx, spokeA.Project.ID)
+			require.NoError(t, err)
+			require.Error(t, federation.SyncFederationOnce(ctx, spokeA.Store, bindingA, interruptCred))
+			require.False(t, failReplacementOnce.Load(), "replacement checkpoint fetch must have been intercepted once with HTTP 503")
+
+			for range 4 {
 				federationtest.SyncRelayMatrixNode(t, spokeA)
 				federationtest.SyncRelayMatrixNode(t, childA)
 				federationtest.SyncRelayMatrixNode(t, spokeB)
