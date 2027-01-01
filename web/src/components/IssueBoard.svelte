@@ -46,7 +46,7 @@
     needsReviewLabel,
     type AttentionViewer,
   } from '../lib/kata/attention'
-  import { localDateString } from '../lib/kata/dates'
+  import { localDateString, shortDate } from '../lib/kata/dates'
   import { closedReasonLabel } from '../lib/kata/view'
   import type { KataTaskCloseRequest, KataTaskSummary } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
@@ -868,10 +868,7 @@
     return (issue.deadline_on_date ?? issue.metadata.deadline_on)?.slice(0, 10)
   }
 
-  function shortDate(value: string): string {
-    const date = new Date(`${value}T00:00:00`)
-    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  }
+  const nowDate = $derived(new Date(`${today}T00:00:00`))
 </script>
 
 <section
@@ -1120,7 +1117,7 @@
                             <CirclePauseIcon size={11} strokeWidth={2} aria-hidden="true" />
                             {markers.parked.kind === 'someday'
                               ? 'Someday'
-                              : `Starts ${shortDate(markers.parked.date)}`}
+                              : `Starts ${shortDate(markers.parked.date, nowDate)}`}
                           </span>
                         {/if}
                         {#if issue.child_counts && issue.child_counts.total > 0}
@@ -1135,7 +1132,7 @@
                           <span class="meta" class:overdue={deadline < today} title="Deadline">
                             <CalendarIcon size={11} strokeWidth={2} aria-hidden="true" />
                             <span class="kit-sr-only">Due</span>
-                            {shortDate(deadline)}
+                            {shortDate(deadline, nowDate)}
                           </span>
                         {/if}
                         {#each extraLabels as label (label)}
