@@ -65,6 +65,11 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))
 	}
 	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
+	if params.StatusHistory {
+		conditions = append(conditions, db.StatusHistoryPredicate(func(key string) string {
+			return "e.payload::jsonb -> '" + key + "' IS NOT NULL"
+		}))
+	}
 	if params.TypeFilter.Active() {
 		bind := numberedArg(&args)
 		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {

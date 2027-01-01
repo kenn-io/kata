@@ -587,7 +587,10 @@ type EventsAfterParams struct {
 	IssueUID   string
 	Types      []string // Exact names for internal consumers.
 	TypeFilter EventTypeFilter
-	Limit      int
+	// StatusHistory keeps only events that can change an issue's status or the
+	// close it rests on, so the read skips an issue's other edits.
+	StatusHistory bool
+	Limit         int
 }
 
 // EventsInWindowParams selects events whose created_at lies in the closed
