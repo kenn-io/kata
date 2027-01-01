@@ -20,13 +20,14 @@ func TestReconcileMappingRejoinsAfterLeaveWithoutReadopting(t *testing.T) {
 	ctx := t.Context()
 	hubEnv := testenv.New(t, testenv.WithAuthToken("hub-admin-token"))
 	spokeEnv := testenv.New(t)
-	t.Setenv("KATA_TEST_RECONCILE_HUB_TOKEN", "hub-admin-token")
+	const envVar = "KATA_TEST_RECONCILE_HUB_ENV"
+	t.Setenv(envVar, "hub-admin-token")
 
 	credStore := newFakeCredentialStore()
 	catalog := config.CatalogDaemonConfig{
 		Name:     "primary",
 		URL:      hubEnv.URL,
-		TokenEnv: "KATA_TEST_RECONCILE_HUB_TOKEN",
+		TokenEnv: envVar,
 	}
 	mapping := config.FederationProjectConfig{
 		Hub:          "primary",
@@ -131,13 +132,14 @@ func TestReconcileMappingRejoinBeforeFirstSyncDeliversAdoptionBaseline(t *testin
 	ctx := t.Context()
 	hubEnv := testenv.New(t, testenv.WithAuthToken("hub-admin-token"))
 	spokeEnv := testenv.New(t)
-	t.Setenv("KATA_TEST_RECONCILE_HUB_TOKEN_EARLY", "hub-admin-token")
+	const envVar = "KATA_TEST_RECONCILE_HUB_ENV_EARLY"
+	t.Setenv(envVar, "hub-admin-token")
 
 	credStore := newFakeCredentialStore()
 	catalog := config.CatalogDaemonConfig{
 		Name:     "primary",
 		URL:      hubEnv.URL,
-		TokenEnv: "KATA_TEST_RECONCILE_HUB_TOKEN_EARLY",
+		TokenEnv: envVar,
 	}
 	mapping := config.FederationProjectConfig{
 		Hub:          "primary",
