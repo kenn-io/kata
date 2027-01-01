@@ -258,6 +258,97 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		requireRejoinMove(t, store, reloadedShared, projectA, projectB, nil)
 		requireRejoinMove(t, store, incoming, projectB, projectA, nil)
 	})
+	t.Run("moving a skipped link peer is blocked", func(t *testing.T) {
+		ctx := t.Context()
+		projects := make([]db.Project, 3)
+		for i, name := range []string{"link-peer-a", "link-peer-b", "link-peer-c"} {
+			var err error
+			projects[i], err = store.CreateProject(ctx, name)
+			require.NoError(t, err)
+		}
+		bindRejoinSpokes(t, store, projects...)
+		taskA := createHubIssue(t, store, projects[0])
+		taskB := createHubIssue(t, store, projects[1])
+		_, linkEvent, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+			FromIssueID: taskA.ID, ToIssueID: taskB.ID, Type: "blocks", Author: "new-actor",
+		}, db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: taskA.ID,
+			FromShortID: taskA.ShortID, FromUID: taskA.UID,
+			ToShortID: taskB.ShortID, ToUID: taskB.UID, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+		skipFederationPush(t, store, projects[0], linkEvent)
+		binding, err := store.FederationBindingByProject(ctx, projects[0].ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projects[0].ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, projects[0], taskA)
+
+		reloadedB, err := store.IssueByUID(ctx, taskB.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		requireRejoinMove(t, store, reloadedB, projects[1], projects[2], db.ErrFederatedMoveUnsharedHistory)
+	})
+	t.Run("removed skipped link does not come back after reset", func(t *testing.T) {
+		ctx := t.Context()
+		project, err := store.CreateProject(ctx, "skipped-link-toggle")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, project)
+		first := createHubIssue(t, store, project)
+		second := createHubIssue(t, store, project)
+		link, added, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+			FromIssueID: first.ID, ToIssueID: second.ID, Type: "blocks", Author: "new-actor",
+		}, db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: first.ID,
+			FromShortID: first.ShortID, FromUID: first.UID,
+			ToShortID: second.ShortID, ToUID: second.UID, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+		removed, err := store.DeleteLinkAndEvent(ctx, link, db.LinkEventParams{
+			EventType: "issue.unlinked", EventIssueID: first.ID,
+			FromShortID: first.ShortID, FromUID: first.UID,
+			ToShortID: second.ShortID, ToUID: second.UID, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+		skipFederationPush(t, store, project, added, removed)
+		binding, err := store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
+		pullHubSnapshot(t, store, project, first)
+		reloaded, err := store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		links, err := store.LinksByIssue(ctx, reloaded.ID)
+		require.NoError(t, err)
+		require.Empty(t, links)
+	})
+	t.Run("read-only rejoin drops earlier skipped scalar edit on reset", func(t *testing.T) {
+		ctx := t.Context()
+		projectA, err := store.CreateProject(ctx, "rejoin-drops-skipped-a")
+		require.NoError(t, err)
+		projectB, err := store.CreateProject(ctx, "rejoin-drops-skipped-b")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, projectA, projectB)
+		shared := createHubIssue(t, store, projectA)
+		// Leave an earlier unresolved creation so push_cursor stays 0 when leaving.
+		_, _, _ = createLocalWork(t, store, projectA)
+		_, edit, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: shared.ID, Title: new("skipped rename"), Actor: "new-actor"})
+		require.NoError(t, err)
+		skipFederationPush(t, store, projectA, *edit)
+
+		_, err = store.LeaveFederationReplica(ctx, projectA.ID)
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: projectA.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: 1, HubProjectUID: projectA.UID, Actor: "new-actor", Enabled: true, PushEnabled: false,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.ResetFederatedProject(ctx, projectA.ID, 1, 0))
+		pullHubSnapshot(t, store, projectA, shared)
+		reloaded, err := store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, "shared", reloaded.Title)
+		_, err = store.EnableFederationPush(ctx, projectA.ID, 0)
+		require.NoError(t, err)
+		requireRejoinMove(t, store, reloaded, projectA, projectB, nil)
+	})
 	return nil
 }
 

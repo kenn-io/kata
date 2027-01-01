@@ -287,12 +287,19 @@ func FederationKeptIssue(ctx context.Context, q MoveQuery, projectID int64, issu
 
 // CheckFederationKeptIssueMove blocks moves involving a project with retained
 // events on surviving tasks, and moves of a task with unshared local or skipped
-// history or a skipped comment. A move sends the full task including comments,
-// and retained or skipped events can sit in a former project or be gone.
+// history, a skipped comment, or a skipped link to another task. A move sends
+// the full task including comments and links, and retained or skipped events
+// can sit in a former project or be gone.
 func CheckFederationKeptIssueMove(ctx context.Context, q MoveQuery, issueUID string, from, to int64, postgres bool) error {
 	var blocked bool
+	unshared := federationMarkedEventSQL("e", `'local','`+federationSkippedMark+`'`) + ` AND ` + federationLiveKeptEventSQL("e", postgres)
 	//nolint:gosec // G202: the SQL fragments use fixed aliases; values are bound.
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1) OR EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$2 AND `+federationMarkedEventSQL("e", `'local','`+federationSkippedMark+`'`)+` AND `+federationLiveKeptEventSQL("e", postgres)+`)`, FederationSkippedCommentPrefix+issueUID, issueUID).Scan(&blocked); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)
+ OR EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$2 AND `+unshared+`)
+ OR EXISTS(SELECT 1 FROM events e WHERE e.related_issue_uid=$2 AND `+unshared+`)
+ OR EXISTS(SELECT 1 FROM links l JOIN events e ON e.issue_uid=CASE WHEN l.from_issue_uid=$2 THEN l.to_issue_uid ELSE l.from_issue_uid END
+ WHERE (l.from_issue_uid=$2 OR l.to_issue_uid=$2) AND e.type='issue.links_changed' AND `+unshared+`
+ AND EXISTS(SELECT 1 FROM (`+federationLinkChangedPeersSQL("e", postgres)+`) peer WHERE peer.uid=$2))`, FederationSkippedCommentPrefix+issueUID, issueUID).Scan(&blocked); err != nil {
 		return err
 	}
 	if blocked {
@@ -409,7 +416,8 @@ func KeepSkippedFederationEvents(ctx context.Context, tx *sql.Tx, projectID int6
 			prefix: FederationAcknowledgedEventPrefix,
 			head:   `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'local'`,
 			tail: ` AND ` + federationNeverMovedSQL("e") + `
- AND (e.type IN ('issue.commented','issue.comment_edited','issue.linked')
+ AND (e.type IN ('issue.commented','issue.comment_edited')
+ OR (e.type='issue.linked' AND EXISTS (SELECT 1 FROM links l WHERE (l.from_issue_uid=e.issue_uid AND l.to_issue_uid=e.related_issue_uid) OR (l.to_issue_uid=e.issue_uid AND l.from_issue_uid=e.related_issue_uid)))
  OR (e.type='issue.labeled' AND EXISTS (SELECT 1 FROM issue_labels il JOIN issues i ON i.id=il.issue_id WHERE i.uid=e.issue_uid AND il.label=` + labelValue + `))
  OR (e.type='issue.links_changed' AND e.payload NOT LIKE '%_removed_uid%')
  OR EXISTS (SELECT 1 FROM events root WHERE root.project_id=e.project_id AND root.issue_uid=e.issue_uid AND root.type='issue.created' AND ` + federationKeptLocalSQL("root") + `))`,
@@ -496,7 +504,7 @@ func hasLiveKeptFederationEvents(ctx context.Context, q MoveQuery, projectID int
 func federationLiveKeptEventSQL(alias string, postgres bool) string {
 	return `(` + alias + `.issue_uid IS NULL OR (EXISTS (SELECT 1 FROM issues i WHERE i.uid=` + alias + `.issue_uid) AND (` +
 		alias + `.type NOT IN ('issue.linked','issue.unlinked','issue.links_changed')` +
-		` OR (` + alias + `.type IN ('issue.linked','issue.unlinked') AND (` + alias + `.related_issue_uid IS NULL OR EXISTS (SELECT 1 FROM issues r WHERE r.uid=` + alias + `.related_issue_uid)))` +
+		` OR (` + alias + `.type IN ('issue.linked','issue.unlinked') AND EXISTS (SELECT 1 FROM issues r WHERE r.uid=` + alias + `.related_issue_uid))` +
 		` OR (` + alias + `.type='issue.links_changed' AND EXISTS (SELECT 1 FROM (` + federationLinkChangedPeersSQL(alias, postgres) + `) peer WHERE peer.uid IS NOT NULL AND peer.uid<>'' AND EXISTS (SELECT 1 FROM issues r WHERE r.uid=peer.uid))))))`
 }
 
@@ -1327,9 +1335,11 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 	return err
 }
 
-// FederationHeldEventSQL selects local edits beyond a departed source's cursor.
+// FederationHeldEventSQL selects local edits beyond a departed source's cursor,
+// excluding operator-skipped events that a reset is expected to drop.
 func FederationHeldEventSQL(alias string) string {
 	return alias + `.type NOT IN ('issue.created','issue.moved',` + FederationSnapshotEventTypesSQL() + `)
+ AND NOT ` + federationMarkedEventSQL(alias, `'`+federationSkippedMark+`'`) + `
  AND ` + federationAfterHeldCursorSQL(alias)
 }
 
