@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/safefileio"
 
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
@@ -128,11 +129,10 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 			require.NoError(t, os.Remove(file))
 		}
 		require.NoError(t, os.Remove(dest))
-		require.NoError(t, os.WriteFile(dest, []byte("blocked"), 0o600))
 		time.Sleep(time.Hour)
 		synctest.Wait()
 		require.NotEmpty(t, backups.Error())
-		require.NoError(t, os.Remove(dest))
+		require.NoError(t, safefileio.EnsurePrivateDir(dest))
 		time.Sleep(time.Hour)
 		synctest.Wait()
 		require.Empty(t, backups.Error())

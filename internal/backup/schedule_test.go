@@ -301,7 +301,9 @@ func TestScheduleExportFailureKeepsOldBackupAndRetries(t *testing.T) {
 
 // Contract: a backup folder that cannot be created at startup does not prevent
 // creating the schedule; each snapshot attempt reports the directory error and
-// creates the storage subdirectory once the parent becomes writable.
+// creates the storage subdirectory once the parent becomes writable. Once
+// established, a disappeared storage subdirectory fails instead of being
+// recreated on an empty writable mount point, and recovers when it returns.
 func TestScheduleStartsWhenBackupDirUnavailableAndRecovers(t *testing.T) {
 	root := t.TempDir()
 	mount := filepath.Join(root, "mount")
@@ -317,7 +319,9 @@ func TestScheduleStartsWhenBackupDirUnavailableAndRecovers(t *testing.T) {
 		Interval:  time.Hour,
 		Retain:    24 * time.Hour,
 		Export: func(_ context.Context, path string) error {
-			require.NoError(t, os.WriteFile(path, []byte("snapshot"), 0o600))
+			if err := os.WriteFile(path, []byte("snapshot"), 0o600); err != nil {
+				return err
+			}
 			exports <- path
 			return nil
 		},
@@ -345,6 +349,26 @@ func TestScheduleStartsWhenBackupDirUnavailableAndRecovers(t *testing.T) {
 	path := receive(t, exports)
 	_, err = os.Stat(path)
 	require.NoError(t, err)
+
+	// Simulate unmounting the drive, leaving an empty writable mount point.
+	// The established storage subdirectory must not be silently recreated on
+	// the local disk.
+	drive := filepath.Join(root, "drive-offline")
+	require.NoError(t, os.Rename(mount, drive))
+	require.NoError(t, os.MkdirAll(mount, 0o700))
+	clock.advance(t, time.Hour)
+	require.ErrorContains(t, receive(t, reported), "backup directory:")
+	_, err = os.Stat(filepath.Join(mount, "012345abcdef"))
+	require.True(t, os.IsNotExist(err), "must not recreate storage subdirectory on an unmounted mount point")
+
+	// Remount the drive and confirm backups resume.
+	require.NoError(t, os.Remove(mount))
+	require.NoError(t, os.Rename(drive, mount))
+	clock.advance(t, time.Hour)
+	resumed := receive(t, exports)
+	_, err = os.Stat(resumed)
+	require.NoError(t, err)
+
 	cancel()
 	receive(t, done)
 }

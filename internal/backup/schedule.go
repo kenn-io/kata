@@ -49,6 +49,7 @@ func (SystemClock) After(d time.Duration) <-chan time.Time { return time.After(d
 type Schedule struct {
 	settings Settings
 	dir      string
+	prepared bool
 }
 
 // New validates settings and prepares a schedule for the storage's backup
@@ -97,9 +98,14 @@ func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
 }
 
 func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
-	if err := safefileio.EnsurePrivateDir(s.dir); err != nil {
+	checkDir := safefileio.ValidatePrivateDir
+	if !s.prepared {
+		checkDir = safefileio.EnsurePrivateDir
+	}
+	if err := checkDir(s.dir); err != nil {
 		return fmt.Errorf("backup directory: %w", err)
 	}
+	s.prepared = true
 	var suffix [3]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
