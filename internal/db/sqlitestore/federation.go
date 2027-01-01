@@ -950,7 +950,8 @@ func (d *Store) insertRemoteEventTx(
 			return false, err
 		}
 	}
-	if err := db.ReplaceRetainedClose(ctx, tx, ev); err != nil {
+	replacedRetainedClose, err := db.ReplaceRetainedClose(ctx, tx, ev)
+	if err != nil {
 		return false, err
 	}
 	var existingHash string
@@ -984,7 +985,12 @@ func (d *Store) insertRemoteEventTx(
 	}); err != nil {
 		return false, err
 	}
-	return true, nil
+	if (replacedRetainedClose || db.FederationHubPulled(ctx)) && ev.OriginInstanceUID == d.InstanceUID() && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{ev.EventUID}); err != nil {
+			return false, err
+		}
+	}
+	return !replacedRetainedClose, nil
 }
 
 func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int64, ev db.RemoteEvent) (bool, error) {
@@ -1023,7 +1029,8 @@ func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int6
 	if err != nil {
 		return false, err
 	}
-	if !matches && !db.IsRetainedCloseEcho(existing, ev) {
+	retainedClose := db.IsRetainedCloseEcho(existing, ev)
+	if !matches && !retainedClose {
 		return true, fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, ev.EventUID)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -1034,6 +1041,11 @@ func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int6
 		 WHERE id = ?`,
 		string(payload), ev.ContentHash, ev.HLCPhysicalMS, id); err != nil {
 		return false, fmt.Errorf("canonicalize local federation echo %s: %w", ev.EventUID, err)
+	}
+	if retainedClose {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{ev.EventUID}); err != nil {
+			return false, fmt.Errorf("acknowledge reconciled close %s: %w", ev.EventUID, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit local federation echo canonicalization: %w", err)
@@ -1269,6 +1281,16 @@ func (d *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, err
 	}
+	var (
+		baselineCloses        []db.AdoptionClose
+		effectiveCloseByIssue map[string]string
+	)
+	if !feddb.RelayStateCapture(ctx) {
+		baselineCloses, effectiveCloseByIssue, err = db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, false)
+		if err != nil {
+			return db.Event{}, err
+		}
+	}
 	for _, issue := range issues {
 		issueClock := issueClocks[issue.UID]
 		if feddb.RelayStateCapture(ctx) {
@@ -1279,6 +1301,13 @@ func (d *Store) insertFederationBaselineEventsTx(
 		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.Event{}, err
+		}
+		if !feddb.RelayStateCapture(ctx) && issue.Status == "closed" {
+			if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+				if payload, err = db.WithBaselineEffectiveClose(payload, closeUID); err != nil {
+					return db.Event{}, err
+				}
+			}
 		}
 		issueUID := issue.UID
 		if _, err := d.insertEventTx(ctx, tx, eventInsert{
@@ -1292,6 +1321,27 @@ func (d *Store) insertFederationBaselineEventsTx(
 			Payload:     payload,
 			HLC:         &issueClock,
 			CreatedAt:   baselineCreatedAt,
+		}); err != nil {
+			return db.Event{}, err
+		}
+	}
+	for _, closeEvent := range baselineCloses {
+		payload, err := closeEvent.HistoryPayload()
+		if err != nil {
+			return db.Event{}, err
+		}
+		if _, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID:   project.ID,
+			ProjectUID:  project.UID,
+			ProjectName: project.Name,
+			IssueID:     &closeEvent.IssueID,
+			IssueUID:    &closeEvent.IssueUID,
+			Type:        "issue.close_history",
+			Actor:       actor,
+			Payload:     payload,
+			HLC:         &boundary,
+			CreatedAt:   baselineCreatedAt,
+			SkipRelay:   true,
 		}); err != nil {
 			return db.Event{}, err
 		}

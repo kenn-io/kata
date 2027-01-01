@@ -204,7 +204,8 @@ func (s *Store) insertRemoteEventTx(
 		}
 	}
 	var existingHash string
-	if err := db.ReplaceRetainedClose(ctx, tx, remote); err != nil {
+	replacedRetainedClose, err := db.ReplaceRetainedClose(ctx, tx, remote)
+	if err != nil {
 		return false, mapSQLError(err, nil)
 	}
 	err = tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE uid=$1 FOR UPDATE`,
@@ -219,17 +220,22 @@ func (s *Store) insertRemoteEventTx(
 		return false, mapSQLError(err, nil)
 	}
 	clock := db.EventHLCTimestamp{PhysicalMS: remote.HLCPhysicalMS, Counter: remote.HLCCounter}
-	_, err = s.insertEventTx(ctx, tx, eventInsert{
+	insert := eventInsert{
 		ProjectID: projectID, ProjectUID: remote.ProjectUID, ProjectName: remote.ProjectName,
 		IssueUID: remote.IssueUID, RelatedIssueUID: remote.RelatedIssueUID,
 		Type: remote.Type, Actor: remote.Actor, Payload: string(payload),
 		UID: remote.EventUID, OriginInstanceUID: remote.OriginInstanceUID,
 		HLC: &clock, CreatedAt: createdAt, ContentHash: remote.ContentHash,
-	})
-	if err != nil {
-		return false, err
 	}
-	return true, nil
+	if _, err := s.insertEventTx(ctx, tx, insert); err != nil {
+		return false, nulEventError(err, remote, insert)
+	}
+	if (replacedRetainedClose || db.FederationHubPulled(ctx)) && remote.OriginInstanceUID == s.InstanceUID() && !db.IsImportedClose(remote.Type, remote.HLCPhysicalMS) {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{remote.EventUID}); err != nil {
+			return false, mapSQLError(err, nil)
+		}
+	}
+	return !replacedRetainedClose, nil
 }
 
 // ReconcileLocalFederationEcho validates a pulled event that may already exist locally.
@@ -261,12 +267,21 @@ func (s *Store) ReconcileLocalFederationEcho(
 		if err != nil {
 			return err
 		}
-		if !matches && !db.IsRetainedCloseEcho(existing, remote) {
+		retainedClose := db.IsRetainedCloseEcho(existing, remote)
+		if !matches && !retainedClose {
 			return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, remote.EventUID)
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE events SET payload=$1,content_hash=$2,hlc_physical_ms=$3 WHERE id=$4`,
 			string(payload), remote.ContentHash, remote.HLCPhysicalMS, existing.ID)
-		return mapSQLError(err, nil)
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		if retainedClose {
+			if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{remote.EventUID}); err != nil {
+				return mapSQLError(err, nil)
+			}
+		}
+		return nil
 	})
 	return found, err
 }

@@ -1150,7 +1150,7 @@ func pullDirectSpoke(
 			return retained, nil
 		}
 		for i, ev := range body.Events {
-			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) && ev.Type != "issue.close_history" {
 				id, err := projectID(ev)
 				if errors.Is(err, db.ErrNotFound) {
 					// Backfilled move history can include events this spoke
@@ -1202,9 +1202,20 @@ func pullDirectSpoke(
 		if len(pending) > 0 {
 			batch := make([]db.RemoteEvent, len(pending))
 			for j, i := range pending {
-				batch[j] = remoteEventFromEnvelope(body.Events[i])
+				remote := remoteEventFromEnvelope(body.Events[i])
+				if remote.Type == "issue.close_history" {
+					if _, _, err := db.ValidateRemoteEventContentHash(remote); err != nil {
+						return err
+					}
+					unwrapped, err := db.AdoptionCloseEvent(remote)
+					if err != nil {
+						return err
+					}
+					remote = unwrapped
+				}
+				batch[j] = remote
 			}
-			inserted, err := store.InsertRemoteEvents(ctx, binding.ProjectID, batch)
+			inserted, err := store.InsertRemoteEvents(db.WithFederationHubPulled(ctx), binding.ProjectID, batch)
 			if err != nil {
 				return err
 			}
@@ -1224,7 +1235,7 @@ func pullDirectSpoke(
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
 		for i, ev := range body.Events {
-			if db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+			if db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) || ev.Type == "issue.close_history" {
 				deliver[i] = false
 				continue
 			}
@@ -1257,9 +1268,11 @@ func pullDirectSpoke(
 			}
 			// Include unadvanced remote duplicates (such as events downloaded
 			// before a failed materialization and a leave/rejoin that cleared
-			// sync status), plus move and foreign-project envelopes, so
-			// materialization still applies them without repeating notifications.
-			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved" || (duplicate[i] && ev.OriginInstanceUID != localInstanceUID))) {
+			// sync status), duplicate closes (so a live close that replaced a
+			// historical copy materializes without refiring hooks), plus move
+			// and foreign-project envelopes, so materialization still applies
+			// them without repeating notifications.
+			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved" || (duplicate[i] && (ev.OriginInstanceUID != localInstanceUID || ev.Type == "issue.closed")))) {
 				materializeUIDs = append(materializeUIDs, ev.EventUID)
 			}
 		}
@@ -1423,14 +1436,17 @@ func shouldDeliverDuplicateLocalEcho(
 		}
 		binding, runStartBinding = actualBinding, actualBinding
 	}
-	if event.ID > binding.PushCursorEventID {
-		acknowledged, err := store.IsFederationEventAcknowledged(ctx, binding.ProjectID, event.UID)
-		if err != nil {
-			return false, err
-		}
-		if !acknowledged {
-			return true, nil
-		}
+	acknowledged, err := store.IsFederationEventAcknowledged(ctx, binding.ProjectID, event.UID)
+	if err != nil {
+		return false, err
+	}
+	if event.ID > binding.PushCursorEventID && !acknowledged {
+		return true, nil
+	}
+	if acknowledged && event.Type == "issue.closed" {
+		// Reconciling a restored historical close to its live copy upgrades
+		// local history without refiring already-completed close automation.
+		return false, nil
 	}
 	if event.IssueID == nil && event.IssueUID != nil {
 		return true, nil

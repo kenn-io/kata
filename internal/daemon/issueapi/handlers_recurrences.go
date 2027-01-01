@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // registerRecurrencesHandlers installs the five recurrence CRUD routes.
@@ -96,6 +97,18 @@ func createRecurrenceHandler(cfg httpd.Config) func(context.Context, *api.Create
 		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
+		}
+		if metadata.HasNonNullAttachmentKeyJSON(jsontext.Value(in.Body.Template.Metadata)) {
+			ctx, err = httpd.AuthorizeDocbankVaultReference(ctx, cfg.DB)
+			if err != nil {
+				return nil, err
+			}
+			if httpd.HostAccessGoverns(ctx) {
+				ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, true)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
@@ -218,6 +231,19 @@ func patchRecurrenceHandler(cfg httpd.Config) func(context.Context, *api.PatchRe
 		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
+		}
+		if in.Body.Template != nil && in.Body.Template.Metadata != nil &&
+			metadata.HasNonNullAttachmentKeyJSON(jsontext.Value(*in.Body.Template.Metadata)) {
+			ctx, err = httpd.AuthorizeDocbankVaultReference(ctx, cfg.DB)
+			if err != nil {
+				return nil, err
+			}
+			if httpd.HostAccessGoverns(ctx) {
+				ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, true)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		rev, err := httpd.ParseIfMatchRevision(in.IfMatch)
 		if err != nil {

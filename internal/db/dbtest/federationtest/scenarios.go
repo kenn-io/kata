@@ -101,6 +101,8 @@ var Scenarios = []dbtest.Scenario{
 		RunArchiveAndLeaveDoesNotCreateRelayDebt(t, store)
 		return nil
 	}, "CreateProject", "FederationBindingByProject", "LeaveFederationReplica", "PinRootAuthority", "RemoveProject", "SetRelayBindingConfig", "UpsertFederationBinding"),
+	dbtest.CheckWithBackend("federation ingest NUL text", checkFederationIngestNULText, "CreateProject", "EnableProjectFederation", "IngestFederationEvents", "IssueByUID"),
+	dbtest.CheckWithBackend("federation repeated import NUL actor", checkFederationRepeatedImportNULActor, "IngestFederationEvents"),
 	dbtest.Check("federation spoke names", func(t *testing.T, store db.Storage) error { RunFederationSpokeNames(t, store); return nil }, "CreateProject", "RemoveProject", "PurgeProject", "CreateFederationEnrollment", "ListFederationSpokeNames", "SetFederationSpokeName", "ListFederationEnrollments", "ExportMeta", "ExportProjects", "ExportFederationEnrollments", "ImportReplay"),
 	dbtest.Check("federation quarantine groups", checkFederationQuarantineGroups, "ActiveFederationQuarantine", "CreateIssue", "CreateProject", "DisableFederationPushWhenSettled", "FederationBindingByProject", "PendingFederationPushEvents", "PendingRelayDeliveries", "PinRootAuthority", "RecordFederationQuarantine", "ResetFederatedProjectIfNoPendingPush", "SetRelayBindingConfig", "SkipFederationQuarantine", "UpsertFederationBinding"),
 	dbtest.Check("federation quarantine skip folds cursor", checkFederationQuarantineSkipFoldsCursor, "AcknowledgeFederationPushEvents", "CreateIssue", "CreateProject", "FederationBindingByProject", "RecordFederationQuarantine", "SkipFederationQuarantine", "UpsertFederationBinding"),
