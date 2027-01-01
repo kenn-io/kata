@@ -847,3 +847,21 @@ Stop daemons and imports, back up the database, and run
 Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
 and matching older binary. SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 76: issue status history index
+
+The 75→76 migration adds the partial index `idx_events_issue_status` on
+`events(issue_uid, id)`. It covers creates, closes, reopens, moves, snapshots,
+and updates that set the status or closing time. Kata uses it to find the close
+behind a closed issue without reading the issue's other edits.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner before starting the matching
+binary. Building the index reads every `events` row once and blocks event writes
+until it finishes. The migration adds no tables or columns, so existing grants
+suffice. Older binaries cannot open schema 76. Rollback requires the pre-upgrade
+backup and matching older binary.
+
+SQLite builds the index
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup)
+on first start.

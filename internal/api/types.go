@@ -106,6 +106,7 @@ type UISessionResponse struct {
 type DocbankConfigHealth struct {
 	Configured bool   `json:"configured" doc:"Whether a Docbank integration is configured for this daemon."`
 	State      string `json:"state" enum:"unconfigured,local,remote" doc:"Docbank configuration mode, independent of reachability."`
+	LocalHome  string `json:"local_home,omitempty" doc:"Resolved local Docbank vault directory when state is local."`
 }
 
 // DocbankHealth reports whether the daemon can resolve its Docbank API key.

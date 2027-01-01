@@ -2894,9 +2894,10 @@ sent through the pipe.
 Keep reading stdout until Kata exits. A write to a full pipe can block shutdown.
 Without the flag, closing stdin has no effect.
 
-`kata digest` groups recent activity by actor. Use `kata audit closes` to review
-close discipline and find lazy or duplicate closes. Each close has its own
-row, so reopening and closing an issue again preserves earlier sessions.
+`kata digest` groups recent activity by actor and shows each project's current
+name. Use `kata audit closes` to review close discipline and find lazy or
+duplicate closes. Each close has its own row, so reopening and closing an issue
+again preserves earlier sessions.
 
 ```sh
 kata audit closes --issue spoke-project#abc4 --json
@@ -4378,9 +4379,9 @@ ask once before writing and then restart running daemons; pass `--yes` to skip
 the question. Both forms reject `--daemon`. `--trust-private-network`, allowed
 only with `--url`, permits a plain-HTTP Docbank on a trusted private network.
 
-JSON output is `{"kata_api_version":1,"local":true,"folder":"/kata","changed":true}`
+JSON output is `{"kata_api_version":1,"local":true,"home":"/abs/vault","folder":"/kata","changed":true}`
 for the local form and `{"kata_api_version":1,"local":false,"url":"https://docbank.example","folder":"/kata","key_file":"/abs/path","changed":true}`
-for the remote form. Agent output is `OK docbank-setup local=true folder=/kata changed=true`
+for the remote form. Agent output is `OK docbank-setup local=true home=/abs/vault folder=/kata changed=true`
 or `OK docbank-setup url=<url> folder=/kata changed=true`. See
 [Configure the daemon](../guide/attachments.md#configure-the-daemon) for what
 setup writes, when it refuses, and what a rerun does.

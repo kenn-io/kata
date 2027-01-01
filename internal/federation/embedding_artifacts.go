@@ -2,8 +2,11 @@ package federation
 
 import (
 	"context"
+	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // relayArtifactBatchLimit is the manifest offers one artifact batch carries.
@@ -35,6 +38,10 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		if len(pending) == 0 {
 			break
 		}
+		pending, err = nextRelayPushBatchEnvelopes(db.RelayStreamArtifact, 0, pending)
+		if err != nil {
+			return err
+		}
 		batch := db.RelayBatch{Stream: db.RelayStreamArtifact, Envelopes: pending}
 		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 		if err != nil {
@@ -44,13 +51,19 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
-			batch.Artifacts, err = downloader.RelayArtifactPayloads(ctx, c.BindingUID, c.ResetEpoch, accepted.MissingDigests)
+			artifacts, err := downloader.RelayArtifactPayloads(ctx, c.BindingUID, c.ResetEpoch, accepted.MissingDigests)
 			if err != nil {
 				return err
 			}
-			accepted, err = client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
+			batch.Envelopes, batch.Artifacts, err = nextRelayArtifactPushBatch(pending, artifacts)
 			if err != nil {
 				return err
+			}
+			if len(batch.Artifacts) > 0 {
+				accepted, err = client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -61,7 +74,7 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 				return err
 			}
 		}
-		if accepted.Through < pending[len(pending)-1].Sequence {
+		if accepted.Through < batch.Envelopes[len(batch.Envelopes)-1].Sequence {
 			break
 		}
 		if turn.spent(batches) {
@@ -69,6 +82,90 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		}
 	}
 	return nil
+}
+
+// nextRelayArtifactPushBatch trims a relay artifact upload batch to the longest
+// non-empty envelope prefix (and matching artifact payloads) whose wire JSON
+// request body fits within relayPushBatchBodyBytes. An oversized first envelope
+// and its payload go alone.
+func nextRelayArtifactPushBatch(envelopes []db.RelayEnvelope, artifacts []embedding.EmbeddingArtifact) ([]db.RelayEnvelope, []embedding.EmbeddingArtifact, error) {
+	if len(envelopes) <= 1 {
+		return envelopes, artifacts, nil
+	}
+	byDigest := make(map[string]embedding.EmbeddingArtifact, len(artifacts))
+	for _, artifact := range artifacts {
+		byDigest[artifact.Digest] = artifact
+	}
+	overhead, err := relayWireBatchOverhead(db.RelayStreamArtifact, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	artifactsFieldOverhead, err := relayWireArtifactsFieldOverhead(db.RelayStreamArtifact, 0, overhead)
+	if err != nil {
+		return nil, nil, err
+	}
+	size := overhead
+	var selectedArtifacts []embedding.EmbeddingArtifact
+	seenDigest := make(map[string]bool, len(artifacts))
+	for i, envelope := range envelopes {
+		envSize, err := relayWireEnvelopeSize(envelope)
+		if err != nil {
+			return nil, nil, err
+		}
+		stepSize := envSize
+		if i > 0 {
+			stepSize++
+		}
+		var addedArtifact *embedding.EmbeddingArtifact
+		if artifact, ok := byDigest[envelope.SourceHash]; ok && !seenDigest[envelope.SourceHash] {
+			artSize, err := relayWireArtifactSize(artifact)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(selectedArtifacts) == 0 {
+				stepSize += artifactsFieldOverhead
+			} else {
+				stepSize++
+			}
+			stepSize += artSize
+			addedArtifact = &artifact
+		}
+		if size+stepSize > relayPushBatchBodyBytes && i > 0 {
+			return envelopes[:i], selectedArtifacts, nil
+		}
+		size += stepSize
+		if addedArtifact != nil {
+			seenDigest[addedArtifact.Digest] = true
+			selectedArtifacts = append(selectedArtifacts, *addedArtifact)
+		}
+	}
+	return envelopes, selectedArtifacts, nil
+}
+
+func relayWireArtifactsFieldOverhead(stream string, after int64, baseOverhead int) (int, error) {
+	placeholder := generated.EmbeddingArtifact{}
+	elemRaw, err := marshalRelayWireJSON(placeholder)
+	if err != nil {
+		return 0, fmt.Errorf("marshal relay artifact placeholder for size check: %w", err)
+	}
+	batchRaw, err := marshalRelayWireJSON(generated.AcceptRelayDeliveriesBody{
+		Stream:    stream,
+		After:     after,
+		Envelopes: []generated.RelayEnvelope{},
+		Artifacts: []generated.EmbeddingArtifact{placeholder},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("marshal relay artifact batch overhead for size check: %w", err)
+	}
+	return len(batchRaw) - baseOverhead - len(elemRaw), nil
+}
+
+func relayWireArtifactSize(artifact embedding.EmbeddingArtifact) (int, error) {
+	encoded, err := marshalRelayWireJSON(artifact)
+	if err != nil {
+		return 0, fmt.Errorf("encode wire relay artifact payload for size check: %w", err)
+	}
+	return len(encoded), nil
 }
 
 // Sixteen digests keep a typical download URL below 2,048 bytes.

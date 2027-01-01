@@ -31,6 +31,8 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.CheckWithBackend("native cron adoption author", checkNativeCronAdoptionAuthor),
 	dbtest.CheckWithBackend("federation repeated import", checkFederationRepeatedImport, "IngestFederationEvents", "AdoptProjectIntoFederation", "CommentsByIssue", "LabelsByIssue"),
 	dbtest.CheckWithBackend("federation repeated import placement", checkFederationRepeatedImportPlacement, "IngestFederationEvents", "AdoptProjectIntoFederation", "ReadFederation", "LinksByIssue"),
+	dbtest.CheckWithBackend("federation repeated import incoming links", checkFederationRepeatedImportIncomingLinks, "IngestFederationEvents", "AdoptProjectIntoFederation", "EditIssueAtomic", "LinkByEndpoints", "ReadyIssues"),
+	dbtest.CheckWithBackend("federated move offline unlinked blocker", checkFederatedMoveOfflineUnlinkedCrossProjectBlocker, "IngestFederationEvents", "MoveIssueProject", "EditIssueAtomic"),
 	dbtest.Check("federation acknowledge push", checkFederationAcknowledgePush, "AcknowledgeFederationPush", "AdoptProjectIntoFederation", "InsertRemoteEvents", "EventsAfter", "FederationBindingByProject", "MaxEventID"),
 	dbtest.CheckWithBackend("federation import issue held elsewhere", checkFederationImportIssueHeldElsewhere, "IngestFederationEvents", "RemoveProject"),
 	dbtest.CheckWithBackend("native cron federation", checkNativeCronFederation, "ReadFederation"),

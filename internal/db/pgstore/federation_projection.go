@@ -328,11 +328,19 @@ func federationIssuesForSnapshot(ctx context.Context, tx *sql.Tx, projectID int6
 }
 
 func federationIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue) (string, error) {
+	return federationIssueSnapshotPayloadWithLinks(ctx, tx, issue, false)
+}
+
+func federationAdoptionIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue) (string, error) {
+	return federationIssueSnapshotPayloadWithLinks(ctx, tx, issue, true)
+}
+
+func federationIssueSnapshotPayloadWithLinks(ctx context.Context, tx *sql.Tx, issue db.Issue, includeSameProjectIncoming bool) (string, error) {
 	labels, err := federationIssueLabels(ctx, tx, issue.ID)
 	if err != nil {
 		return "", err
 	}
-	links, err := federationIssueLinks(ctx, tx, issue.ID)
+	links, err := federationIssueLinks(ctx, tx, issue.ID, includeSameProjectIncoming)
 	if err != nil {
 		return "", err
 	}
@@ -389,13 +397,23 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 	return output, mapSQLError(rows.Err(), nil)
 }
 
-func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
+func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64, includeSameProjectIncoming bool) ([]db.IssueDocumentLink, error) {
+	// For adoption and repeated-adoption comparison snapshots, include incoming
+	// same-project blocks and related links so a new or newer issue carries
+	// links pointing to it from an unchanged peer. Move snapshots keep incoming
+	// links cross-project-only so a stale link authored by another user is not
+	// embedded without historical proof on the moved issue.
+	incomingFilter := `peer.project_id<>(SELECT project_id FROM issues WHERE id=$1)`
+	if includeSameProjectIncoming {
+		incomingFilter = `(l.type IN ('blocks','related') OR ` + incomingFilter + `)`
+	}
+	//nolint:gosec // Only a fixed SQL predicate is selected; issueID stays bound.
 	rows, err := tx.QueryContext(ctx, `SELECT l.type,peer.short_id,peer.uid,FALSE,l.author,l.created_at
 FROM links l JOIN issues peer ON peer.id=l.to_issue_id WHERE l.from_issue_id=$1
 UNION ALL
 SELECT l.type,peer.short_id,peer.uid,CASE WHEN l.type='related' THEN FALSE ELSE TRUE END,l.author,l.created_at
 FROM links l JOIN issues peer ON peer.id=l.from_issue_id WHERE l.to_issue_id=$1
-AND peer.project_id<>(SELECT project_id FROM issues WHERE id=$1)
+AND `+incomingFilter+`
 ORDER BY 1 ASC,3 ASC,4 ASC`, issueID)
 	if err != nil {
 		return nil, mapSQLError(err, nil)

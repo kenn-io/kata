@@ -268,6 +268,16 @@ func runJob(ctx context.Context, shutdown <-chan struct{}, job HookJob, deps run
 		return
 	}
 
+	logf := func(format string, args ...any) { deps.DaemonLog.Printf(format, args...) }
+	// The event keeps the name its writer used. Commands accept only the
+	// project's current name on this computer.
+	evt := job.Event
+	if project, err := deps.Project(ctx, evt.ProjectID); err != nil {
+		logf("hooks: project resolver: %v", err)
+	} else {
+		evt.ProjectName = project.Name
+	}
+
 	// Resolve the alias once and reuse for stdin payload AND env vars
 	// (spec §6.1). Doubling the resolver call would double DB load and
 	// risk inconsistent results if the underlying alias mutated.
@@ -275,10 +285,9 @@ func runJob(ctx context.Context, shutdown <-chan struct{}, job HookJob, deps run
 	// log it; buildEnv only sees the gated `useAlias` so a resolver
 	// that returns (snap, true, err) doesn't leak KATA_ALIAS_* env
 	// vars while the stdin payload omits the alias block.
-	asnap, hasAlias, aliasErr := deps.Alias(ctx, job.Event)
+	asnap, hasAlias, aliasErr := deps.Alias(ctx, evt)
 	useAlias := hasAlias && aliasErr == nil
-	logf := func(format string, args ...any) { deps.DaemonLog.Printf(format, args...) }
-	stdinPayload, payloadTruncated := buildStdinJSON(ctx, job.Event, deps.Project, deps.Issue, deps.Comment,
+	stdinPayload, payloadTruncated := buildStdinJSON(ctx, evt, deps.Issue, deps.Comment,
 		frozenAliasResolver(asnap, hasAlias, aliasErr), logf)
 
 	cmd := exec.Command(job.Hook.Command, job.Hook.Args...) //nolint:gosec,noctx // G204: command validated at config load; processtree and waitForCompletion own timeout and shutdown.
@@ -287,7 +296,7 @@ func runJob(ctx context.Context, shutdown <-chan struct{}, job HookJob, deps run
 	if baseEnv == nil {
 		baseEnv = os.Environ()
 	}
-	cmd.Env = buildEnv(baseEnv, job.Hook.UserEnv, job.Event, asnap, useAlias)
+	cmd.Env = buildEnv(baseEnv, job.Hook.UserEnv, evt, asnap, useAlias)
 	cmd.Stdin = bytes.NewReader(stdinPayload)
 	cmd.Stdout = rc.outFile
 	cmd.Stderr = rc.errFile

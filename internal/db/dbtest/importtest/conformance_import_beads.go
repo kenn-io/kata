@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/uid"
 )
 
 func checkBeadsImportDates(t *testing.T, d db.Storage) error {
@@ -320,4 +321,45 @@ func readBeadsIssue(t *testing.T, d db.Storage, id int64) db.Issue {
 	issue, err := d.IssueByID(t.Context(), id)
 	require.NoError(t, err)
 	return issue
+}
+
+// checkBeadsReimportAfterSyncedReopen covers a reopen made on another computer.
+// It arrives with the issue UID only, without this store's issue number.
+func checkBeadsReimportAfterSyncedReopen(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "beads-synced-reopen")
+	require.NoError(t, err)
+	origin, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	grant, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: origin, ProjectID: &project.ID, Actor: "worker", Capabilities: "pull,push"})
+	require.NoError(t, err)
+
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	batch := db.ImportBatchParams{ProjectID: project.ID, Source: "beads", Actor: "importer", SourceOwnsContent: true,
+		Items: []db.ImportItem{{ExternalID: "bd-1", Title: "Task", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at}}}
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	mapping, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", "bd-1")
+	require.NoError(t, err)
+	_, closed, _, err := store.CloseIssue(ctx, *mapping.IssueID, "done", "alice", "Finished the task", nil)
+	require.NoError(t, err)
+
+	reopened := dbtest.NewRemoteEvent(t, project, closed.IssueUID, "issue.reopened", "worker", origin, closed.HLCPhysicalMS+1, jsontext.Value(`{}`))
+	reopened.CreatedAt = closed.CreatedAt.Add(time.Millisecond)
+	reopened.ContentHash = dbtest.RemoteEventHash(t, reopened)
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, FederationEnrollmentID: grant.Enrollment.ID, SpokeInstanceUID: origin, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: reopened}}})
+	require.NoError(t, err)
+
+	closedAt := at.Add(time.Minute)
+	item := &batch.Items[0]
+	item.Status, item.ClosedReason, item.ClosedAt, item.UpdatedAt = "closed", new("done"), &closedAt, closedAt
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	issue, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "open", issue.Status, "a reopen after the Beads close keeps the issue open")
+	return nil
 }
