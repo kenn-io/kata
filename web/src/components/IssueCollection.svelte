@@ -311,8 +311,7 @@
           if (layout === 'phone') return '96px'
           return columnWidths.date === undefined
             ? 'minmax(96px, 128px)'
-            : // Any narrower and a date with its year no longer fits the row.
-              `minmax(96px, ${columnWidths.date}px)`
+            : `minmax(48px, ${columnWidths.date}px)`
         }
         if (column.kind === 'closed') {
           if (layout === 'phone') return '110px'
@@ -2036,7 +2035,8 @@
   .status-action {
     position: absolute;
     left: calc(var(--list-inset) + 20px + var(--task-depth) * var(--subtask-indent));
-    top: 11px;
+    /* Rows vary in height; stay over the centred status circle. */
+    top: calc(50% - 7px);
     width: 14px;
     height: 14px;
     border: 0;

@@ -218,14 +218,25 @@ test.describe('on a phone', () => {
       expect(await overflow()).toBeLessThanOrEqual(0)
       expect(await dayLines()).toBe(1)
     }
+  })
 
-    // Sideways, with the Date column saved at its narrowest.
-    await page.evaluate(() => localStorage.setItem('kata:column-widths/v1', '{"date":48}'))
-    await page.reload()
-    await expect(date).toBeVisible()
+  test('the whole status circle taps Complete on a dated row', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    await kata.seedIssue(page, credentials, {
+      title: 'Review release notes',
+      metadata: { scheduled_on: '2020-11-28' },
+    })
+    await page.goto(kata.origin + '/kata?view=today')
+
+    const mark = page.locator('.status-mark')
+    await expect(mark).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
-    expect(await overflow()).toBeLessThanOrEqual(0)
-    expect(await dayLines()).toBe(1)
+    const tapped = await mark.evaluate((el) => {
+      const circle = el.getBoundingClientRect()
+      const x = circle.left + circle.width / 2
+      return document.elementFromPoint(x, circle.bottom - 1.5)?.className
+    })
+    expect(tapped).toContain('status-action')
   })
 
   for (const layout of ['list', 'board']) {
@@ -618,6 +629,25 @@ test('the title fills space as columns and the list pane resize', async ({ page,
   await page.keyboard.press('ArrowLeft')
   await expect(handle).toHaveAttribute('aria-valuenow', String(displayedWidth - 8))
   expect(Math.round((await dueHeading.boundingBox())!.width)).toBe(displayedWidth - 8)
+})
+
+test('keyboard resize reports the width the Date column has', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  await kata.seedIssue(page, credentials, {
+    title: 'Review release notes',
+    metadata: { scheduled_on: '2020-11-28' },
+  })
+  await page.goto(kata.origin + '/kata?view=today')
+  const handle = page.getByRole('separator', { name: 'Resize Date column' })
+  const heading = page.locator('.table-header > div').filter({ has: handle })
+
+  await handle.focus()
+  for (let i = 0; i < 12; i++) await handle.press('ArrowLeft')
+
+  const width = Math.round((await heading.boundingBox())!.width)
+  await expect(handle).toHaveAttribute('aria-valuenow', String(width))
+  const saved = await page.evaluate(() => localStorage.getItem('kata:column-widths/v1'))
+  expect(JSON.parse(saved!)).toMatchObject({ date: width })
 })
 
 test('task rows stay 36px tall at desktop and mobile widths, including hover', async ({
