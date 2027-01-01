@@ -2359,8 +2359,10 @@ Keep these limits in mind:
 
 - A Kata home that already completed an adoption of a project cannot adopt the
   same project into the same hub again. Push a newer copy from another home.
-- A link from a held issue to an issue that arrives in a later chunk of the
-  same adoption is not created. Add that link on the hub afterward.
+- A parent link from a held issue to an issue that arrives in a later chunk of
+  the same adoption is not created. Add that parent link on the hub afterward.
+  Same-project `blocks` and `related` links travel on both endpoints' snapshots,
+  so they survive when the arriving issue lands.
 - Links are compared only when a copy wins and are not part of the `updated_at`
   rule. An unlink arriving at the hub later still removes a link that a winning
   copy added.

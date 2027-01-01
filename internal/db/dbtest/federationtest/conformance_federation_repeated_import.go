@@ -749,15 +749,17 @@ func checkFederationRepeatedImportIncomingLinks(t *testing.T, hub db.Storage, ba
 	require.NoError(t, err)
 	setUpdatedAt(copyStore, copyTask.ID, oldTask.UpdatedAt.Add(time.Hour))
 
-	// Link-only edit (no title/body change) must also bump updated_at and carry
-	// its incoming blocker across repeated adoption.
+	// Link-only edit (no title/body change) must advance updated_at on its own
+	// so it wins repeated adoption and carries its incoming blocker.
+	olderTime := oldLinkOnly.UpdatedAt.Add(-time.Hour)
+	setUpdatedAt(hub, oldLinkOnly.ID, olderTime)
+	setUpdatedAt(copyStore, copyLinkOnly.ID, olderTime)
 	_, err = copyStore.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
 		IssueID:      copyLinkOnly.ID,
 		Actor:        "alice",
 		AddBlockedBy: []int64{copyBlocker.ID},
 	})
 	require.NoError(t, err)
-	setUpdatedAt(copyStore, copyLinkOnly.ID, oldLinkOnly.UpdatedAt.Add(time.Hour))
 
 	// A fresh task blocking a winning existing task in the same push must not
 	// emit a redundant issue.linked event or lose its original link date.
