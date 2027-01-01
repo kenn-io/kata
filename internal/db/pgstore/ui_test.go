@@ -159,6 +159,13 @@ func TestUISnapshotSelectedLinkTitleContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotUnreadableDatesContract(t *testing.T) {
+	ParallelTestSlot(t)
+	dbtest.RunUISnapshotUnreadableDatesContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotScopedAuthorityContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotScopedAuthorityContract(t, func(t *testing.T) db.Storage {

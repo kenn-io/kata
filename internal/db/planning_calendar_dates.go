@@ -3,18 +3,11 @@ package db
 import "go.kenn.io/kata/internal/metadata"
 
 // planningCalendarDates holds both planning fields' calendar dates. Each field
-// resolves independently, so one unreadable value leaves the other usable.
+// resolves independently. A value that cannot be read counts as absent, so one
+// issue cannot fail a whole response.
 type planningCalendarDates struct {
 	scheduledOn, deadlineOn       string
 	hasScheduledOn, hasDeadlineOn bool
-	scheduledErr, deadlineErr     error
-}
-
-func (d planningCalendarDates) err() error {
-	if d.scheduledErr != nil {
-		return d.scheduledErr
-	}
-	return d.deadlineErr
 }
 
 // resolvePlanningCalendarDates is the one rule that turns scheduled_on and
@@ -27,10 +20,10 @@ func resolvePlanningCalendarDates(
 	raw string, display *string, scheduledDefaultTimezone, deadlineDefaultTimezone string,
 ) planningCalendarDates {
 	var out planningCalendarDates
-	out.scheduledOn, out.hasScheduledOn, out.scheduledErr = metadata.CalendarDate(
+	out.scheduledOn, out.hasScheduledOn, _ = metadata.CalendarDate(
 		raw, "scheduled_on", display, scheduledDefaultTimezone,
 	)
-	out.deadlineOn, out.hasDeadlineOn, out.deadlineErr = metadata.CalendarDate(
+	out.deadlineOn, out.hasDeadlineOn, _ = metadata.CalendarDate(
 		raw, "deadline_on", display, deadlineDefaultTimezone,
 	)
 	return out
@@ -45,11 +38,5 @@ func resolvePlanningCalendarDates(
 // timezone.
 func RowPlanningDates(raw, scheduledDefaultTimezone, deadlineDefaultTimezone string) (scheduledOn, deadlineOn string) {
 	dates := resolvePlanningCalendarDates(raw, nil, scheduledDefaultTimezone, deadlineDefaultTimezone)
-	if dates.scheduledErr == nil {
-		scheduledOn = dates.scheduledOn
-	}
-	if dates.deadlineErr == nil {
-		deadlineOn = dates.deadlineOn
-	}
-	return scheduledOn, deadlineOn
+	return dates.scheduledOn, dates.deadlineOn
 }

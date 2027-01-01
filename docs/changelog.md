@@ -37,7 +37,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
   up. See [Quarantine](operations/federation.md#quarantine).
 - Open the task list and task pages when a task has unusual saved data, such as a
-  checklist with repeated item IDs. One such task could keep the page from
+  date that Kata cannot read or a checklist with repeated item IDs. One such task
+  could keep the whole page from
   loading.
 - Restore a backup of a disconnected shared project with `--new-instance` on
   PostgreSQL. The restore used to fail with `not found`.

@@ -24,6 +24,10 @@ describe('normalizeKataUISnapshot', () => {
     expect(projected.issues.find((issue) => issue.uid === 'issue-parent')?.metadata.kept).toBe(
       'value',
     )
+    let value = projected.issues.find((issue) => issue.uid === 'issue-parent')?.metadata.nested
+    let depth = 0
+    for (; Array.isArray(value); depth++) value = value[0]
+    expect({ depth, value }).toEqual({ depth: 20_000, value: 'end' })
   })
 
   test('projects the effective close independently of history', () => {

@@ -97,11 +97,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 				}
 			}
 		} else {
-			if err := db.ProjectUIPlanningDates(&selected, query, scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone)); err != nil {
-				return db.UISnapshotData{}, fmt.Errorf(
-					"read UI selected issue %s dates: %w", selected.UID, err,
-				)
-			}
+			db.ProjectUIPlanningDates(&selected, query, scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone))
 			data.SelectedState = "available"
 			data.SelectedIssue = &selected
 			data.CommentGraph, err = db.ReadCommentGraphTx(ctx, tx,
@@ -264,14 +260,10 @@ func readUIDescendants(
 		}
 		uiIssue := makeUIIssue(issue, projectNames[issue.ProjectID], nil)
 		// The view's dates without its match: descendants ignore the filters.
-		uiIssue.ScheduledOnDate, uiIssue.DeadlineOnDate, _, err = db.MatchUICalendarView(
+		uiIssue.ScheduledOnDate, uiIssue.DeadlineOnDate, _ = db.MatchUICalendarView(
 			string(issue.Metadata), query,
 			scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone),
 		)
-		if err != nil {
-			_ = rows.Close()
-			return nil, nil, fmt.Errorf("read UI descendant %s calendar schedule: %w", issue.UID, err)
-		}
 		issues = append(issues, uiIssue)
 	}
 	if err := rows.Err(); err != nil {
@@ -742,13 +734,10 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 					continue
 				}
 			}
-			scheduledOnDate, deadlineOnDate, matches, err := db.MatchUICalendarView(
+			scheduledOnDate, deadlineOnDate, matches := db.MatchUICalendarView(
 				string(issue.Metadata), query,
 				scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone),
 			)
-			if err != nil {
-				return nil, fmt.Errorf("read UI issue %s calendar schedule: %w", issue.UID, err)
-			}
 			if !matches {
 				continue
 			}

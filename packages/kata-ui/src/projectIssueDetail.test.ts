@@ -41,10 +41,10 @@ describe('projectIssueDetail', () => {
     ['not a list', { junk: true }, []],
     [
       'repeated IDs and junk',
-      [{ id: 'a', text: 'One', done: false }, null, { id: 'a', text: 'Two', done: 'yes' }],
+      [{ id: 'a', text: 'One', done: false }, null, { id: 'a', text: 'Two', done: true }],
       [
         { id: 'a', text: 'One', done: false },
-        { id: 'a-2', text: 'Two', done: false },
+        { id: 'a', text: 'Two', done: true },
       ],
     ],
   ])('reads a malformed checklist: %s', (_rule, checklist, want) => {

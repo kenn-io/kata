@@ -49,18 +49,23 @@ describe('Checklist', () => {
     const onPatchMetadata = vi.fn(async () => true)
     const malformed = [
       { id: 'same', text: 'First', done: false },
-      { id: 'same', text: 'Second', done: false },
+      { id: 'same', text: 'Second', done: false, extra: 'kept' },
       'junk',
     ] as unknown as KataTaskDetail['issue']['metadata']['checklist']
     const { rerender } = render(Checklist, {
       props: { issue: makeIssue(malformed), onPatchMetadata },
     })
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Second' }))
-    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', {
+    expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', {
       checklist: [
         { id: 'same', text: 'First', done: false },
-        { id: 'same-2', text: 'Second', done: true },
+        { id: 'same', text: 'Second', done: true, extra: 'kept' },
+        'junk',
       ],
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove First' }))
+    expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', {
+      checklist: [{ id: 'same', text: 'Second', done: false, extra: 'kept' }, 'junk'],
     })
     const notAList = { junk: true } as unknown as typeof malformed
     await rerender({ issue: makeIssue(notAList), onPatchMetadata })

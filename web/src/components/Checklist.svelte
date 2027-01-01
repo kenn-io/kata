@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { checklistItems } from '@kenn-io/kata-ui'
   import { Checkbox, Disclosure, InlineRename, isComposingKey, IconButton } from '@kenn-io/kit-ui'
   import DetailSection from './DetailSection.svelte'
   import PlusIcon from '@lucide/svelte/icons/plus'
@@ -28,7 +27,7 @@
   let checklistPending = $state(false)
   let checklistDraft = $state('')
   let addingItem = $state(false)
-  let renamingID = $state<string | null>(null)
+  let renamingKey = $state<string | null>(null)
   let checklistInput: HTMLInputElement | null = $state(null)
   let trackedUID = $state<string | null>(null)
   let lastDraftResetGeneration = $state<number | null>(null)
@@ -36,9 +35,30 @@
   let pendingDraftResetUID = $state<string | null>(null)
   let pendingDraftResetGeneration = $state<number | null>(null)
 
-  const items = $derived(checklistItems(issue.issue.metadata.checklist))
-  const doneItems = $derived(items.filter((item) => item.done))
-  const openItems = $derived(items.filter((item) => !item.done))
+  interface ChecklistRow {
+    key: string
+    index: number
+    item: KataTaskChecklistItem
+  }
+
+  // Another Kata server can store a checklist with repeated IDs or other
+  // values. Edits change one position in the saved list and keep the rest.
+  const saved = $derived.by((): readonly unknown[] => {
+    const value: unknown = issue.issue.metadata.checklist
+    return Array.isArray(value) ? value : []
+  })
+  const rows = $derived.by((): ChecklistRow[] => {
+    const keys = new Set<string>()
+    return saved.flatMap((value, index) => {
+      const item = value as KataTaskChecklistItem | null
+      if (typeof item?.id !== 'string' || typeof item.text !== 'string') return []
+      const key = keys.has(item.id) ? `${item.id}:${index}` : item.id
+      keys.add(key)
+      return [{ key, index, item }]
+    })
+  })
+  const doneItems = $derived(rows.filter(({ item }) => item.done))
+  const openItems = $derived(rows.filter(({ item }) => !item.done))
 
   $effect(() => {
     const uid = issue.issue.uid
@@ -49,7 +69,7 @@
     if (uid === trackedUID) return
     trackedUID = uid
     checklistDraft = ''
-    renamingID = null
+    renamingKey = null
     checklistPending = false
     pendingDraftResetUID = null
     pendingDraftResetGeneration = null
@@ -82,9 +102,20 @@
     }
   })
 
+  /** Replaces the saved item behind a row, or removes it when change returns nothing. */
+  function editedChecklist(
+    key: string,
+    change: (item: KataTaskChecklistItem) => KataTaskChecklistItem | undefined,
+  ): readonly unknown[] {
+    const row = rows.find((candidate) => candidate.key === key)
+    if (!row) return saved
+    const edited = change(row.item)
+    return saved.toSpliced(row.index, 1, ...(edited ? [edited] : []))
+  }
+
   function resetChecklistDraft(): void {
     checklistDraft = ''
-    renamingID = null
+    renamingKey = null
     pendingDraftResetUID = null
     pendingDraftResetGeneration = null
     queueMicrotask(() => checklistInput?.focus())
@@ -100,34 +131,34 @@
     }
   }
 
-  async function toggleChecklistItem(id: string, done: boolean): Promise<void> {
+  async function toggleChecklistItem(key: string, done: boolean): Promise<void> {
     const uid = issue.issue.uid
     await guarded(() =>
       onPatchMetadata(uid, {
-        checklist: items.map((item) => (item.id === id ? { ...item, done } : item)),
+        checklist: editedChecklist(key, (item) => ({ ...item, done })),
       }),
     )
   }
 
-  async function removeChecklistItem(id: string): Promise<void> {
+  async function removeChecklistItem(key: string): Promise<void> {
     const uid = issue.issue.uid
-    await guarded(() => onPatchMetadata(uid, { checklist: items.filter((item) => item.id !== id) }))
+    await guarded(() => onPatchMetadata(uid, { checklist: editedChecklist(key, () => undefined) }))
   }
 
   // The issue view reports a failure, so the field gets no message.
-  async function renameChecklistItem(id: string, text: string): Promise<false | void> {
+  async function renameChecklistItem(key: string, text: string): Promise<false | void> {
     if (!text) return false
     const uid = issue.issue.uid
     const changed = await guarded(() =>
       onPatchMetadata(uid, {
-        checklist: items.map((item) => (item.id === id ? { ...item, text } : item)),
+        checklist: editedChecklist(key, (item) => ({ ...item, text })),
       }),
     )
     if (!changed) return false
   }
 
-  function renameButton(id: string): HTMLElement | null {
-    return document.getElementById(`checklist-${id}`)?.querySelector('.row-rename') ?? null
+  function renameButton(key: string): HTMLElement | null {
+    return document.getElementById(`checklist-${key}`)?.querySelector('.row-rename') ?? null
   }
 
   async function addChecklistItem(): Promise<void> {
@@ -137,7 +168,7 @@
     const resetGeneration = draftResetGeneration
     const changed = await guarded(() =>
       onPatchMetadata(mutationUID, {
-        checklist: [...items, { id: createULID(), text, done: false }],
+        checklist: [...saved, { id: createULID(), text, done: false }],
       }),
     )
     if (!changed || issue.issue.uid !== mutationUID) return
@@ -157,16 +188,16 @@
   }
 </script>
 
-{#snippet checklistRow(item: KataTaskChecklistItem)}
-  <div class="checklist-row" class:done={item.done} id={`checklist-${item.id}`}>
-    {#if renamingID === item.id}
+{#snippet checklistRow({ key, item }: ChecklistRow)}
+  <div class="checklist-row" class:done={item.done} id={`checklist-${key}`}>
+    {#if renamingKey === key}
       <InlineRename
         name={item.text}
         ariaLabel="Rename checklist item"
         {disabled}
-        onsave={(text) => renameChecklistItem(item.id, text)}
-        onclose={() => (renamingID = null)}
-        returnFocus={() => renameButton(item.id)}
+        onsave={(text) => renameChecklistItem(key, text)}
+        onclose={() => (renamingKey = null)}
+        returnFocus={() => renameButton(key)}
       />
     {:else}
       <Checkbox
@@ -174,7 +205,7 @@
         checked={item.done}
         disabled={disabled || checklistPending}
         label={item.text}
-        onchange={(done) => void toggleChecklistItem(item.id, done)}
+        onchange={(done) => void toggleChecklistItem(key, done)}
       />
       <IconButton
         size="sm"
@@ -182,7 +213,7 @@
         ariaLabel={`Rename ${item.text}`}
         disabled={disabled || checklistPending}
         onclick={() => {
-          renamingID = item.id
+          renamingKey = key
         }}><PencilIcon size={13} aria-hidden="true" /></IconButton
       >
     {/if}
@@ -192,18 +223,18 @@
       class="row-remove"
       ariaLabel={`Remove ${item.text}`}
       disabled={disabled || checklistPending}
-      onclick={() => void removeChecklistItem(item.id)}
+      onclick={() => void removeChecklistItem(key)}
       ><XIcon size={13} strokeWidth={1.9} /></IconButton
     >
   </div>
 {/snippet}
 <DetailSection
   title="Checklist"
-  count={items.length > 0 ? `${doneItems.length} of ${items.length} done` : undefined}
-  hideBody={items.length === 0 && !addingItem}
+  count={rows.length > 0 ? `${doneItems.length} of ${rows.length} done` : undefined}
+  hideBody={rows.length === 0 && !addingItem}
 >
   {#snippet actions()}
-    {#if items.length === 0 && !addingItem}
+    {#if rows.length === 0 && !addingItem}
       <button
         type="button"
         class="section-action"
@@ -216,7 +247,7 @@
     {/if}
   {/snippet}
   {#if openItems.length}<div class="checklist-items">
-      {#each openItems as item (item.id)}{@render checklistRow(item)}{/each}
+      {#each openItems as row (row.key)}{@render checklistRow(row)}{/each}
     </div>{/if}
   {#if addingItem}<div class="checklist-add">
       <PlusIcon size={14} aria-hidden="true" />
@@ -248,7 +279,7 @@
   {#if doneItems.length}
     <Disclosure variant="plain" title={`${doneItems.length} done`}>
       <div class="checklist-items">
-        {#each doneItems as item (item.id)}{@render checklistRow(item)}{/each}
+        {#each doneItems as row (row.key)}{@render checklistRow(row)}{/each}
       </div>
     </Disclosure>
   {/if}
