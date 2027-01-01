@@ -348,6 +348,7 @@ CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NU
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
+CREATE INDEX idx_events_issue_status ON events(issue_uid, id) WHERE type IN ('issue.created','issue.snapshot','issue.restated','issue.closed','issue.reopened','issue.moved') OR (type = 'issue.updated' AND (payload::jsonb -> 'status' IS NOT NULL OR payload::jsonb -> 'closed_at' IS NOT NULL));
 CREATE INDEX idx_events_moved_from ON events((payload::jsonb->>'from_project_uid'), (payload::jsonb->>'from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events((payload::jsonb->>'from_project_uid'), id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
