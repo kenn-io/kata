@@ -1213,10 +1213,11 @@ func pullDirectSpoke(
 				}
 				deliverUIDs[project] = append(deliverUIDs[project], ev.EventUID)
 			}
-			// Include move and foreign-project envelopes on unadvanced pages so
-			// scoped materialization rehomes and reconciles cross-project history
-			// without rebuilding unrelated issues.
-			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved")) {
+			// Include unadvanced remote duplicates (such as events downloaded
+			// before a failed materialization and a leave/rejoin that cleared
+			// sync status), plus move and foreign-project envelopes, so
+			// materialization still applies them without repeating notifications.
+			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved" || (duplicate[i] && ev.OriginInstanceUID != localInstanceUID))) {
 				materializeUIDs = append(materializeUIDs, ev.EventUID)
 			}
 		}
