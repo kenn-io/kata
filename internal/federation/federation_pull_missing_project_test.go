@@ -1,0 +1,198 @@
+package federation
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/replica"
+	"go.kenn.io/kata/internal/db"
+)
+
+// When a hub archives an old project, creates a replacement, and moves a
+// spoke's issues into the replacement after the spoke adopted into it, retrying
+// the quarantine must pull the backfilled move history cleanly even though the
+// spoke's own earlier events carry the replaced project's UID.
+func TestPullBackfilledLocalOriginHistoryAfterHubProjectReplacement(t *testing.T) {
+	ctx := t.Context()
+	hub, hubProjects := newMoveDeliveryHub(t, "old-proj")
+	spoke := newMoveDeliverySpoke(t, hub, hubProjects, "spoke-actor")
+	oldHub := hubProjects[0]
+	oldSpoke := spoke.projects[0]
+
+	openTask, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: oldSpoke.ID, Title: "open task", Author: "spoke-actor",
+	})
+	require.NoError(t, err)
+	closedTask, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: oldSpoke.ID, Title: "closed task", Author: "spoke-actor",
+	})
+	require.NoError(t, err)
+	_, _, _, err = spoke.env.DB.CloseIssueWithEvents(ctx, closedTask.ID, "done", "completed in old project", "spoke-actor", nil)
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+
+	// Hub archives old-proj and creates federated replacement new-proj.
+	_, _, err = hub.DB.RemoveProject(ctx, db.RemoveProjectParams{
+		ProjectID: oldHub.ID, Actor: "hub-actor", Force: true,
+	})
+	require.NoError(t, err)
+	newHub, err := hub.DB.CreateProject(ctx, "new-proj")
+	require.NoError(t, err)
+	newHubBinding, err := hub.DB.EnableProjectFederation(ctx, newHub.ID, "hub-actor")
+	require.NoError(t, err)
+
+	// Spoke leaves old-proj and joins new-proj with adopt_existing (replacing
+	// the local project's UID from oldHub.UID to newHub.UID).
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, oldSpoke.ID)
+	require.NoError(t, err)
+	delete(spoke.credentials, oldHub.UID)
+	grant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID:             spoke.env.DB.InstanceUID(),
+		ProjectID:                    &newHub.ID,
+		Capabilities:                 "pull,push",
+		Actor:                        "spoke-actor",
+		AllowAdoptionSnapshotAuthors: true,
+	})
+	require.NoError(t, err)
+	cred := config.FederationCredential{
+		HubURL: hub.URL, HubProjectID: newHub.ID, Token: grant.Token,
+		Actor: "spoke-actor", Capabilities: "pull,push",
+	}
+	_, err = replica.EnsureFederationReplica(ctx, spoke.env.DB, spoke.credentials, nil, replica.EnsureFederationReplicaParams{
+		HubClientFactory:     CredentialHTTPClient,
+		HubURL:               hub.URL,
+		HubProjectID:         newHub.ID,
+		HubProjectUID:        newHub.UID,
+		ProjectName:          oldSpoke.Name,
+		ReplayHorizonEventID: newHubBinding.ReplayHorizonEventID,
+		Credential:           cred,
+		PushEnabled:          true,
+		AdoptExisting:        true,
+	})
+	require.NoError(t, err)
+
+	// First sync quarantines because archived old-proj still holds the UIDs.
+	binding, err := spoke.env.DB.FederationBindingByProject(ctx, oldSpoke.ID)
+	require.NoError(t, err)
+	err = SyncFederationOnce(ctx, spoke.env.DB, binding, cred)
+	require.ErrorIs(t, err, ErrFederationPushQuarantined)
+
+	// Hub restores old-proj, moves both issues to new-proj, and archives old-proj again.
+	_, _, _, err = hub.DB.RestoreProject(ctx, oldHub.ID, "hub-actor")
+	require.NoError(t, err)
+	for _, uid := range []string{openTask.UID, closedTask.UID} {
+		hubTask, err := hub.DB.IssueByUID(ctx, uid, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+			IssueID: hubTask.ID, FromProjectID: oldHub.ID, ToProjectID: newHub.ID,
+			IfMatchRev: hubTask.Revision, Actor: "hub-actor",
+		})
+		require.NoError(t, err)
+	}
+	_, _, err = hub.DB.RemoveProject(ctx, db.RemoveProjectParams{
+		ProjectID: oldHub.ID, Actor: "hub-actor", Force: true,
+	})
+	require.NoError(t, err)
+
+	// Spoke retries quarantine and syncs cleanly.
+	q, err := spoke.env.DB.ActiveFederationQuarantine(ctx, oldSpoke.ID, db.FederationQuarantineDirectionPush)
+	require.NoError(t, err)
+	_, err = spoke.env.DB.RetryFederationQuarantine(ctx, db.RetryFederationQuarantineParams{
+		ID: q.ID, ProjectID: oldSpoke.ID, Actor: "spoke-actor", Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+
+	binding, err = spoke.env.DB.FederationBindingByProject(ctx, oldSpoke.ID)
+	require.NoError(t, err)
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, cred))
+
+	// Bidirectional sync keeps working after recovery.
+	spokeNew, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: oldSpoke.ID, Title: "from spoke after recovery", Author: "spoke-actor",
+	})
+	require.NoError(t, err)
+	hubNew, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: newHub.ID, Title: "from hub after recovery", Author: "hub-actor",
+	})
+	require.NoError(t, err)
+
+	binding, err = spoke.env.DB.FederationBindingByProject(ctx, oldSpoke.ID)
+	require.NoError(t, err)
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, cred))
+
+	gotOnHub, err := hub.DB.IssueByUID(ctx, spokeNew.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, newHub.ID, gotOnHub.ProjectID)
+	gotOnSpoke, err := spoke.env.DB.IssueByUID(ctx, hubNew.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, oldSpoke.ID, gotOnSpoke.ProjectID)
+}
+
+// Purging a local left project and joining the destination project that now
+// holds its moved tasks must pull the spoke's own earlier events without
+// failing on the purged source project UID.
+func TestPullBackfilledLocalOriginHistoryAfterLocalSourcePurge(t *testing.T) {
+	ctx := t.Context()
+	hub, hubProjects := newMoveDeliveryHub(t, "source-proj", "dest-proj")
+	spoke := newMoveDeliverySpoke(t, hub, hubProjects[:1], "spoke-actor")
+	hubSrc, hubDst := hubProjects[0], hubProjects[1]
+	spokeSrc := spoke.projects[0]
+
+	task, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: spokeSrc.ID, Title: "authored before purge", Author: "spoke-actor",
+	})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+
+	// Move on hub, leave and purge local source project, then join dest-proj.
+	hubTask, err := hub.DB.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: hubTask.ID, FromProjectID: hubSrc.ID, ToProjectID: hubDst.ID,
+		IfMatchRev: hubTask.Revision, Actor: "hub-actor",
+	})
+	require.NoError(t, err)
+
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, spokeSrc.ID)
+	require.NoError(t, err)
+	_, _, err = spoke.env.DB.RemoveProject(ctx, db.RemoveProjectParams{
+		ProjectID: spokeSrc.ID, Actor: "spoke-actor", Force: true,
+	})
+	require.NoError(t, err)
+	_, err = spoke.env.DB.PurgeProject(ctx, db.PurgeProjectParams{
+		ProjectID: spokeSrc.ID, Actor: "spoke-actor",
+	})
+	require.NoError(t, err)
+
+	dstBinding, err := hub.DB.FederationBindingByProject(ctx, hubDst.ID)
+	require.NoError(t, err)
+	grant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.env.DB.InstanceUID(), ProjectID: &hubDst.ID,
+		Capabilities: "pull,push", Actor: "spoke-actor",
+	})
+	require.NoError(t, err)
+	var rep api.CreateFederationReplicaResponseBody
+	postJSON(t, spoke.env.URL, "/api/v1/federation/replicas", map[string]any{
+		"hub_url": hub.URL, "hub_project_id": hubDst.ID, "hub_project_uid": hubDst.UID,
+		"project_name": hubDst.Name, "replay_horizon_event_id": dstBinding.ReplayHorizonEventID,
+		"token": grant.Token, "capabilities": "pull,push", "actor": "spoke-actor", "push_enabled": true,
+	}, &rep)
+	cred := config.FederationCredential{
+		HubURL: hub.URL, HubProjectID: hubDst.ID, Token: grant.Token,
+		Actor: "spoke-actor", Capabilities: "pull,push",
+	}
+
+	b, err := spoke.env.DB.FederationBindingByProject(ctx, rep.Project.ID)
+	require.NoError(t, err)
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, b, cred))
+
+	got, err := spoke.env.DB.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, rep.Project.ID, got.ProjectID)
+	assert.Equal(t, "authored before purge", got.Title)
+}

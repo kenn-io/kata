@@ -1139,6 +1139,15 @@ func pullDirectSpoke(
 		for i, ev := range body.Events {
 			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
 				id, err := projectID(ev)
+				if errors.Is(err, db.ErrNotFound) {
+					// Backfilled move history can include events this spoke
+					// authored in a project that has since been purged or
+					// adopted under another UID. That project does not exist
+					// locally, so insert the event via InsertRemoteEvents,
+					// which creates the retained placeholder project.
+					pending = append(pending, i)
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -1349,6 +1358,9 @@ func shouldDeliverDuplicateLocalEcho(
 	projectID := binding.ProjectID
 	if ev.ProjectUID != binding.HubProjectUID {
 		project, err := store.ProjectByUID(ctx, ev.ProjectUID)
+		if errors.Is(err, db.ErrNotFound) {
+			return false, nil
+		}
 		if err != nil {
 			return false, err
 		}

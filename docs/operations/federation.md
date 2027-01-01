@@ -2535,7 +2535,7 @@ Toggle detach or archive and local-only, then confirm to apply the change.
 
 Removing the spoke's already-pushed data from the hub project is a separate
 hub-admin action. To permanently delete the archived local project, run
-`kata projects purge <project> --force`.
+`kata projects purge <project> --force --confirm "PURGE <project>"`.
 
 ### Rejoining after a leave
 
@@ -3088,9 +3088,12 @@ are pushed into the replacement, because an archived project keeps its issues,
 so their UIDs stay taken. The error does not name the other project, because
 the spoke may not be allowed to see it.
 
-A retry cannot succeed while the other project holds the issue. The hub
-operator must free the UIDs first by purging the archived project or moving the
-issues, and then the spoke operator retries the quarantine.
+A retry cannot succeed while the other project holds the issue. A federated
+hub project cannot be purged, so the hub operator must restore the archived
+project (`kata projects restore <archived-project>`), move the held issues into
+the replacement project (`kata --project <archived-project> move <ref> <replacement-project>`),
+and archive the old project again if desired. Then the spoke operator retries
+the quarantine.
 
 ### Two parents that form a cycle
 
