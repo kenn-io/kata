@@ -2252,7 +2252,8 @@ Kata keeps push on and says why when:
 - `config.toml` maps the project to a hub, because the next restart would turn
   push on again. Remove the `[[federation.project]]` entry and restart the daemon
   first. If the entry uses a credential provider,
-  [change its intent](#change-replica-intent) instead.
+  [change its intent](#change-replica-intent) instead. With `migrate`, leave the
+  hub first.
 - The project has an active external root binding. Unbind the root first.
 
 #### Receive again while a new issue waits

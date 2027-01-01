@@ -1903,7 +1903,7 @@ func checkPushNotConfigured(ctx context.Context, cfg httpd.Config, projectName, 
 		if name != "" && cfg.FederationConfigManages(name) {
 			return api.NewError(http.StatusConflict, "federation_binding_conflict",
 				fmt.Sprintf("join refused: config.toml maps project %q to its hub and decides whether it sends edits", name),
-				`if the [[federation.project]] entry uses a credential provider, set its intent to "read_only" and restart the daemon; otherwise remove the entry, restart the daemon, and join again without --push`, nil)
+				`if the [[federation.project]] entry uses a credential provider, set its intent to "read_only" and restart the daemon (leave the hub first if the intent is "migrate"); otherwise remove the entry, restart the daemon, and join again without --push`, nil)
 		}
 	}
 	return nil

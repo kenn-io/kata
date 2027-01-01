@@ -343,8 +343,9 @@ func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	returned.Title, returned.ShortID, returned.Author, returned.Status = "sent after the purge", "re7d", "bound-agent", "open"
 	own := dbtest.NewRemoteEvent(t, project, &returned.UID, "issue.snapshot", "bound-agent", store.InstanceUID(), now+2, relocationSnapshotDocument(t, returned))
-	_, err = store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{own})
+	inserted, err := store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{own})
 	require.NoError(t, err)
+	require.Equal(t, []bool{true}, inserted)
 	waiting, _, err = store.PendingFederationPushStats(ctx, project.ID, store.InstanceUID(), 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), waiting, "the task came from the hub, so it does not wait")
