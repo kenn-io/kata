@@ -634,18 +634,15 @@
     })
   }
 
-  function dateCell(issue: KataTaskSummary): { label: string; overdue: boolean } {
+  function dateCell(issue: KataTaskSummary): { kind: string; day: string; overdue: boolean } {
     const deadline = deadlineDate(issue)
     if (deadline) {
-      return {
-        label: `Due ${shortDate(deadline, nowDate)}`,
-        overdue: deadline < todayDate,
-      }
+      return { kind: 'Due', day: shortDate(deadline, nowDate), overdue: deadline < todayDate }
     }
     const scheduled = scheduledDate(issue)
-    if (!scheduled) return { label: '', overdue: false }
-    const date = scheduled === todayDate ? 'today' : shortDate(scheduled, nowDate)
-    return { label: `Scheduled ${date}`, overdue: false }
+    if (!scheduled) return { kind: '', day: '', overdue: false }
+    const day = scheduled === todayDate ? 'today' : shortDate(scheduled, nowDate)
+    return { kind: 'Scheduled', day, overdue: false }
   }
 
   function rowUIDFromTarget(target: EventTarget | null): string | null {
@@ -1510,8 +1507,12 @@
         </span>
       {/if}
       {#if date}
-        <span class="cell cell-date" class:cell-date--overdue={date.overdue} title={date.label}>
-          {date.label}
+        <span
+          class="cell cell-date"
+          class:cell-date--overdue={date.overdue}
+          title={`${date.kind} ${date.day}`.trim()}
+        >
+          {date.kind} <span class="date-day">{date.day}</span>
         </span>
       {/if}
       {#if logbookView}
@@ -2369,6 +2370,17 @@
 
     .column-heading-project {
       visibility: hidden;
+    }
+
+    /* The date takes a second line rather than width from the title. */
+    .cell-date {
+      white-space: normal;
+      font-size: var(--font-size-2xs);
+      line-height: 1.2;
+    }
+
+    .date-day {
+      white-space: nowrap;
     }
 
     /* The second selector outranks the Owner sort's wider minimum. */
