@@ -1698,6 +1698,10 @@ func federationProjectStatus(
 	if err != nil {
 		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
+	resetBlocker, err := federationResetBlocker(ctx, store, binding, pendingPush, activeQuarantines)
+	if err != nil {
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
+	}
 	recentViolations, unresolvedViolationCount, err := store.UnresolvedClaimViolationsForProject(ctx, binding.ProjectID, 5)
 	if err != nil {
 		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
@@ -1770,7 +1774,7 @@ func federationProjectStatus(
 		PendingClaimCount:           pendingClaims,
 		ActiveQuarantineCount:       int64(len(activeQuarantines)),
 		ActiveQuarantines:           federationQuarantineSummaries(activeQuarantines),
-		ResetBlocker:                federationResetBlocker(binding.PushEnabled && pendingPush > 0, activeQuarantines),
+		ResetBlocker:                resetBlocker,
 		UnresolvedViolationCount:    unresolvedViolationCount,
 		RecentViolationCount:        int64(len(recentViolations)),
 		RecentViolations:            federationViolationSummaries(recentViolations),
@@ -1841,14 +1845,27 @@ func federationQuarantineSummary(q db.FederationQuarantine) api.FederationQuaran
 	}
 }
 
-func federationResetBlocker(pendingPush bool, quarantines []db.FederationQuarantine) string {
+// federationResetBlocker names what would stop a hub reset. While push is off,
+// a reset keeps quarantined and other waiting edits, so only work that it would
+// delete stops it.
+func federationResetBlocker(ctx context.Context, store db.Storage, binding db.FederationBinding, pendingPush int64, quarantines []db.FederationQuarantine) (string, error) {
+	if binding.IsDirectSpoke() && !binding.PushEnabled {
+		if pendingPush == 0 {
+			return "", nil
+		}
+		err := store.CheckHeldFederationReset(ctx, binding.ProjectID)
+		if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
+			return "pending_push", nil
+		}
+		return "", err
+	}
 	if len(quarantines) > 0 {
-		return "quarantine"
+		return "quarantine", nil
 	}
-	if pendingPush {
-		return "pending_push"
+	if pendingPush > 0 {
+		return "pending_push", nil
 	}
-	return ""
+	return "", nil
 }
 
 func federationViolationSummaries(violations []db.ClaimViolationSummary) []api.FederationViolationSummary {
@@ -1886,7 +1903,7 @@ func checkPushNotConfigured(ctx context.Context, cfg httpd.Config, projectName, 
 		if name != "" && cfg.FederationConfigManages(name) {
 			return api.NewError(http.StatusConflict, "federation_binding_conflict",
 				fmt.Sprintf("join refused: config.toml maps project %q to its hub and decides whether it sends edits", name),
-				"change or remove the [[federation.project]] entry in config.toml, restart the daemon, then join again without --push", nil)
+				"remove the [[federation.project]] entry from config.toml, restart the daemon, then join again without --push", nil)
 		}
 	}
 	return nil

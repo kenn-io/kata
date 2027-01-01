@@ -307,6 +307,7 @@ func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
 	}
 	stop()
 
+	require.NoError(t, store.CheckHeldFederationReset(ctx, project.ID))
 	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 20, 19))
 	hub, err := uid.New()
 	require.NoError(t, err)
@@ -333,7 +334,12 @@ func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	unsent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "never sent", Author: "bound-agent"})
 	require.NoError(t, err)
+	// The hub can refuse the task and still accept later work.
+	_, later, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: back.ID, Author: "bound-agent", Body: "accepted later"})
+	require.NoError(t, err)
+	require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, project.ID, []string{later.UID}))
 	stop()
+	require.ErrorIs(t, store.CheckHeldFederationReset(ctx, project.ID), db.ErrFederationResetBlockedByPendingPush)
 	require.ErrorIs(t, store.ResetFederatedProject(ctx, project.ID, 30, 29), db.ErrFederationResetBlockedByPendingPush)
 	kept, err := store.IssueByUID(ctx, unsent.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)

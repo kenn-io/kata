@@ -145,6 +145,11 @@ func (d *Store) queryPendingFederationPushEvents(ctx context.Context, where stri
 	return out, rows.Err()
 }
 
+// CheckHeldFederationReset reports whether work that waits while push is off blocks a reset.
+func (d *Store) CheckHeldFederationReset(ctx context.Context, projectID int64) error {
+	return db.CheckHeldFederationReset(ctx, d, projectID, d.InstanceUID(), false)
+}
+
 // PendingFederationPushStats returns the pending count and high-water local
 // events.id using the same supported-event filter as PendingFederationPushEvents.
 func (d *Store) PendingFederationPushStats(

@@ -94,6 +94,11 @@ func (s *Store) queryPendingFederationPushEvents(ctx context.Context, query stri
 	return output, mapSQLError(rows.Err(), nil)
 }
 
+// CheckHeldFederationReset reports whether work that waits while push is off blocks a reset.
+func (s *Store) CheckHeldFederationReset(ctx context.Context, projectID int64) error {
+	return mapSQLError(db.CheckHeldFederationReset(ctx, s, projectID, s.InstanceUID(), true), nil)
+}
+
 // PendingFederationPushStats returns the supported pending count and event high-water mark.
 func (s *Store) PendingFederationPushStats(
 	ctx context.Context,

@@ -2229,10 +2229,11 @@ project. Lease requests still go to the hub:
   again with `--push`. To keep them off the hub, don't turn push on again.
   The hub refuses an edit to an issue that it has purged, which
   [quarantines the push](#quarantine) and holds the edits sent with it.
-- If a new issue, or an issue you moved into this project, never reached the
-  hub, a purge of any issue there stops receiving with
-  `federation reset blocked by pending push`. Otherwise Kata would delete the
-  unsent issue. Other waiting edits don't stop receiving. See
+- If a new issue, an issue you moved into this project, or scheduled jobs from
+  adopting it never reached the hub, a purge of any issue there stops receiving
+  with `federation reset blocked by pending push`. Otherwise Kata would delete
+  them. Other waiting edits don't stop receiving. `kata federation status` shows
+  `reset blocker: pending_push` before that happens. See
   [Receive again while a new issue waits](#receive-again-while-a-new-issue-waits).
 
 The output always says what is in effect. The human output warns

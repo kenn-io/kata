@@ -530,6 +530,42 @@ func TestCreateFederationReplicaChangesPushOnlyWhenRequested(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Len(t, status.Statuses, 1)
 	assert.Equal(t, int64(1), status.Statuses[0].PendingPushCount, "status shows the held change")
+	assert.Equal(t, "pending_push", status.Statuses[0].ResetBlocker, "a hub reset would delete the unsent issue")
+}
+
+// While push is off, a hub reset keeps an edit that the hub refused, so the
+// quarantine must not look like a reset blocker.
+func TestFederationStatusResetBlockerIgnoresKeptEdits(t *testing.T) {
+	env := testenv.New(t)
+	ctx := t.Context()
+	project, err := env.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "sent", Author: "sync-agent"})
+	require.NoError(t, err)
+	sent, err := env.DB.MaxLocalOriginEventID(ctx, project.ID)
+	require.NoError(t, err)
+	binding, err := env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: project.UID,
+		ReplayHorizonEventID: 1, PushCursorEventID: sent, PushEnabled: true, Actor: "sync-agent", Enabled: true,
+	})
+	require.NoError(t, err)
+	_, refused, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "sync-agent", Body: "refused"})
+	require.NoError(t, err)
+	_, err = env.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: refused.ID, LastEventID: refused.ID, EventUIDs: []string{refused.UID}, Error: "refused", CreatedAt: time.Now()})
+	require.NoError(t, err)
+	blocker := func() string {
+		t.Helper()
+		var status api.FederationStatusBody
+		resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &status)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Len(t, status.Statuses, 1)
+		return status.Statuses[0].ResetBlocker
+	}
+	assert.Equal(t, "quarantine", blocker())
+	binding.PushEnabled = false
+	_, err = env.DB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	assert.Empty(t, blocker())
 }
 
 // config.toml turns push on again at the next restart, so a join cannot turn
