@@ -353,6 +353,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep words such as `@maria` in the title when you publish an issue to Todoist.
+  Todoist used to turn them into labels and remove them from the title, and the
+  next sync then removed them from the Kata issue too.
 - Keep text you add in Kata to a [Notion](operations/notion-sync.md) task whose
   page has an uploaded image or file. Notion signs file addresses again on each
   read, and sync took that for an edit and deleted your text. Paragraphs, quotes,
