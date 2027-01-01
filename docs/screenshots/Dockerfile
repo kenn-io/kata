@@ -1,7 +1,7 @@
 # Every tool docs/screenshots/generate.sh needs, for hosts that have only
 # Docker. The Bun and Playwright images follow package.json and
 # web/package.json. mise.lock pins the rest. Build it from the repository root.
-FROM jdxcode/mise:2026.12.16@sha256:56408e625c655ac0a9ae581fbfc88f986ac84c2493baa4ece90601d526d872e9 AS mise
+FROM jdxcode/mise:2026.12.23@sha256:dd4b1599cfb3b0d7c06ce8bb91e1bae6d54a871c9734daab45143dfcd176f8b9 AS mise
 
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
 
