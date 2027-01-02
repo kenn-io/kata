@@ -465,24 +465,18 @@ jobs:
           # Tasks find their own tools, so keep setup-go's Go first on PATH.
           add_shims_to_path: false
 
-      - &install-mise-tools
-        name: Install mise tools
-        env:
-          MISE_GITHUB_TOKEN: ${{ github.token }}
-        run: kit-retry 3 5 mise install
-
       - name: Check Huma API conventions
         run: mise run huma-check
 
-      - name: Install the tools for docs TUI screenshot tests
-        working-directory: docs/screenshots
+      - name: Put Freeze on PATH for the docs TUI screenshot tests
+        uses: jdx/mise-action@v5.2.4
         env:
-          MISE_GITHUB_TOKEN: ${{ github.token }}
-          # Read only the mise.toml here, so setup-go's Go stays first on PATH.
+          # Read only the mise.toml there, so setup-go's Go stays first on PATH.
           MISE_CEILING_PATHS: ${{ github.workspace }}/docs
-        run: |
-          kit-retry 3 5 mise install
-          mise bin-paths >> "$GITHUB_PATH"
+        with:
+          working_directory: docs/screenshots
+          cache: false
+          add_shims_to_path: false
 
       - name: Test ANSI screenshot normalizer
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
@@ -680,8 +674,6 @@ jobs:
             openclaw@2026.9.7
 
       - *setup-mise
-
-      - *install-mise-tools
 
       # Approval delays and reruns can leave GitHub's test merge behind the fetched
       # base. Merge again in a separate worktree, because the other checks are reading
@@ -996,17 +988,13 @@ jobs:
           path: ~/.local/share/mise
           key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_CACHE_MONTH }}-${{ hashFiles('mise.toml', 'mise.lock') }}
 
-      # mise-action does not retry a failed tool download, so install in a separate step.
       - name: Set up mise
         uses: jdx/mise-action@v5.2.4
         with:
           cache: false
-          install: false
           env: false
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
-
-      - *install-mise-tools
 
       # Save now so a later lint failure keeps the downloaded tools.
       - name: Save mise tools
