@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -785,7 +786,7 @@ func federationJoinCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "join",
 		Short: "join a hub project as a spoke",
-		Long:  "Join a hub project as a spoke.\n\n--project <name> is the local project name to bind on this spoke.\nRun the complete join command returned by federation enroll on the spoke.",
+		Long:  "Join a hub project as a spoke.\n\n--project <name> is the local project name to bind on this spoke.\nRun the complete join command returned by federation enroll on the spoke.\n\nWithout --push, the project only receives and refuses local edits. This also applies when you join\nagain for another reason, such as a new token. Edits the hub has not received stay on this\ncomputer until you join with --push.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			projectName := strings.TrimSpace(cli.Flags.Project)
@@ -879,10 +880,7 @@ func federationJoinCmd() *cobra.Command {
 			if err != nil || emitted {
 				return err
 			}
-			if cli.CurrentOutputMode() == cli.OutputHuman && federationCapabilitiesContain(internalCaps, "push") && !bundle.PushEnabled {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: push capability is present but local push is disabled; rerun join with --push to send spoke edits to the hub")
-			}
-			return printFederationJoin(cmd, bs)
+			return printFederationJoin(cmd, bs, bundle.PushEnabled, federationCapabilitiesContain(internalCaps, "push"))
 		},
 	}
 	cmd.Flags().StringVar(&signingID, "signing-key-id", "", "public signing key ID")
@@ -898,7 +896,7 @@ func federationJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&bundle.DisplayCapabilities, "capabilities", "pull,push,lease", "comma-separated capabilities: pull,push,lease (claim is the API name for lease)")
 	cmd.Flags().StringVar(&bundle.Actor, "actor", "", "actor bound to this spoke")
 	cmd.Flags().BoolVar(&bundle.AllowInsecure, "allow-insecure", false, "allow plaintext HTTP hub hostnames for private overlay networks")
-	cmd.Flags().BoolVar(&bundle.PushEnabled, "push", false, "enable spoke push")
+	cmd.Flags().BoolVar(&bundle.PushEnabled, "push", false, "send local edits to the hub; joining again without it turns push off")
 	cmd.Flags().BoolVar(&bundle.AdoptExisting, "adopt-existing", false, "adopt matching existing local data into the federation")
 	return cmd
 }
@@ -1879,15 +1877,27 @@ func printFederationRevoke(cmd *cobra.Command, bs []byte) error {
 	return err
 }
 
-func printFederationJoin(cmd *cobra.Command, bs []byte) error {
-	if cli.CurrentOutputMode() == cli.OutputJSON {
-		var buf bytes.Buffer
-		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
-			return err
-		}
-		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
-		return err
+// warnFederationJoinPush says what a join without --push left in effect. It
+// reads the daemon's answer, because an older daemon leaves push on.
+func warnFederationJoinPush(w io.Writer, body api.CreateFederationReplicaResponseBody, tokenCanPush bool) error {
+	name := textsafe.Line(body.Project.Name)
+	warning := ""
+	switch {
+	case body.Binding.PushEnabled:
+		warning = fmt.Sprintf("warning: push is still ON for %s and local edits go to the hub; upgrade and restart this daemon, then join again without --push\n", name)
+	case body.PushTurnedOff:
+		warning = fmt.Sprintf("warning: push was on for %s and is now OFF; the project only receives and refuses local edits. Join again with --push to turn it back on\n", name)
+	case tokenCanPush:
+		warning = fmt.Sprintf("warning: push is off for %s; the project only receives and refuses local edits. Join again with --push to send edits to the hub\n", name)
 	}
+	if body.UnsentChangeCount > 0 {
+		warning += fmt.Sprintf("unsent changes: %d; they stay on this computer and go to the hub when you join with --push\n", body.UnsentChangeCount)
+	}
+	_, err := io.WriteString(w, warning)
+	return err
+}
+
+func printFederationJoin(cmd *cobra.Command, bs []byte, pushRequested, tokenCanPush bool) error {
 	var body api.CreateFederationReplicaResponseBody
 	if err := json.Unmarshal(bs, &body); err != nil {
 		return err
@@ -1897,10 +1907,17 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 			cli.AgentRowField("project", body.Project.Name),
 			cli.AgentRowField("project_id", strconv.FormatInt(body.Project.ID, 10)),
 			cli.AgentRowField("push_enabled", strconv.FormatBool(body.Binding.PushEnabled)),
+			cli.AgentRowField("push_turned_off", strconv.FormatBool(body.PushTurnedOff)),
+			cli.AgentRowField("unsent_changes", strconv.FormatInt(body.UnsentChangeCount, 10)),
 			cli.AgentRowField("adopted", strconv.FormatBool(body.Adopted)),
 			cli.AgentRowField("adoption_snapshots", strconv.FormatInt(body.AdoptionSnapshotCount, 10)),
 			agentMovedIssues(body.MovedIssues),
 		)
+	}
+	if !pushRequested {
+		if err := warnFederationJoinPush(cmd.ErrOrStderr(), body, tokenCanPush); err != nil {
+			return err
+		}
 	}
 	if cli.Flags.Quiet {
 		return nil

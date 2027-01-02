@@ -499,7 +499,11 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		ctx := t.Context()
 		project, err := store.CreateProject(ctx, "skipped-creation-dependent-edit")
 		require.NoError(t, err)
-		bindRejoinSpokes(t, store, project)
+		otherProject, err := store.CreateProject(ctx, "skipped-creation-dependent-edit-peer")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, project, otherProject)
+		unrelatedOut := createHubIssue(t, store, project)
+		unrelatedIn := createHubIssue(t, store, otherProject)
 		localTask, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "skipped local", Author: "new-actor"})
 		require.NoError(t, err)
 		skipFederationPush(t, store, project, created)
@@ -508,6 +512,13 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		kept, err := store.KeepFederationDependentLocal(ctx, project.ID, edit.ID)
 		require.NoError(t, err)
 		require.True(t, kept)
+		// Editing a skipped local creation must not turn on project-wide rejoin move blocking.
+		requireRejoinMove(t, store, localTask, project, otherProject, db.ErrFederatedMoveUnsharedHistory)
+		requireRejoinMove(t, store, unrelatedOut, project, otherProject, nil)
+		requireRejoinMove(t, store, unrelatedIn, otherProject, project, nil)
+		maxLocal, err := store.MaxLocalOriginEventID(ctx, project.ID)
+		require.NoError(t, err)
+		require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, maxLocal))
 		binding, err := store.FederationBindingByProject(ctx, project.ID)
 		require.NoError(t, err)
 		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 1, 0, store.InstanceUID(), binding.PushCursorEventID))
@@ -590,6 +601,51 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 		requireRejoinMove(t, store, affected, projectA, projectB, db.ErrFederatedMoveUnsharedHistory)
 		requireRejoinMove(t, store, unrelatedA, projectA, projectB, nil)
 		requireRejoinMove(t, store, unrelatedB, projectB, projectA, nil)
+	})
+	t.Run("back-to-back cross-project resets keep skipped links", func(t *testing.T) {
+		ctx := t.Context()
+		projectA, err := store.CreateProject(ctx, "cross-reset-link-a")
+		require.NoError(t, err)
+		projectB, err := store.CreateProject(ctx, "cross-reset-link-b")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, projectA, projectB)
+		taskA1 := createHubIssue(t, store, projectA)
+		taskA2 := createHubIssue(t, store, projectA)
+		taskB := createHubIssue(t, store, projectB)
+		_, linkedEv, err := store.CreateLinkAndEvent(ctx,
+			db.CreateLinkParams{FromIssueID: taskA1.ID, ToIssueID: taskB.ID, Type: "blocks", Author: "new-actor"},
+			db.LinkEventParams{EventType: "issue.linked", EventIssueID: taskA1.ID, FromShortID: taskA1.ShortID, FromUID: taskA1.UID, ToShortID: taskB.ShortID, ToUID: taskB.UID, Actor: "new-actor"})
+		require.NoError(t, err)
+		atomicRes, err := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+			IssueID:   taskA2.ID,
+			Actor:     "new-actor",
+			AddBlocks: []int64{taskB.ID},
+		})
+		require.NoError(t, err)
+		require.Len(t, atomicRes.Events, 1)
+		skipFederationPush(t, store, projectA, linkedEv, atomicRes.Events[0])
+		bindingA, err := store.FederationBindingByProject(ctx, projectA.ID)
+		require.NoError(t, err)
+		bindingB, err := store.FederationBindingByProject(ctx, projectB.ID)
+		require.NoError(t, err)
+		// Project B resets first (clearing taskB and its links), then Project A resets
+		// before Project B downloads its baseline.
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projectB.ID, 1, 0, store.InstanceUID(), bindingB.PushCursorEventID))
+		require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, projectA.ID, 1, 0, store.InstanceUID(), bindingA.PushCursorEventID))
+		pullHubSnapshot(t, store, projectB, taskB)
+		pullHubSnapshot(t, store, projectA, taskA1, taskA2)
+		reloadedA1, err := store.IssueByUID(ctx, taskA1.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		linksA1, err := store.LinksByIssue(ctx, reloadedA1.ID)
+		require.NoError(t, err)
+		require.Len(t, linksA1, 1)
+		require.Equal(t, taskB.UID, linksA1[0].ToIssueUID)
+		reloadedA2, err := store.IssueByUID(ctx, taskA2.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		linksA2, err := store.LinksByIssue(ctx, reloadedA2.ID)
+		require.NoError(t, err)
+		require.Len(t, linksA2, 1)
+		require.Equal(t, taskB.UID, linksA2[0].ToIssueUID)
 	})
 	return nil
 }

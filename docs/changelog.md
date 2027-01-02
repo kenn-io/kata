@@ -54,6 +54,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   project it left can't both be shared at the same time. Tasks that an earlier
   version already moved back stay in the shared project. See
   [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
+- Stop sending your edits to a hub by running `kata federation join` again
+  without `--push`. Kata used to say that push was disabled but kept sending.
+  The project then only receives and refuses local edits. Edits that were not
+  sent yet stay on your computer, and the output says how many wait. When you
+  join again for another reason, such as a new token, keep `--push` in the
+  command or sending stops. See
+  [Stop sending edits to the hub](operations/federation.md#stop-sending-edits-to-the-hub).
 - Keep syncing when the hub refuses one of your changes. Only that task waits,
   together with tasks you linked to it or that reply to it, and the rest of your
   work reaches the hub. One refused change used to hold back everything you did

@@ -111,6 +111,11 @@ type EnsureFederationReplicaParams struct {
 	preflightCredential        *config.FederationCredential
 	PushEnabled, AdoptExisting bool
 	AttachEmpty                bool
+	// StopPush turns push off on an attached replica. Without it, PushEnabled
+	// false leaves the replica's push setting as it is.
+	StopPush bool
+	// drained reports that no sync of the attached replica is running.
+	drained bool
 	// ReplacesBoundActor names the bound actor an approval for a changed
 	// intent replaces. Only that exact actor moves to Credential.Actor, and
 	// only once no work tied to it remains open. Every other caller leaves it
@@ -1018,6 +1023,7 @@ type EnsureFederationReplicaResult struct {
 	CreatedEvent          *db.Event
 	Adopted               bool
 	AdoptionSnapshotCount int64
+	PushTurnedOff         bool
 	ResetProjectIDs       []int64 `json:"-"`
 	ResetAfterEventID     int64   `json:"-"`
 }
@@ -1391,15 +1397,17 @@ func ensureFederationReplicaState(
 	}
 
 	// Taken before the replica mutex, the same order as rebind.
-	finishDrain := func() {}
-	if releaseAdoption == nil {
-		var err error
-		finishDrain, err = drainSyncForAccessChange(ctx, store, p)
+	p.drained = releaseAdoption != nil || p.Relay != nil
+	if !p.drained {
+		finishDrain, err := drainSyncForAccessChange(ctx, store, p)
 		if err != nil {
 			return EnsureFederationReplicaResult{}, err
 		}
+		if finishDrain != nil {
+			p.drained = true
+			defer finishDrain()
+		}
 	}
-	defer finishDrain()
 	EnsureFederationReplicaMu.Lock()
 	defer EnsureFederationReplicaMu.Unlock()
 	if revalidateProject {
@@ -1590,31 +1598,33 @@ func ensureFederationReplicaState(
 // an attached replica's bound actor moves or push turns on or off. A sync
 // turn reads the binding once; one that started read-only resets the project
 // without checking for local changes, which would delete changes made after
-// writes turn on. Everything after the drain rereads the binding. A relay
-// binding drains later, after its binding is ensured.
+// writes turn on. A request to stop pushing always waits, because another join
+// can turn push on before it finishes. It returns nil when the join need not
+// wait. Everything after the drain rereads the binding. A relay binding drains
+// later, after its binding is ensured.
 func drainSyncForAccessChange(ctx context.Context, store db.Storage, p EnsureFederationReplicaParams) (func(), error) {
-	if p.Relay != nil {
-		return func() {}, nil
-	}
-	project, err := store.ProjectByName(ctx, p.ProjectName)
+	// The binding is ensured by the hub project's UID, even when the request
+	// names another local project.
+	project, err := store.ProjectByUID(ctx, p.HubProjectUID)
 	if errors.Is(err, db.ErrNotFound) {
-		return func() {}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	if errors.Is(err, db.ErrNotFound) {
-		return func() {}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	startsPush := p.PushEnabled && !binding.PushEnabled
 	// A binding for another hub project conflicts later; it has no sync to
 	// drain for this one.
 	if binding.HubProjectUID != p.HubProjectUID ||
-		binding.PushEnabled == p.PushEnabled && strings.TrimSpace(binding.Actor) == strings.TrimSpace(p.Credential.Actor) {
-		return func() {}, nil
+		!p.StopPush && !startsPush && strings.TrimSpace(binding.Actor) == strings.TrimSpace(p.Credential.Actor) {
+		return nil, nil
 	}
 	return federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
 }
@@ -2158,6 +2168,7 @@ func ensureReplicaBindingOrAdopt(
 	}
 	return EnsureFederationReplicaResult{
 		Project: ensured.Project, Binding: ensured.Binding, CreatedEvent: ensured.CreatedEvent,
+		PushTurnedOff: ensured.PushTurnedOff,
 	}, nil
 }
 
@@ -2346,9 +2357,10 @@ func adoptExistingReplica(
 }
 
 type ensuredReplicaBinding struct {
-	Project      db.Project
-	Binding      db.FederationBinding
-	CreatedEvent *db.Event
+	Project       db.Project
+	Binding       db.FederationBinding
+	CreatedEvent  *db.Event
+	PushTurnedOff bool
 }
 
 func ensureReplicaBinding(
@@ -2401,7 +2413,7 @@ func ensureReplicaBinding(
 
 	replayHorizon := p.ReplayHorizonEventID
 	cursor := max(replayHorizon-1, 0)
-	pushEnabled := false
+	pushEnabled, pushTurnedOff := false, false
 	pushCursor := int64(0)
 	existing, err := store.FederationBindingByProject(ctx, project.ID)
 	if err == nil {
@@ -2412,12 +2424,24 @@ func ensureReplicaBinding(
 				"",
 			)
 		}
-		if err := validateExistingReplicaCredentialCapabilities(existing, p); err != nil {
+		if !p.drained && (p.StopPush || p.PushEnabled && !existing.PushEnabled) {
+			return ensuredReplicaBinding{}, NewFederationReplicaError(ErrFederationReplicaBindingConflict, "another join changed this project at the same time", "run the join again")
+		}
+		if existing.PushEnabled && p.StopPush {
+			if existing.RelayConfig != nil {
+				return ensuredReplicaBinding{}, NewFederationReplicaError(
+					ErrFederationReplicaBindingConflict,
+					"push is still on: this project is connected with a bridge, which always sends local edits",
+					"run `kata federation bridge disconnect` to stop sending",
+				)
+			}
+			pushTurnedOff = true
+		} else if err := validateExistingReplicaCredentialCapabilities(existing, p); err != nil {
 			return ensuredReplicaBinding{}, err
 		}
 		replayHorizon = existing.ReplayHorizonEventID
 		cursor = existing.PullCursorEventID
-		pushEnabled = existing.PushEnabled
+		pushEnabled = existing.PushEnabled && !pushTurnedOff
 		pushCursor = existing.PushCursorEventID
 	} else if !errors.Is(err, db.ErrNotFound) {
 		return partial,
@@ -2478,10 +2502,17 @@ func ensureReplicaBinding(
 		if errors.Is(err, db.ErrExternalRootFederationConflict) {
 			return partial, externalRootFederationReplicaError()
 		}
+		if pushTurnedOff && errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
+			return partial, NewFederationReplicaError(
+				ErrFederationReplicaBindingConflict,
+				"push is still on: the hub has not received an issue you moved out of this project",
+				"make sure the project that now has the issue still pushes, wait until both projects have synced, then join again without --push",
+			)
+		}
 		return partial,
 			fmt.Errorf("upsert federation replica binding: %w", err)
 	}
-	return ensuredReplicaBinding{Project: project, Binding: binding, CreatedEvent: createdEvent}, nil
+	return ensuredReplicaBinding{Project: project, Binding: binding, CreatedEvent: createdEvent, PushTurnedOff: pushTurnedOff}, nil
 }
 
 func externalRootFederationReplicaError() *FederationReplicaError {

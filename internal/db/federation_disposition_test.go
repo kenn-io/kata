@@ -58,7 +58,10 @@ func TestShouldKeepSkippedEventUnits(t *testing.T) {
 	require.True(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: uGone, typ: "issue.commented", keptByReset: true}, state))
 	// When the issue is present in the projection, a saved keep decision still drops a later-removed label.
 	require.False(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.labeled", payload: jsontext.Value(`{"label":"removed"}`), keptByReset: true}, state))
-	// A saved link to a peer not yet downloaded survives a mid-download second reset.
+	// A link to a peer absent from the projection (such as another project mid-reset)
+	// survives even on the first reset so back-to-back cross-project resets keep it.
+	require.True(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.linked", payload: jsontext.Value(`{"from_uid":"` + u1 + `","to_uid":"` + uGone + `","type":"blocks"}`)}, state))
+	require.True(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.links_changed", payload: jsontext.Value(`{"blocks_added_uids":["` + uGone + `"]}`)}, state))
 	require.True(t, shouldKeepSkippedEvent(skippedResetCandidate{issueUID: u1, typ: "issue.linked", payload: jsontext.Value(`{"from_uid":"` + u1 + `","to_uid":"` + uGone + `","type":"blocks"}`), keptByReset: true}, state))
 }
 

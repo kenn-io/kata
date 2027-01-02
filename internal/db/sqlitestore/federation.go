@@ -574,6 +574,9 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 			return db.FederationBinding{}, err
 		}
 	}
+	if err := db.HoldFederationPushOnStop(ctx, tx, previous, b, d.InstanceUID()); err != nil {
+		return db.FederationBinding{}, err
+	}
 	allowInsecure := 0
 	if b.AllowInsecure {
 		allowInsecure = 1
@@ -908,6 +911,9 @@ func (d *Store) insertRemoteEvents(ctx context.Context, projectID int64, events 
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := db.AcknowledgeReturnedEvents(ctx, tx, d.InstanceUID(), events, inserted); err != nil {
+		return nil, fmt.Errorf("acknowledge returned events: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit remote event insert: %w", err)
@@ -1817,6 +1823,9 @@ func (d *Store) resetFederatedProject(ctx context.Context, projectID, replayHori
 		return err
 	}
 	if err := reserveFederationResetTx(ctx, tx, projectID); err != nil {
+		return err
+	}
+	if err := db.CheckHeldFederationReset(ctx, tx, projectID, d.InstanceUID(), false); err != nil {
 		return err
 	}
 	if err := db.ClearFederatedMovedIssueHistory(ctx, tx, projectID, d.instanceUID, false); err != nil {

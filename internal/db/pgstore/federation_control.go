@@ -169,6 +169,9 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 				return err
 			}
 		}
+		if err := db.HoldFederationPushOnStop(ctx, tx, previous, input, s.InstanceUID()); err != nil {
+			return mapSQLError(err, nil)
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO federation_bindings(
   project_id, role, hub_url, hub_project_id, hub_project_uid,
   replay_horizon_event_id, pull_cursor_event_id, push_enabled,

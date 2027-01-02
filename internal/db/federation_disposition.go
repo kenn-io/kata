@@ -166,23 +166,20 @@ func shouldKeepSkippedEvent(ev skippedResetCandidate, state skippedResetState) b
 		if state.currentLinks[normalizeResetLinkKey(from, to, typ)] {
 			return true
 		}
-		if ev.keptByReset {
-			peer := to
-			if peer == ev.issueUID {
-				peer = from
-			}
-			_, peerExists := state.issueProjects[peer]
-			return !peerExists
+		peer := to
+		if peer == ev.issueUID {
+			peer = from
 		}
-		return false
+		_, peerExists := state.issueProjects[peer]
+		return !peerExists
 	case "issue.links_changed":
-		return skippedLinksChangedStillLive(ev.issueUID, ev.payload, state.currentLinks, ev.keptByReset, state.issueProjects)
+		return skippedLinksChangedStillLive(ev.issueUID, ev.payload, state.currentLinks, state.issueProjects)
 	default:
 		return false
 	}
 }
 
-func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLinks map[FoldLinkKey]bool, keptByReset bool, issueProjects map[string]int64) bool {
+func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLinks map[FoldLinkKey]bool, issueProjects map[string]int64) bool {
 	payload := PayloadMap(raw)
 	for _, removedKey := range []string{"parent_removed_uid", "blocks_removed_uids", "blocked_by_removed_uids", "related_removed_uids"} {
 		if v, ok := payload[removedKey]; ok && len(v) > 0 && string(v) != "null" && string(v) != "[]" && string(v) != `""` {
@@ -193,11 +190,8 @@ func skippedLinksChangedStillLive(issueUID string, raw jsontext.Value, currentLi
 		if currentLinks[normalizeResetLinkKey(from, to, typ)] {
 			return true
 		}
-		if keptByReset {
-			_, peerExists := issueProjects[peer]
-			return !peerExists
-		}
-		return false
+		_, peerExists := issueProjects[peer]
+		return !peerExists
 	}
 	added := 0
 	if parent, ok := StringValue(payload["parent_set_uid"]); ok && parent != "" {
