@@ -233,6 +233,8 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_project_created ON events(project_id, created_at);
+CREATE INDEX idx_events_project_type_id ON events(project_id, type, id);
 CREATE INDEX idx_events_project_events ON events(project_id, id) WHERE type LIKE 'project.%';
 CREATE INDEX idx_events_link_history ON events(
   project_id, id, uid, origin_instance_uid, issue_uid, related_issue_uid, type, actor,

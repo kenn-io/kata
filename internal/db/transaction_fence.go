@@ -169,6 +169,11 @@ func WithoutIssueRegistries(ctx context.Context) context.Context {
 	return context.WithValue(ctx, exposedIssuesKey{}, (*issueIDSet)(nil))
 }
 
+// HasExposedIssues reports whether ctx carries an exposed-issue registry.
+func HasExposedIssues(ctx context.Context) bool {
+	return issueIDSetFrom(ctx, exposedIssuesKey{}) != nil
+}
+
 // ExposedIssues returns the issues this request has read so far.
 func ExposedIssues(ctx context.Context) []int64 {
 	if exposed := issueIDSetFrom(ctx, exposedIssuesKey{}); exposed != nil {

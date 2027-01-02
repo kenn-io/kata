@@ -18,6 +18,7 @@ func stampSchemaVersion(ctx context.Context, t *testing.T, store *sqlitestore.St
 		to   int
 		undo string
 	}{
+		{80, `DROP INDEX idx_events_project_created; DROP INDEX idx_events_project_type_id`},
 		{79, `DROP TABLE federation_reset_import_mappings; ALTER TABLE federation_bindings DROP COLUMN replay_generation`},
 		{78, `DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP TABLE event_link_refs; DROP INDEX idx_events_project_events`},
 		{76, `DROP INDEX idx_events_issue_status`},

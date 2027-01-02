@@ -281,13 +281,17 @@ func TestPGScopedFederationQueryPlansBeforeAndAfterAnalyze(t *testing.T) {
 			q, args = pgstore.FederationGroupAuthorRewriteEventsQueryForTest(groupIDs)
 			plan, raw = explainPlan(t, q, args...)
 			require.False(t, plan.hasSeqScanOnEvents(), "author rewrite lookup must not Seq Scan events:\n%s", raw)
-			require.Contains(t, raw, "idx_events_project_events", "author rewrite lookup must use idx_events_project_events:\n%s", raw)
+			// Either the partial project.% index or the composite (project_id, type text_pattern_ops, id)
+			// index satisfies project-scoped project.% lookups without scanning project history.
+			require.True(t, strings.Contains(raw, "idx_events_project_events") || strings.Contains(raw, "idx_events_project_type_id"),
+				"author rewrite lookup must use idx_events_project_events or idx_events_project_type_id:\n%s", raw)
 
 			q, args = pgstore.FederationFoldEventsScopedQueryForTest(p1.ID, nil, uids)
 			plan, raw = explainPlan(t, q, args...)
 			require.False(t, plan.hasSeqScanOnEvents(), "scoped fold must not Seq Scan events:\n%s", raw)
 			require.False(t, plan.hasExecutedSeqScan("issues"), "scoped fold must not Seq Scan issues:\n%s", raw)
-			require.Contains(t, raw, "idx_events_project_events", "scoped fold project.% leg must use idx_events_project_events:\n%s", raw)
+			require.True(t, strings.Contains(raw, "idx_events_project_events") || strings.Contains(raw, "idx_events_project_type_id"),
+				"scoped fold project.%% leg must use idx_events_project_events or idx_events_project_type_id:\n%s", raw)
 			require.LessOrEqual(t, plan.visitedRelation("issues"), float64(10), "scoped fold must seek issues by UID:\n%s", raw)
 			require.LessOrEqual(t, plan.visitedEvents(), float64(20), "scoped fold must seek events by UID:\n%s", raw)
 

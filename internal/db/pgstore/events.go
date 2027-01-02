@@ -52,33 +52,11 @@ func (s *Store) MaxEventID(ctx context.Context) (int64, error) {
 	return value.Int64, nil
 }
 
+const maxPrefixIndexRanges = 16
+
 // EventsAfter returns an ascending, bounded event page.
 func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([]db.Event, error) {
-	conditions := []string{"e.id > $1", "p.name <> $2"}
-	args := []any{params.AfterID, db.SystemProjectName}
-	conditions = append(conditions, authorizedEventStreamPredicate(ctx, &args))
-	if params.ProjectID != 0 {
-		conditions = append(conditions, projectEventsPredicate(params, &args))
-	}
-	if params.ThroughID != 0 {
-		args = append(args, params.ThroughID)
-		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))
-	}
-	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
-	if params.StatusHistory {
-		conditions = append(conditions, db.StatusHistoryPredicate(func(key string) string {
-			return "e.payload::jsonb -> '" + key + "' IS NOT NULL"
-		}))
-	}
-	if params.TypeFilter.Active() {
-		bind := numberedArg(&args)
-		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
-			return "EXISTS (SELECT 1 FROM unnest(" + bind(prefixes) + "::text[]) AS prefix WHERE starts_with(e.type, prefix))"
-		}))
-	}
-	args = append(args, params.Limit)
-	query := eventSelect + ` WHERE ` + strings.Join(conditions, " AND ") +
-		fmt.Sprintf(` ORDER BY e.id ASC LIMIT $%d`, len(args))
+	query, args := eventsAfterQuery(ctx, params)
 	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
@@ -125,13 +103,193 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 	return projected, nil
 }
 
+func eventsAfterQuery(ctx context.Context, params db.EventsAfterParams) (string, []any) {
+	if params.ProjectID != 0 && params.IssueUID == "" && !params.StatusHistory {
+		if len(params.Types) == 0 && params.TypeFilter.Active() && len(params.TypeFilter.Prefixes) > 0 && params.TypeFilter.Valid() {
+			ranges := params.TypeFilter.NormalizedPrefixRanges()
+			if len(ranges) <= maxPrefixIndexRanges {
+				return eventsAfterProjectTypePrefixQuery(ctx, params, ranges)
+			}
+		}
+		if len(params.Types) > 0 && !params.TypeFilter.Active() {
+			uniqueTypes := dedupePGEventTypes(params.Types)
+			if len(uniqueTypes) <= maxPrefixIndexRanges {
+				return eventsAfterProjectExactTypesQuery(ctx, params, uniqueTypes)
+			}
+		}
+	}
+	conditions := []string{"e.id > $1", "p.name <> $2"}
+	args := []any{params.AfterID, db.SystemProjectName}
+	conditions = append(conditions, authorizedEventStreamPredicate(ctx, &args))
+	if params.ProjectID != 0 {
+		conditions = append(conditions, projectEventsPredicate(params, &args))
+	}
+	if params.ThroughID != 0 {
+		args = append(args, params.ThroughID)
+		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))
+	}
+	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
+	if params.StatusHistory {
+		conditions = append(conditions, db.StatusHistoryPredicate(func(key string) string {
+			return "e.payload::jsonb -> '" + key + "' IS NOT NULL"
+		}))
+	}
+	if params.TypeFilter.Active() {
+		bind := numberedArg(&args)
+		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
+			return "EXISTS (SELECT 1 FROM unnest(" + bind(prefixes) + "::text[]) AS prefix WHERE starts_with(e.type, prefix))"
+		}))
+	}
+	args = append(args, params.Limit)
+	query := eventSelect + ` WHERE ` + strings.Join(conditions, " AND ") +
+		fmt.Sprintf(` ORDER BY e.id ASC LIMIT $%d`, len(args))
+	return query, args
+}
+
+func dedupePGEventTypes(types []string) []string {
+	out := make([]string, 0, len(types))
+	for _, t := range types {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func eventsAfterProjectExactTypesQuery(ctx context.Context, params db.EventsAfterParams, types []string) (string, []any) {
+	var (
+		legs []string
+		args []any
+	)
+	bind := numberedArg(&args)
+	projectArg := bind(params.ProjectID)
+	afterArg := bind(params.AfterID)
+	systemArg := bind(db.SystemProjectName)
+	limitArg := bind(params.Limit)
+	throughClause := ""
+	if params.ThroughID != 0 {
+		throughClause = " AND e.id <= " + bind(params.ThroughID)
+	}
+	for i, eventType := range types {
+		auth := authorizedEventStreamPredicate(ctx, &args)
+		typeArg := bind(eventType)
+		// Repeat the exact type as text_pattern_ops bounds so PostgreSQL's
+		// generic planner estimates selective prefix-index cardinality rather
+		// than walking events_pkey under ORDER BY e.id ASC LIMIT.
+		legs = append(legs, fmt.Sprintf(
+			`SELECT id FROM (SELECT e.id FROM events e JOIN projects p ON p.id = e.project_id WHERE e.project_id = %s AND e.type = %s::text AND e.type ~>=~ %s::text AND e.type ~<=~ %s::text AND e.id > %s%s AND p.name <> %s AND %s ORDER BY e.id ASC LIMIT %s) AS leg_%d`,
+			projectArg, typeArg, typeArg, typeArg, afterArg, throughClause, systemArg, auth, limitArg, i+1,
+		))
+	}
+	if db.EventQueryIncludesDepartures(params) {
+		legs = appendPGProjectDepartureIDLeg(ctx, projectArg, afterArg, throughClause, systemArg, legs, &args)
+	}
+	return wrapPGProjectEventIDLegs(legs, limitArg), args
+}
+
+func eventsAfterProjectTypePrefixQuery(ctx context.Context, params db.EventsAfterParams, ranges []db.PrefixRange) (string, []any) {
+	var (
+		legs []string
+		args []any
+	)
+	bind := numberedArg(&args)
+	projectArg := bind(params.ProjectID)
+	afterArg := bind(params.AfterID)
+	systemArg := bind(db.SystemProjectName)
+	limitArg := bind(params.Limit)
+	throughClause := ""
+	if params.ThroughID != 0 {
+		throughClause = " AND e.id <= " + bind(params.ThroughID)
+	}
+	excludeClause := ""
+	if len(ranges) > 0 && len(params.TypeFilter.ExcludePrefixes) > 0 {
+		excludeClause = " AND NOT EXISTS (SELECT 1 FROM unnest(" + bind(params.TypeFilter.ExcludePrefixes) + "::text[]) AS prefix WHERE starts_with(e.type, prefix))"
+	}
+	legIndex := 0
+	addExactLeg := func(eventType string) {
+		legIndex++
+		auth := authorizedEventStreamPredicate(ctx, &args)
+		typeArg := bind(eventType)
+		legs = append(legs, fmt.Sprintf(
+			`SELECT id FROM (SELECT e.id FROM events e JOIN projects p ON p.id = e.project_id WHERE e.project_id = %s AND e.type = %s::text AND e.type ~>=~ %s::text AND e.type ~<=~ %s::text AND e.id > %s%s AND p.name <> %s AND %s ORDER BY e.id ASC LIMIT %s) AS leg_%d`,
+			projectArg, typeArg, typeArg, typeArg, afterArg, throughClause, systemArg, auth, limitArg, legIndex,
+		))
+	}
+
+	addExactLeg(db.ProjectScopeResetEventType)
+	for _, r := range ranges {
+		if r.Lower != db.ProjectScopeResetEventType && params.TypeFilter.Matches(r.Lower) {
+			addExactLeg(r.Lower)
+		}
+		conds := []string{
+			"e.project_id = " + projectArg,
+			"e.type ~>~ " + bind(r.Lower) + "::text",
+		}
+		if r.HasUpper {
+			conds = append(conds, "e.type ~<~ "+bind(r.Upper)+"::text")
+		}
+		if strings.HasPrefix(db.ProjectScopeResetEventType, r.Lower) && r.Lower != db.ProjectScopeResetEventType {
+			conds = append(conds, "e.type <> "+bind(db.ProjectScopeResetEventType))
+		}
+		conds = append(conds, "e.id > "+afterArg, "p.name <> "+systemArg)
+		if throughClause != "" {
+			conds = append(conds, strings.TrimPrefix(throughClause, " AND "))
+		}
+		if excludeClause != "" {
+			conds = append(conds, strings.TrimPrefix(excludeClause, " AND "))
+		}
+		conds = append(conds, authorizedEventStreamPredicate(ctx, &args))
+		legs = append(legs, `SELECT e.id FROM events e JOIN projects p ON p.id = e.project_id WHERE `+strings.Join(conds, " AND "))
+	}
+
+	if db.EventQueryIncludesDepartures(params) {
+		legs = appendPGProjectDepartureIDLeg(ctx, projectArg, afterArg, throughClause, systemArg, legs, &args)
+	}
+
+	return wrapPGProjectEventIDLegs(legs, limitArg), args
+}
+
+func appendPGProjectDepartureIDLeg(
+	ctx context.Context,
+	projectArg, afterArg, throughClause, systemArg string,
+	legs []string,
+	args *[]any,
+) []string {
+	conds := []string{
+		"e.type = 'issue.moved'",
+		"e.payload::jsonb->>'from_project_uid' = (SELECT uid FROM projects WHERE id = " + projectArg + ")",
+		"e.project_id <> " + projectArg,
+		"e.id > " + afterArg,
+		"p.name <> " + systemArg,
+	}
+	if throughClause != "" {
+		conds = append(conds, strings.TrimPrefix(throughClause, " AND "))
+	}
+	conds = append(conds, authorizedEventStreamPredicate(ctx, args))
+	return append(legs, `SELECT e.id FROM events e JOIN projects p ON p.id = e.project_id WHERE `+strings.Join(conds, " AND "))
+}
+
+func wrapPGProjectEventIDLegs(legs []string, limitArg string) string {
+	return `WITH matched(id) AS (` + strings.Join(legs, " UNION ALL ") + `),
+top_ids(id) AS (SELECT id FROM matched ORDER BY id ASC LIMIT ` + limitArg + `)
+SELECT e.id, e.uid, e.origin_instance_uid, e.project_id, p.uid, e.project_name,
+       e.issue_id, e.issue_uid, i.short_id, e.related_issue_id, e.related_issue_uid, ri.short_id,
+       e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.content_hash, e.created_at
+  FROM top_ids t
+  JOIN events e ON e.id = t.id
+  JOIN projects p ON p.id = e.project_id
+  LEFT JOIN issues i ON i.id = e.issue_id OR (e.issue_id IS NULL AND e.issue_uid IS NOT NULL AND i.uid = e.issue_uid)
+  LEFT JOIN issues ri ON ri.id = e.related_issue_id OR (e.related_issue_id IS NULL AND e.related_issue_uid IS NOT NULL AND ri.uid = e.related_issue_uid)
+ ORDER BY e.id ASC`
+}
+
 // projectEventsPredicate matches a project's events and, unless the requested
 // types rule them out, moves out of it. Leaving out the move branch lets
 // PostgreSQL use the project index instead of reading other projects' events.
 func projectEventsPredicate(params db.EventsAfterParams, args *[]any) string {
 	bind := numberedArg(args)
 	own := "e.project_id = " + bind(params.ProjectID)
-	if len(params.Types) > 0 && !slices.Contains(params.Types, "issue.moved") {
+	if !db.EventQueryIncludesDepartures(params) {
 		return own
 	}
 	return "(" + own + ` OR (e.type='issue.moved' AND e.payload::jsonb->>'from_project_uid' =
@@ -283,7 +441,174 @@ func (s *Store) EventsInWindow(ctx context.Context, params db.EventsInWindowPara
 	return filtered, nil
 }
 
-// MaxLocalOriginEventID returns the newest locally-originated project event.
+// DigestInWindow folds events in the inclusive timestamp window into digest
+// totals and per-actor issue summaries without buffering full event payloads.
+func (s *Store) DigestInWindow(ctx context.Context, params db.EventsInWindowParams) (db.DigestResult, error) {
+	if _, restricted := db.AuthorizedProjects(ctx); restricted {
+		return digestInWindowFallback(ctx, s, params)
+	}
+	trackExposed := db.HasExposedIssues(ctx)
+	query, args := digestInWindowQuery(params, trackExposed)
+	rows, err := s.QueryContext(ctx, query, args...)
+	if err != nil {
+		return db.DigestResult{}, mapSQLError(err, nil)
+	}
+	var pendingUIDs map[string]struct{}
+	builder := db.NewDigestBuilder()
+	for rows.Next() {
+		var (
+			row          db.DigestRow
+			issueUID     sql.NullString
+			issueShortID sql.NullString
+			detail       sql.NullString
+		)
+		if trackExposed {
+			var (
+				subjectID  sql.NullInt64
+				relatedID  sql.NullInt64
+				relatedUID sql.NullString
+			)
+			if err := rows.Scan(
+				&row.ProjectID, &row.ProjectName, &issueUID, &issueShortID,
+				&row.Type, &row.Actor, &detail,
+				&subjectID, &relatedID, &relatedUID,
+			); err != nil {
+				_ = rows.Close()
+				return db.DigestResult{}, err
+			}
+			if subjectID.Valid {
+				db.RecordExposedIssue(ctx, subjectID.Int64)
+			}
+			if relatedID.Valid {
+				db.RecordExposedIssue(ctx, relatedID.Int64)
+			} else if relatedUID.Valid && relatedUID.String != "" {
+				if pendingUIDs == nil {
+					pendingUIDs = map[string]struct{}{}
+				}
+				pendingUIDs[relatedUID.String] = struct{}{}
+			}
+		} else {
+			if err := rows.Scan(
+				&row.ProjectID, &row.ProjectName, &issueUID, &issueShortID,
+				&row.Type, &row.Actor, &detail,
+			); err != nil {
+				_ = rows.Close()
+				return db.DigestResult{}, err
+			}
+		}
+		row.IssueUID = issueUID.String
+		row.IssueShortID = issueShortID.String
+		row.Detail = detail.String
+		builder.AddRow(row)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return db.DigestResult{}, mapSQLError(err, nil)
+	}
+	if err := rows.Close(); err != nil {
+		return db.DigestResult{}, mapSQLError(err, nil)
+	}
+	if len(pendingUIDs) > 0 {
+		lookup := eventIssueLookup(ctx, s)
+		for uid := range pendingUIDs {
+			issue, err := lookup.IssueByUID(uid)
+			if errors.Is(err, db.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return db.DigestResult{}, mapSQLError(err, nil)
+			}
+			db.RecordExposedIssue(ctx, issue.ID)
+		}
+	}
+	return builder.Build(), nil
+}
+
+func digestInWindowQuery(params db.EventsInWindowParams, trackExposed bool) (string, []any) {
+	conditions := []string{"e.created_at >= $1", "e.created_at <= $2", "p.name <> $3"}
+	args := []any{params.Since, params.Until, db.SystemProjectName}
+	if params.ProjectID != 0 {
+		args = append(args, params.ProjectID)
+		conditions = append(conditions, fmt.Sprintf("e.project_id = $%d", len(args)))
+	}
+	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
+	if len(params.Actors) > 0 {
+		positions := make([]string, 0, len(params.Actors))
+		for _, actor := range params.Actors {
+			args = append(args, actor)
+			positions = append(positions, fmt.Sprintf("$%d", len(args)))
+		}
+		conditions = append(conditions, "e.actor IN ("+strings.Join(positions, ",")+")")
+	}
+	exposedCols := ""
+	if trackExposed {
+		exposedCols = ", COALESCE(e.issue_id, iu.id), e.related_issue_id, e.related_issue_uid"
+	}
+	query := `SELECT e.project_id, p.name, e.issue_uid, COALESCE(i.short_id, iu.short_id),
+       e.type, e.actor,
+       CASE e.type
+         WHEN 'issue.created' THEN
+           CASE WHEN pj.j IS NOT NULL AND (pj.j ?| ARRAY['labels','owner','links'])
+             THEN jsonb_build_array(pj.j->'labels', pj.j->'owner', pj.j->'links')::text
+           END
+         WHEN 'issue.closed' THEN
+           CASE WHEN jsonb_typeof(pj.j->'reason') = 'string' THEN pj.j->>'reason' END
+         WHEN 'issue.assigned' THEN
+           CASE WHEN jsonb_typeof(pj.j->'owner') = 'string' THEN pj.j->>'owner' END
+         WHEN 'issue.assignment_renewed' THEN
+           CASE WHEN jsonb_typeof(pj.j->'owner') = 'string' THEN pj.j->>'owner' END
+         WHEN 'issue.priority_set' THEN
+           CASE WHEN jsonb_typeof(pj.j->'priority') = 'number' THEN pj.j->>'priority' END
+         WHEN 'issue.labeled' THEN
+           CASE WHEN jsonb_typeof(pj.j->'label') = 'string' THEN pj.j->>'label' END
+         WHEN 'issue.unlabeled' THEN
+           CASE WHEN jsonb_typeof(pj.j->'label') = 'string' THEN pj.j->>'label' END
+         WHEN 'issue.linked' THEN
+           CASE WHEN pj.j IS NOT NULL THEN jsonb_build_array(pj.j->'type', pj.j->'to_short_id')::text END
+         WHEN 'issue.unlinked' THEN
+           CASE WHEN pj.j IS NOT NULL THEN jsonb_build_array(pj.j->'type', pj.j->'to_short_id')::text END
+         WHEN 'issue.links_changed' THEN e.payload
+         ELSE NULL
+       END` + exposedCols + `
+  FROM events e
+  JOIN projects p ON p.id = e.project_id
+  LEFT JOIN issues i ON i.id = e.issue_id
+  LEFT JOIN issues iu ON e.issue_id IS NULL AND e.issue_uid IS NOT NULL AND iu.uid = e.issue_uid
+  LEFT JOIN LATERAL (
+    SELECT e.payload::jsonb AS j
+     WHERE e.type IN (
+       'issue.created', 'issue.closed', 'issue.assigned', 'issue.assignment_renewed',
+       'issue.priority_set', 'issue.labeled', 'issue.unlabeled',
+       'issue.linked', 'issue.unlinked'
+     )
+       AND e.payload IS JSON OBJECT
+  ) pj ON true
+ WHERE ` + strings.Join(conditions, " AND ") + ` ORDER BY e.id ASC`
+	return query, args
+}
+
+func digestInWindowFallback(ctx context.Context, s *Store, params db.EventsInWindowParams) (db.DigestResult, error) {
+	events, err := s.EventsInWindow(ctx, params)
+	if err != nil {
+		return db.DigestResult{}, err
+	}
+	projects, err := s.ListProjectsIncludingArchived(ctx)
+	if err != nil {
+		return db.DigestResult{}, err
+	}
+	names := make(map[int64]string, len(projects))
+	for _, project := range projects {
+		names[project.ID] = project.Name
+	}
+	builder := db.NewDigestBuilder()
+	for _, e := range events {
+		if name, ok := names[e.ProjectID]; ok {
+			e.ProjectName = name
+		}
+		builder.AddEvent(e)
+	}
+	return builder.Build(), nil
+}
 func (s *Store) MaxLocalOriginEventID(ctx context.Context, projectID int64) (int64, error) {
 	var value sql.NullInt64
 	if err := s.QueryRowContext(ctx, `SELECT MAX(id) FROM events

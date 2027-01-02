@@ -281,6 +281,7 @@ var alreadyImplemented = map[string]bool{
 	"EventsAfter":                          true, // events.go
 	"EventsByUIDs":                         true, // events.go
 	"EventsInWindow":                       true, // events.go
+	"DigestInWindow":                       true, // events.go
 	"ExpireTimedClaims":                    true, // claims_core.go
 	"ExpireTimedClaimsForProject":          true, // claims_core.go
 	"ExternalFieldStates":                  true, // external_roots.go

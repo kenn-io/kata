@@ -1,5 +1,5 @@
 ---
-last_edited: 2027-01-01
+last_edited: 2027-01-02
 ---
 
 # Data model and durability
@@ -326,6 +326,12 @@ Schema 79 adds `federation_reset_import_mappings` (and its
 `idx_federation_reset_import_mappings_owner` index) plus
 `federation_bindings.replay_generation` so a spoke preserves external import
 mappings across hub purge resets.
+
+Schema 80 adds `idx_events_project_created` on `(project_id, created_at)` and
+`idx_events_project_type_id` on `(project_id, type, id)` (with
+`text_pattern_ops` on PostgreSQL) so project time-window digests and type-filtered
+event queries seek matching rows instead of scanning the project's full event log.
+
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

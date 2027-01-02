@@ -2609,6 +2609,13 @@ func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []strin
 		typeFilter = " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	payload, order := "e.payload", " ORDER BY id ASC"
+	ownEvents := "events e"
+	if !linksOnly {
+		// Pin idx_events_project so SQLite walks own-project events in rowid
+		// order instead of breaking ties or doing multi-type IN seeks on
+		// idx_events_project_type_id.
+		ownEvents = "events e INDEXED BY idx_events_project"
+	}
 	external := "events e ON e.issue_uid = u.uid"
 	relocation := "events m ON m.uid = json_extract(reset.payload,'$.move_event_uid')"
 	if linksOnly {
@@ -2628,7 +2635,7 @@ WITH target_projects(id) AS MATERIALIZED (
      moved_candidates(uid) AS MATERIALIZED (
        SELECT DISTINCT m.issue_uid
          FROM projects pm
-         CROSS JOIN events m ON m.project_id = pm.id AND m.type = 'issue.moved'
+         CROSS JOIN events m INDEXED BY idx_events_project_moves ON m.project_id = pm.id AND m.type = 'issue.moved'
         WHERE m.issue_uid IS NOT NULL
      ),
      moved_uids(uid) AS MATERIALIZED (
@@ -2659,7 +2666,7 @@ FROM (
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
          e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
     FROM target_projects tp
-    CROSS JOIN events e ON e.project_id = tp.id
+    CROSS JOIN ` + ownEvents + ` ON e.project_id = tp.id
     JOIN projects p ON p.id = e.project_id
    WHERE 1=1` + typeFilter + `
   UNION ALL

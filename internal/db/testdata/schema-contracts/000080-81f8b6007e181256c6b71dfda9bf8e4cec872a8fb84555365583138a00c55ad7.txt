@@ -1,0 +1,1 @@
+Index events by (project_id, created_at) and (project_id, type, id) for project time-window digests and type-filtered event queries.

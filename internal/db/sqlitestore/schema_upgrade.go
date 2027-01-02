@@ -126,6 +126,7 @@ SELECT uid, id FROM (
 		},
 	},
 	{78, 79, []string{"federation_reset_import_mappings"}, []string{"idx_federation_reset_import_mappings_owner"}, nil, []string{`ALTER TABLE federation_bindings ADD COLUMN replay_generation INTEGER NOT NULL DEFAULT 0`}, nil},
+	{79, 80, nil, []string{"idx_events_project_created", "idx_events_project_type_id"}, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

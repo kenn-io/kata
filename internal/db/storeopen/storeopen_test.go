@@ -248,7 +248,7 @@ func TestOpen_Schema70IssueSyncInPlaceUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = raw.ExecContext(ctx, `INSERT INTO legacy_issue_sync_bindings SELECT * FROM issue_sync_bindings`)
 	require.NoError(t, err)
-	_, err = raw.ExecContext(ctx, `DROP TABLE issue_sync_bindings; ALTER TABLE legacy_issue_sync_bindings RENAME TO issue_sync_bindings; CREATE INDEX idx_issue_sync_bindings_due ON issue_sync_bindings(enabled, project_id, interval_seconds); DROP INDEX idx_events_next_claim; DROP INDEX idx_events_issue_status; DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP TABLE event_link_refs; DROP INDEX idx_events_project_events; DROP TABLE federation_reset_import_mappings; ALTER TABLE federation_bindings DROP COLUMN replay_generation; UPDATE meta SET value='70' WHERE key='schema_version'`)
+	_, err = raw.ExecContext(ctx, `DROP TABLE issue_sync_bindings; ALTER TABLE legacy_issue_sync_bindings RENAME TO issue_sync_bindings; CREATE INDEX idx_issue_sync_bindings_due ON issue_sync_bindings(enabled, project_id, interval_seconds); DROP INDEX idx_events_next_claim; DROP INDEX idx_events_issue_status; DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP TABLE event_link_refs; DROP INDEX idx_events_project_events; DROP TABLE federation_reset_import_mappings; ALTER TABLE federation_bindings DROP COLUMN replay_generation; DROP INDEX idx_events_project_created; DROP INDEX idx_events_project_type_id; UPDATE meta SET value='70' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	var legacyDDL, legacyVersion string
 	require.NoError(t, raw.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE name='issue_sync_bindings'`).Scan(&legacyDDL))

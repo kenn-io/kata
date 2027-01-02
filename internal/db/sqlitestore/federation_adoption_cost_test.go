@@ -120,7 +120,9 @@ func TestFederationAdoptionIdentityCheckUsesMoveIndex(t *testing.T) {
 					continue
 				}
 				checked = append(checked, recorder.args[i][0].(int64))
-				require.Contains(t, plan, "SEARCH e USING INDEX idx_events_project_moves ", "plan: %s", plan)
+				usesMoveSeek := strings.Contains(plan, "SEARCH e USING INDEX idx_events_project_moves ") ||
+					strings.Contains(plan, "SEARCH e USING INDEX idx_events_project_type_id (project_id=? AND type=? AND id>?)")
+				require.True(t, usesMoveSeek, "plan: %s", plan)
 			}
 			require.Subset(t, checked, joinedIDs)
 		})

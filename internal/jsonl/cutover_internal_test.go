@@ -348,6 +348,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{76, []string{"idx_events_issue_status"}, nil},
 		{78, []string{"idx_events_project_events"}, []string{"event_link_refs"}},
 		{79, []string{"idx_federation_reset_import_mappings_owner"}, []string{"federation_reset_import_mappings"}},
+		{80, []string{"idx_events_project_created", "idx_events_project_type_id"}, nil},
 	} {
 		if step.to > version {
 			if step.to == 78 {
@@ -377,7 +378,7 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; DROP INDEX idx_events_issue_status; DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP INDEX idx_events_project_events; DROP TABLE event_link_refs`)
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; DROP INDEX idx_events_issue_status; DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP INDEX idx_events_project_events; DROP TABLE event_link_refs; DROP INDEX idx_events_project_created; DROP INDEX idx_events_project_type_id`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
