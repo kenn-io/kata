@@ -198,6 +198,8 @@ SELECT e.uid, e.origin_instance_uid, p.uid, e.issue_uid, e.related_issue_uid,
 	return query, []any{encodeFederationProjectIDArray(projectIDs), encodeFederationUIDArray(uids)}
 }
 
+type scopedLinkEventFetchObserverKey struct{}
+
 func federationScopedLinkEventsByUIDs(ctx context.Context, tx *sql.Tx, projectIDs []int64, uids []string) ([]db.FoldEvent, error) {
 	if len(projectIDs) == 0 || len(uids) == 0 {
 		return nil, nil
@@ -207,7 +209,14 @@ func federationScopedLinkEventsByUIDs(ctx context.Context, tx *sql.Tx, projectID
 	if err != nil {
 		return nil, fmt.Errorf("list scoped federated link events: %w", err)
 	}
-	return scanFederationFoldEventsWithBaseline(rows, false)
+	events, err := scanFederationFoldEventsWithBaseline(rows, false)
+	if err != nil {
+		return nil, err
+	}
+	if observe, _ := ctx.Value(scopedLinkEventFetchObserverKey{}).(func([]string, int)); observe != nil {
+		observe(uids, len(events))
+	}
+	return events, nil
 }
 
 func federationScopedLinkBaselineEventsQuery(projectIDs []int64, uids []string) (string, []any) {

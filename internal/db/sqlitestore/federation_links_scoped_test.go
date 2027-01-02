@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"context"
 	"crypto/ed25519"
 	"fmt"
 	"path/filepath"
@@ -93,7 +94,7 @@ func TestEventLinkRefsTriggersAndUpgrade77To78(t *testing.T) {
 	require.Empty(t, refsFor(d, changedID))
 
 	// Rewind to schema 77 and verify in-place upgrade backfills identical rows.
-	_, err = d.ExecContext(ctx, `DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP TABLE event_link_refs; DROP INDEX idx_events_project_events; UPDATE meta SET value='77' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `DROP TABLE federation_reset_import_mappings; ALTER TABLE federation_bindings DROP COLUMN replay_generation; DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP TABLE event_link_refs; DROP INDEX idx_events_project_events; UPDATE meta SET value='77' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -1007,6 +1008,103 @@ func TestScopedLinkReplayMatchesFullRebuildEdgeCases(t *testing.T) {
 		t.Logf("settled move parent edit + link pages: small(20 children)=%d large(300 children)=%d", smallPages, largePages)
 		require.LessOrEqual(t, largePages, smallPages+150, "editing a previously moved parent alongside an unrelated link change must not replay every child's parent history")
 	})
+}
+
+func TestScopedLinkEventFetchPrefersLinkSubject(t *testing.T) {
+	ctx := t.Context()
+	const existingBlocked = 15
+
+	for _, mode := range []string{"links_changed_with_new_task", "linked_existing_task"} {
+		t.Run(mode, func(t *testing.T) {
+			d, p, busyBlocker := incrementalTestStore(t)
+			for i := range existingBlocked {
+				blocked, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: p.ID,
+					Title:     fmt.Sprintf("blocked-%d", i),
+					Author:    "tester",
+				})
+				require.NoError(t, err)
+				_, _, err = d.CreateLinkAndEvent(ctx,
+					db.CreateLinkParams{FromIssueID: busyBlocker.ID, ToIssueID: blocked.ID, Type: "blocks", Author: "tester"},
+					db.LinkEventParams{
+						EventType: "issue.linked", EventIssueID: busyBlocker.ID,
+						FromUID: busyBlocker.UID, FromShortID: busyBlocker.ShortID,
+						ToUID: blocked.UID, ToShortID: blocked.ShortID, Actor: "tester",
+					})
+				require.NoError(t, err)
+			}
+
+			editBlocker := incrementalRemoteEvent(t, p, busyBlocker.UID, "issue.updated",
+				fmt.Sprintf(`{"uid":%q,"title":"blocker-edited","updated_at":"2026-05-23T12:00:00.000Z"}`, busyBlocker.UID),
+				9_000_000_000_100)
+
+			var (
+				taskUID string
+				batch   []db.RemoteEvent
+			)
+			if mode == "links_changed_with_new_task" {
+				var err error
+				taskUID, err = katauid.New()
+				require.NoError(t, err)
+				taskShort, err := shortid.Derive(taskUID, shortid.MinLength)
+				require.NoError(t, err)
+				createTask := incrementalRemoteEvent(t, p, taskUID, "issue.created",
+					fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"new-task","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z","links":[]}`, taskUID, taskShort),
+					9_000_000_000_101)
+				linkTask := incrementalRemoteEvent(t, p, taskUID, "issue.links_changed",
+					fmt.Sprintf(`{"blocked_by_added_uids":[%q]}`, busyBlocker.UID),
+					9_000_000_000_102)
+				batch = []db.RemoteEvent{editBlocker, createTask, linkTask}
+			} else {
+				existingTask, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: p.ID, Title: "existing-task", Author: "tester",
+				})
+				require.NoError(t, err)
+				taskUID = existingTask.UID
+				linkTask := incrementalRemoteEvent(t, p, taskUID, "issue.linked",
+					fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"blocks"}`, taskUID, busyBlocker.UID, taskUID),
+					9_000_000_000_101)
+				batch = []db.RemoteEvent{editBlocker, linkTask}
+			}
+
+			_, err := d.InsertRemoteEvents(ctx, p.ID, batch)
+			require.NoError(t, err)
+			ref := cloneIncrementalStore(t, d)
+
+			pulled := make([]string, len(batch))
+			for i, ev := range batch {
+				pulled[i] = ev.EventUID
+			}
+
+			var (
+				fetchedEvents int
+				queriedUIDs   []string
+			)
+			obsCtx := context.WithValue(
+				db.WithFederationPulledEventUIDs(ctx, pulled),
+				scopedLinkEventFetchObserverKey{},
+				func(uids []string, fetched int) {
+					queriedUIDs = append(queriedUIDs, uids...)
+					fetchedEvents += fetched
+				},
+			)
+			require.NoError(t, d.MaterializeFederatedEvents(obsCtx, p.ID, pulled))
+			require.NoError(t, ref.MaterializeFederatedProject(db.WithFederationPulledEventUIDs(ctx, pulled), p.ID))
+
+			require.Equal(t, 1, fetchedEvents, "editing busy blocker alongside one blocked task must fetch only the task's link event")
+			require.Equal(t, []string{taskUID}, queriedUIDs)
+			require.Equal(t, federationProjectionRows(t, ref, p.ID), federationProjectionRows(t, d, p.ID))
+
+			task, err := d.IssueByUID(ctx, taskUID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			links, err := d.LinksByIssue(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, links, 1)
+			require.Equal(t, busyBlocker.UID, links[0].FromIssueUID)
+			require.Equal(t, taskUID, links[0].ToIssueUID)
+			require.Equal(t, "blocks", links[0].Type)
+		})
+	}
 }
 
 func TestScopedLinkApplyPageBudgetFlatWithGroupGrowth(t *testing.T) {

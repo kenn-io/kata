@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RemoveProject archives a project: sets projects.deleted_at, hard-deletes
@@ -62,6 +63,9 @@ func (d *Store) removeProject(ctx context.Context, p db.RemoveProjectParams) (db
 		`UPDATE projects SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
 		project.ID); err != nil {
 		return db.Project{}, nil, fmt.Errorf("archive project: %w", err)
+	}
+	if err := feddb.ClearFederationImportMappings(ctx, tx, project.ID); err != nil {
+		return db.Project{}, nil, err
 	}
 	if err := bumpProjectAccess(ctx, tx); err != nil {
 		return db.Project{}, nil, fmt.Errorf("advance project access revision after project archive: %w", err)

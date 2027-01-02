@@ -80,6 +80,13 @@ var FederationFoldEventsScopedQueryForTest = federationFoldEventsQueryScoped
 // query so PostgreSQL plan tests can EXPLAIN it before and after ANALYZE.
 var FederationScopedLinkEventsByUIDsQueryForTest = federationScopedLinkEventsByUIDsQuery
 
+// WithScopedLinkEventFetchObserverForTest attaches an observer invoked with the
+// queried UIDs and fetched event count each time federationScopedLinkEventsByUIDs
+// runs under the returned context.
+func WithScopedLinkEventFetchObserverForTest(ctx context.Context, observe func(uids []string, fetched int)) context.Context {
+	return context.WithValue(ctx, scopedLinkEventFetchObserverKey{}, observe)
+}
+
 // FederationScopedLinkBaselineEventsQueryForTest exposes the scoped link
 // baseline query so PostgreSQL plan tests can EXPLAIN it before and after ANALYZE.
 var FederationScopedLinkBaselineEventsQueryForTest = federationScopedLinkBaselineEventsQuery

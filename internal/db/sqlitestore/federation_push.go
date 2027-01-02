@@ -582,6 +582,7 @@ func (d *Store) resetFederatedProjectIfNoPendingPush(
 	res, err := tx.ExecContext(ctx, `
 		UPDATE federation_bindings
 		   SET replay_horizon_event_id = ?,
+		       replay_generation = replay_generation + 1,
 		       pull_cursor_event_id = ?,
 		       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		 WHERE project_id = ?

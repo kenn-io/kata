@@ -125,6 +125,7 @@ SELECT uid, id FROM (
 ) WHERE typeof(uid) = 'text' AND uid <> ''`,
 		},
 	},
+	{78, 79, []string{"federation_reset_import_mappings"}, []string{"idx_federation_reset_import_mappings_owner"}, nil, []string{`ALTER TABLE federation_bindings ADD COLUMN replay_generation INTEGER NOT NULL DEFAULT 0`}, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

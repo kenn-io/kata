@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/metadata"
 )
@@ -259,7 +260,17 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 	// Schema 50 introduced the table; earlier sources have nothing to export.
 	// Subscriptions travel only in full exports and cutover.
 	if sourceSchemaVersion >= 50 && opts.ProjectID == 0 {
-		return streamExport(enc, KindMCPEventSubscription, mcpevent.ExportMCPEventSubscriptionsSQL(ctx, d.QueryContext, db.ExportFilter{IncludeDeleted: opts.IncludeDeleted}))
+		if err := streamExport(enc, KindMCPEventSubscription, mcpevent.ExportMCPEventSubscriptionsSQL(ctx, d.QueryContext, db.ExportFilter{IncludeDeleted: opts.IncludeDeleted})); err != nil {
+			return err
+		}
+	}
+	// Schema 79 introduced federation_reset_import_mappings; carry saved rows
+	// across full backups and cutovers taken mid-reset so restoring does not
+	// lose external import mappings.
+	if sourceSchemaVersion >= 79 && opts.ProjectID == 0 {
+		if err := streamExport(enc, KindFederationResetImportMapping, feddb.ExportFederationResetImportMappingsSQL(ctx, d.QueryContext, db.ExportFilter{IncludeDeleted: opts.IncludeDeleted})); err != nil {
+			return err
+		}
 	}
 	return nil
 }

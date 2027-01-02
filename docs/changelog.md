@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep Beads and other external import mappings intact when a hub purge resets
+  a shared project (for both `kata federation join` and
+  `kata federation bridge connect`), so running `kata import --source-format beads`
+  again stays idempotent instead of duplicating surviving issues, comments, and
+  links. Schema 77 adds `federation_reset_import_mappings` and
+  `federation_bindings.replay_generation`; PostgreSQL needs
+  `kata storage postgres migrate`, and SQLite upgrades in place.
 - Linking an existing Docbank file now needs access to every project on the
   daemon, because the vault has no access rules of its own. Before, anyone who
   could edit one task could link, and so download, any file in the vault.

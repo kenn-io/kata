@@ -491,6 +491,7 @@ CREATE TABLE federation_bindings (
   updated_at              DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   last_sync_at            DATETIME,
   relay_config TEXT,
+  replay_generation INTEGER NOT NULL DEFAULT 0,
   CHECK (length(hub_project_uid) = 26),
   CHECK (role = 'hub' OR length(trim(hub_url)) > 0),
   CHECK (role = 'hub' OR hub_project_id > 0),
@@ -764,6 +765,29 @@ CREATE TABLE import_mappings (
 CREATE INDEX idx_import_mappings_issue ON import_mappings(issue_id);
 CREATE INDEX idx_import_mappings_comment ON import_mappings(comment_id);
 CREATE INDEX idx_import_mappings_link ON import_mappings(link_id);
+
+CREATE TABLE federation_reset_import_mappings (
+  project_id         INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  owner_project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source             TEXT NOT NULL,
+  external_id        TEXT NOT NULL,
+  object_type        TEXT NOT NULL,
+  issue_uid          TEXT NOT NULL,
+  comment_uid        TEXT,
+  link_from_uid      TEXT,
+  link_to_uid        TEXT,
+  link_type          TEXT,
+  label              TEXT,
+  source_updated_at  TEXT,
+  imported_at        TEXT NOT NULL,
+  observed_status    TEXT,
+  observed_status_at TEXT,
+  pending_event_uid  TEXT,
+  remote_locator     TEXT,
+  source_snapshot    TEXT,
+  PRIMARY KEY (project_id, owner_project_id, source, external_id, object_type)
+);
+CREATE INDEX idx_federation_reset_import_mappings_owner ON federation_reset_import_mappings(owner_project_id);
 
 CREATE TABLE external_root_bindings (
   id                       INTEGER PRIMARY KEY AUTOINCREMENT,

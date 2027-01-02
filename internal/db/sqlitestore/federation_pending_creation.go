@@ -20,14 +20,20 @@ func (d *Store) retainPendingCreationTx(ctx context.Context, tx *sql.Tx, event d
 	if err != nil || len(refs) == 0 {
 		return err
 	}
-	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, event.ProjectID))
-	if errors.Is(err, db.ErrNotFound) {
+	var role string
+	var relayConfig *string
+	err = tx.QueryRowContext(ctx, `SELECT role, relay_config FROM federation_bindings WHERE project_id=?`, event.ProjectID).Scan(&role, &relayConfig)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if binding.Role != db.FederationRoleSpoke || binding.RelayConfig == nil {
+	decodedRelayConfig, err := db.DecodeRelayBindingConfig(relayConfig)
+	if err != nil {
+		return err
+	}
+	if db.FederationRole(role) != db.FederationRoleSpoke || decodedRelayConfig == nil {
 		return nil
 	}
 	for _, ref := range refs {

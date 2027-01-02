@@ -342,14 +342,28 @@ func issueMoveImportMappingCollisions(
 	rows, err := tx.QueryContext(ctx, `
 		SELECT source.source, source.external_id, source.object_type
 		  FROM import_mappings source
-		  JOIN import_mappings target
-		    ON target.project_id = ?
-		   AND target.source = source.source
-		   AND target.external_id = source.external_id
-		   AND target.object_type = source.object_type
-		 WHERE source.issue_id = ? AND source.project_id = ?
+		  JOIN issues source_issue ON source_issue.id = source.issue_id
+		 WHERE source.issue_id = ?
+		   AND source.project_id = ?
+		   AND (
+		     EXISTS (
+		       SELECT 1 FROM import_mappings target
+		        WHERE target.project_id = ?
+		          AND target.source = source.source
+		          AND target.external_id = source.external_id
+		          AND target.object_type = source.object_type
+		     )
+		     OR EXISTS (
+		       SELECT 1 FROM federation_reset_import_mappings target
+		        WHERE target.owner_project_id = ?
+		          AND target.source = source.source
+		          AND target.external_id = source.external_id
+		          AND target.object_type = source.object_type
+		          AND target.issue_uid <> source_issue.uid
+		     )
+		   )
 		 ORDER BY source.source, source.object_type, source.external_id
-		 LIMIT 20`, targetProjectID, issueID, sourceProjectID)
+		 LIMIT 20`, issueID, sourceProjectID, targetProjectID, targetProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("check issue move import mapping collisions: %w", err)
 	}
