@@ -357,6 +357,19 @@ func TestMoveIssue_StorageConflicts_409(t *testing.T) {
 		seed func(*testing.T, *testenv.Env, db.Project, db.Project, db.Issue)
 	}{
 		{
+			name: "federation reset in progress",
+			code: "federation_reset_in_progress",
+			seed: func(t *testing.T, env *testenv.Env, src, _ db.Project, issue db.Issue) {
+				_, err := env.DB.ExecContext(t.Context(), `
+					INSERT INTO federation_reset_import_mappings(
+						project_id, owner_project_id, source, external_id, object_type,
+						issue_uid, imported_at
+					) VALUES($1, $1, 'beads', 'reset-ext-1', 'issue', $2, '2026-12-05T10:00:00Z')`,
+					src.ID, issue.UID)
+				require.NoError(t, err)
+			},
+		},
+		{
 			name: "import mapping collision",
 			code: "issue_move_import_mapping_collision",
 			seed: func(t *testing.T, env *testenv.Env, src, tgt db.Project, issue db.Issue) {

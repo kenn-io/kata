@@ -142,9 +142,7 @@ func PruneClaimRetainedImportMappings(ctx context.Context, tx *sql.Tx, projectID
 	return clearStaleImportPendingEvents(ctx, tx, projectID)
 }
 
-// RequireNoPendingFederationImportMappings refuses overlapping imports while
-// saved mappings are still waiting for a federation reset replay to finish.
-func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
+func hasPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) (bool, error) {
 	var pending bool
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS(
@@ -152,12 +150,30 @@ func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, p
 		    WHERE project_id = $1 OR owner_project_id = $1
 		 )`,
 		projectID).Scan(&pending); err != nil {
-		return fmt.Errorf("check pending federation import mappings: %w", err)
+		return false, fmt.Errorf("check pending federation import mappings: %w", err)
 	}
-	if !pending {
-		return nil
+	return pending, nil
+}
+
+// RequireNoPendingFederationImportMappings refuses overlapping imports while
+// saved mappings are still waiting for a federation reset replay to finish.
+func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	pending, err := hasPendingFederationImportMappings(ctx, tx, projectID)
+	if err != nil || !pending {
+		return err
 	}
 	return fmt.Errorf("%w: project is reloading after a federation reset; wait for sync to finish before importing", db.ErrImportValidation)
+}
+
+// RequireNoPendingFederationImportMappingsForMove refuses moving an issue out
+// of projectID while saved import mappings are still waiting for a federation
+// reset replay to finish.
+func RequireNoPendingFederationImportMappingsForMove(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	pending, err := hasPendingFederationImportMappings(ctx, tx, projectID)
+	if err != nil || !pending {
+		return err
+	}
+	return db.ErrFederatedMoveResetInProgress
 }
 
 // CompleteFederationImportMappings finishes replay for projectID: when no

@@ -292,6 +292,11 @@ var (
 	// ErrFederatedMoveUnsharedHistory identifies local-only history blocking a move.
 	ErrFederatedMoveUnsharedHistory = errors.New("project has retained local events after rejoin")
 
+	// ErrFederatedMoveResetInProgress refuses moving an issue out of a project
+	// while saved import mappings are still waiting for a federation reset
+	// replay to finish.
+	ErrFederatedMoveResetInProgress = errors.New("cannot move issue while its project is reloading after a federation reset; wait for sync to finish before moving")
+
 	// ErrFederationMoveSourceUnauthorized reports missing or invalid source credential proof.
 	ErrFederationMoveSourceUnauthorized = errors.New("federated move source authority missing")
 
