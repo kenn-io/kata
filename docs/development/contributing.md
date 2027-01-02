@@ -128,6 +128,10 @@ make lint
 make nilaway
 ```
 
+A tool in your global mise config that no lockfile covers stops every `mise run`
+here, even if it is installed. Run `mise settings set locked_scopes project` once
+to exempt your own tools.
+
 `make lint` and `make nilaway` build a custom golangci-lint, `custom-gcl`, with
 [fastgcl](https://github.com/kenn-io/fastgcl) and the plugins listed in
 [.custom-gcl.yml](https://github.com/kenn-io/kata/blob/main/.custom-gcl.yml):
