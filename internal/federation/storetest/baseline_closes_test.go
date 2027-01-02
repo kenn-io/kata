@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
@@ -1088,5 +1089,119 @@ func TestAdoptedClosedIssueMovedThenDestinationPurgedKeepsHubCloseEvidence(t *te
 				require.Contains(t, effective.Payload, "abcdef123456")
 			})
 		}
+	}
+}
+
+// Contract: when a spoke closes a task offline after the hub closed it, and the
+// hub then edits the title and purges another task, the baseline names the hub's
+// close. Hub and spoke must report that one close once the offline close arrives,
+// and keep reporting it after another purge.
+func TestHubAndSpokeAgreeOnCloseWhenOfflineClosePrecedesBaseline(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			hub, spoke := nativeStore(t, backend), nativeStore(t, backend)
+			httpHub := nativeHTTP(t, hub)
+
+			project, err := hub.CreateProject(ctx, "example-project")
+			require.NoError(t, err)
+			rootBinding, err := hub.EnableProjectFederation(ctx, project.ID, "admin")
+			require.NoError(t, err)
+			grant, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+				ProjectID:        &project.ID,
+				SpokeInstanceUID: spoke.InstanceUID(),
+				Capabilities:     "pull,push",
+				Actor:            "member",
+			})
+			require.NoError(t, err)
+			replica, err := spoke.CreateProjectWithUID(ctx, "example-replica", project.UID)
+			require.NoError(t, err)
+			_, err = spoke.UpsertFederationBinding(ctx, db.FederationBinding{
+				ProjectID:            replica.ID,
+				Role:                 db.FederationRoleSpoke,
+				HubURL:               httpHub.URL,
+				HubProjectID:         project.ID,
+				HubProjectUID:        project.UID,
+				ReplayHorizonEventID: rootBinding.ReplayHorizonEventID,
+				Enabled:              true,
+				PushEnabled:          true,
+				Actor:                "member",
+			})
+			require.NoError(t, err)
+			cred := config.FederationCredential{HubURL: httpHub.URL, HubProjectID: project.ID, Token: grant.Token}
+			sync := func() {
+				t.Helper()
+				binding, err := spoke.FederationBindingByProject(ctx, replica.ID)
+				require.NoError(t, err)
+				require.NoError(t, federation.SyncFederationOnce(ctx, spoke, binding, cred))
+			}
+			purgeUnrelated := func(title string) {
+				t.Helper()
+				unrelated, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "admin"})
+				require.NoError(t, err)
+				_, err = hub.PurgeIssue(ctx, unrelated.ID, "admin", new("cleanup"))
+				require.NoError(t, err)
+				// The daemon writes the fresh baseline right after a purge.
+				_, _, err = hub.RefreshProjectFederationBaseline(ctx, project.ID, "admin")
+				require.NoError(t, err)
+			}
+
+			task, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Login fails", Author: "alice"})
+			require.NoError(t, err)
+			sync()
+
+			_, hubClose, _, err := hub.CloseIssue(ctx, task.ID, "done", "alice", "Closed on the hub", nil)
+			require.NoError(t, err)
+			replicaTask, err := spoke.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, offlineClose, _, err := spoke.CloseIssue(ctx, replicaTask.ID, "wontfix", "bob", "Closed offline", nil)
+			require.NoError(t, err)
+
+			// Date the title edit explicitly so it always follows the offline close.
+			editUID, err := uid.New()
+			require.NoError(t, err)
+			editorUID, err := uid.New()
+			require.NoError(t, err)
+			titleEdit := db.RemoteEvent{
+				EventUID:          editUID,
+				OriginInstanceUID: editorUID,
+				ProjectUID:        project.UID,
+				ProjectName:       project.Name,
+				IssueUID:          &task.UID,
+				Type:              "issue.updated",
+				Actor:             "alice",
+				Payload:           jsontext.Value(`{"title":"Login fails after reset"}`),
+				HLCPhysicalMS:     offlineClose.HLCPhysicalMS,
+				HLCCounter:        offlineClose.HLCCounter + 1,
+				CreatedAt:         offlineClose.CreatedAt,
+			}
+			titleEdit.ContentHash, err = db.RemoteEventContentHash(titleEdit)
+			require.NoError(t, err)
+			_, err = hub.InsertRemoteEvent(ctx, project.ID, titleEdit)
+			require.NoError(t, err)
+			require.NoError(t, hub.MaterializeFederatedProject(ctx, project.ID))
+
+			purgeUnrelated("First purge trigger")
+			sync()
+			sync()
+
+			requireHubClose := func(stage string) {
+				t.Helper()
+				for label, store := range map[string]db.Storage{"hub": hub, "spoke": spoke} {
+					got, err := store.IssueByUID(ctx, task.UID, db.IncludeDeletedNo)
+					require.NoError(t, err)
+					require.NotNil(t, got.ClosedReason, "%s %s", label, stage)
+					effective, err := httpd.EffectiveIssueCloseEvent(ctx, store, got)
+					require.NoError(t, err)
+					require.NotNil(t, effective, "%s %s", label, stage)
+					assert.Equal(t, "done", *got.ClosedReason, "%s %s", label, stage)
+					assert.Equal(t, hubClose.UID, effective.UID, "%s %s", label, stage)
+				}
+			}
+			requireHubClose("after the first purge")
+			purgeUnrelated("Second purge trigger")
+			sync()
+			requireHubClose("after the second purge")
+		})
 	}
 }
