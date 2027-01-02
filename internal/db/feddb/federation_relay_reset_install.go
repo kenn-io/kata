@@ -122,6 +122,7 @@ type RelaySpokeRestoreLocalBackend interface {
 	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedEvent, upstreamGrant db.FederationEnrollment) error
 	RequeueLocalRelayArtifact(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedArtifact, grants ...db.FederationEnrollment) error
 	RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error
+	DeleteUnacknowledgedRelayOutbox(ctx context.Context, bindingUID string, epoch int64) error
 }
 
 // InstallReset verifies the pinned root and current upstream authority inside
@@ -478,6 +479,15 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 		}
 		if install.retireOldEpoch != install.config.ResetEpoch {
 			if err := localBackend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch); err != nil {
+				return err
+			}
+		} else {
+			if install.retireOldEpoch > 1 {
+				if err := localBackend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch-1); err != nil {
+					return err
+				}
+			}
+			if err := localBackend.DeleteUnacknowledgedRelayOutbox(ctx, install.bindingUID, install.config.ResetEpoch); err != nil {
 				return err
 			}
 		}

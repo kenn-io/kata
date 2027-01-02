@@ -250,6 +250,20 @@ func (b relayResetBackend) RetireLocalRelayOutbox(ctx context.Context, bindingUI
 	return mapSQLError(err, nil)
 }
 
+func (b relayResetBackend) DeleteUnacknowledgedRelayOutbox(ctx context.Context, bindingUID string, epoch int64) error {
+	if _, err := b.tx.ExecContext(ctx,
+		`DELETE FROM federation_relay_outbox WHERE binding_uid=$1 AND reset_epoch=$2 AND acknowledged=0`,
+		bindingUID, epoch,
+	); err != nil {
+		return mapSQLError(err, nil)
+	}
+	_, err := b.tx.ExecContext(ctx,
+		`UPDATE federation_relay_cursors SET emitted_through=acknowledged_through WHERE binding_uid=$1 AND reset_epoch=$2`,
+		bindingUID, epoch,
+	)
+	return mapSQLError(err, nil)
+}
+
 func (b relayResetBackend) RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, preserved feddb.RelayPreservedEvent, upstreamGrant db.FederationEnrollment) error {
 	event := preserved.Event
 	if err := b.InsertRelayResetEvent(ctx, projectID, event); err != nil {

@@ -554,8 +554,13 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 			// PendingRelayDeliveries marks rows emitted before sending, so a failed
 			// first push leaves EventEmitted > 0 without ever activating the hop or
 			// exchanging traffic; treat the epoch as unactivated whenever nothing
-			// has been acknowledged or accepted yet.
-			unactivated = local.EventAcknowledged == 0 && local.EventAccepted == 0 && local.ReceiptAccepted == 0
+			// has been acknowledged, accepted, or staged yet on any stream.
+			unactivated = local.EventAcknowledged == 0 &&
+				local.EventAccepted == 0 &&
+				local.ReceiptAccepted == 0 &&
+				local.ArtifactAcknowledged == 0 &&
+				local.ArtifactAccepted == 0 &&
+				local.ArtifactOffered == 0
 		}
 	}
 	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, epoch, 0)
