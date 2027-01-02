@@ -1,13 +1,11 @@
 package issueapi_test
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -26,21 +24,31 @@ func TestWritesCompleteWhileLongReadsHoldEveryReadConnection(t *testing.T) {
 	require.NoError(t, err)
 	issues := fmt.Sprintf("%s/api/v1/projects/%d/issues", env.URL, project.ID)
 
+	var releases []func() error
+	release := func() {
+		for _, r := range releases {
+			require.NoError(t, r())
+		}
+		releases = nil
+	}
+	defer release()
 	for range 8 {
-		_, release, err := env.DB.BeginExportSnapshot(t.Context())
+		_, r, err := env.DB.BeginExportSnapshot(t.Context())
 		require.NoError(t, err)
-		defer func() { require.NoError(t, release()) }()
+		releases = append(releases, r)
 	}
-	// The setup must leave no connection for reads, or the writes prove nothing.
-	readCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	read, err := http.NewRequestWithContext(readCtx, http.MethodGet, issues, nil)
+	// This read must still be waiting after the writes, or a connection was
+	// free and the writes prove nothing.
+	read, err := http.NewRequestWithContext(t.Context(), http.MethodGet, issues, nil)
 	require.NoError(t, err)
-	resp, err := env.HTTP.Do(read)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	readDone := make(chan error, 1)
+	go func() {
+		resp, err := env.HTTP.Do(read)
+		if err == nil {
+			err = resp.Body.Close()
+		}
+		readDone <- err
+	}()
 
 	post := func(url, body string) {
 		t.Helper()
@@ -56,4 +64,8 @@ func TestWritesCompleteWhileLongReadsHoldEveryReadConnection(t *testing.T) {
 	}
 	post(issues, `{"actor":"tester","title":"Task filed during a long search"}`)
 	post(issues+"/"+issue.ShortID+"/comments", `{"actor":"tester","body":"Progress noted during a long search"}`)
+
+	require.Empty(t, readDone)
+	release()
+	require.NoError(t, <-readDone)
 }
