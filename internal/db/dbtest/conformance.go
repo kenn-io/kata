@@ -333,6 +333,7 @@ var storageScenarios = []Scenario{
 	{name: "search close message ranking", methods: []string{"SearchFTS"}, run: checkCloseMessageRanking},
 	{name: "search close message words", methods: []string{"SearchFTS", "CloseIssue", "MoveIssueProject"}, run: checkCloseMessageWords},
 	{name: "search close messages", methods: []string{"SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchCloseMessages},
+	{name: "search long text", methods: []string{"CreateIssue", "CreateComment", "SearchFTS"}, run: checkSearchLongText},
 	{name: "search status", methods: []string{"SearchFTS", "SearchFTSAny"}, run: checkSearchStatus},
 	{name: "lookalike keeps rewritten body duplicate", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeKeepsRewrittenBodyDuplicate},
 	{name: "lookalike finds equivalent title", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeFindsEquivalentTitle},

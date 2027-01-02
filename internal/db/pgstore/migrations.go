@@ -155,6 +155,9 @@ var federationQuarantineGroupsMigrationSQL string
 //go:embed migrations/000076_event_issue_status_index.up.sql
 var eventIssueStatusIndexMigrationSQL string
 
+//go:embed migrations/000077_search_vector_size.up.sql
+var searchVectorSizeMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -242,6 +245,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 73, ToVersion: 74, Name: "000074_search_fold.up.sql", SQL: searchFoldMigrationSQL},
 	{FromVersion: 74, ToVersion: 75, Name: "000075_federation_quarantine_groups.up.sql", SQL: federationQuarantineGroupsMigrationSQL},
 	{FromVersion: 75, ToVersion: 76, Name: "000076_event_issue_status_index.up.sql", SQL: eventIssueStatusIndexMigrationSQL},
+	{FromVersion: 76, ToVersion: 77, Name: "000077_search_vector_size.up.sql", SQL: searchVectorSizeMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres
