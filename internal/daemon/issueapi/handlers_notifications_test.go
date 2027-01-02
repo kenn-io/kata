@@ -68,6 +68,32 @@ func TestNotifyCommentAndBroadcastWritePath(t *testing.T) {
 	require.Equal(t, before, after)
 }
 
+func TestNotificationRejectsHostDependentTimezone(t *testing.T) {
+	_, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
+	resp, body := daemontest.PostJSON(t, ts, daemontest.IssueURL(pid, id, "notifications"), map[string]any{"actor": "worker", "to": "reader", "message": "inspect", "scheduled_on": "2026-08-20T09:30[EST]"})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+}
+
+func TestNotificationPreservesLegacySchedule(t *testing.T) {
+	for _, tc := range []struct {
+		schedule string
+		status   int
+	}{{"2026-08-20[EST]", http.StatusOK}, {"2026-08-27[EST]", http.StatusBadRequest}} {
+		t.Run(tc.schedule, func(t *testing.T) {
+			h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
+			_, err := h.DB().PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: id, Actor: "worker", Patch: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-08-20[EST]"`)}})
+			require.NoError(t, err)
+			resp, body := daemontest.PostJSON(t, ts, daemontest.IssueURL(pid, id, "notifications"), map[string]any{"actor": "worker", "to": "reader", "message": "follow up", "scheduled_on": tc.schedule})
+			require.Equal(t, tc.status, resp.StatusCode, string(body))
+			issue, err := h.DB().IssueByID(t.Context(), id)
+			require.NoError(t, err)
+			var metadata map[string]jsontext.Value
+			require.NoError(t, json.Unmarshal([]byte(issue.Metadata), &metadata))
+			require.JSONEq(t, `"2026-08-20[EST]"`, string(metadata["scheduled_on"]))
+		})
+	}
+}
+
 func TestNotifyPushSpokeUsesBoundMutationActor(t *testing.T) {
 	checkNotifyPushSpokeUsesBoundMutationActor(t, "request-agent")
 }

@@ -207,6 +207,15 @@ func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
 	_, _, err := d.Run("schedule", "aaa1", "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
 	assert.Equal(t, `"Local" is not an IANA zone; pass --timezone with a name like Europe/Paris`, clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
 	requireNoRecurrenceWrites(t, d)
+
+	legacy := repeatState{issue: repeatIssue(`{"timezone":"Local"}`)}
+	d = newRepeatDaemon(t, legacy, legacy)
+	_, _, err = d.Run("schedule", "aaa1", "2026-11-02", "--repeat", "FREQ=DAILY")
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
+	assert.Contains(t, ce.Message, `issue timezone "Local"`)
+	assert.Contains(t, ce.Message, "--timezone")
+	requireNoRecurrenceWrites(t, d)
 }
 
 func dailyInTokyo() repeatState {

@@ -1846,6 +1846,26 @@ func TestCreateIssue_PriorityLabelRejected(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 }
 
+func TestCreateIssue_LegacyTimezoneRetry(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	md := map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}
+	request := map[string]any{"actor": "tester", "title": "legacy zone", "metadata": map[string]string{"timezone": "EST"}}
+	url := daemontest.ProjectPath(pid) + "/issues"
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, url, request, nil)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), "invalid_metadata_value")
+
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "legacy zone", Author: "tester", Metadata: md,
+		IdempotencyKey: "retry-key", IdempotencyFingerprint: db.Fingerprint("legacy zone", "", nil, nil, nil, nil, md),
+	})
+	require.NoError(t, err)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, url, request, map[string]string{"Idempotency-Key": "retry-key"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), issue.UID)
+}
+
 // TestCreateIssue_InitialSelfLinkIs400 verifies that an initial link whose
 // to_number equals the issue being created (which lands as #1 in a fresh
 // project) surfaces as a 400 validation error, not a 500. The DB layer

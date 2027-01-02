@@ -181,6 +181,9 @@ func registerNotificationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				}
 				patch["scheduled_on"] = encoded
 			}
+			if err := validatePortablePatch(string(current.Metadata), patch); err != nil {
+				return nil, err
+			}
 			return patch, nil
 		})
 		result, err := cfg.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
