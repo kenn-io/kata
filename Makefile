@@ -281,7 +281,7 @@ actions-lock-check-local: gh-actions-lock-install
 actions-lock-check: gh-actions-lock-install
 	gh actions-lock --verify
 
-KENNLINT = GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.86.0
+KENNLINT = GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.88.0
 
 .PHONY: install-scripts lint-install-scripts
 install-scripts:
