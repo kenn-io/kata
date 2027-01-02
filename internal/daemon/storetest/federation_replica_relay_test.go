@@ -34,6 +34,12 @@ func (s *relayReplicaBindingStartedStore) UpsertFederationBinding(ctx context.Co
 	return result, err
 }
 
+func (s *relayReplicaBindingStartedStore) RefreshFederationBinding(ctx context.Context, binding db.FederationBinding, stopPush bool) (db.FederationBinding, error) {
+	result, err := s.Storage.RefreshFederationBinding(ctx, binding, stopPush)
+	s.bindingOnce.Do(func() { close(s.bindingWritten) })
+	return result, err
+}
+
 // Review16807: waiting for one project's transport must not hold the global
 // replica mutex and block unrelated project enrollment.
 func TestEnsureFederationReplicaRelayDrainAllowsOtherProjects(t *testing.T) {
@@ -230,5 +236,26 @@ func TestEnsureFederationReplicaRejectsMalformedRelayBeforeMutation(t *testing.T
 				require.Zero(t, credentials.StoreCalls)
 			})
 		}
+	})
+}
+
+// A bridge always pushes, so a plain join without push must not report that it
+// turned push off.
+func TestEnsureFederationReplicaRefusesPushOffForRelay(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		params := daemontest.RelayReplicaParams(t, store)
+		credentials := daemontest.NewReplicaCredentialStore()
+		_, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		require.NoError(t, err)
+		params.Relay, params.RelayLocalActor = nil, ""
+		params.PushEnabled, params.StopPush = false, true
+		_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		require.ErrorIs(t, err, replica.ErrFederationReplicaBindingConflict)
+		require.ErrorContains(t, err, "push is still on")
+		project, err := store.ProjectByUID(t.Context(), params.HubProjectUID)
+		require.NoError(t, err)
+		binding, err := store.FederationBindingByProject(t.Context(), project.ID)
+		require.NoError(t, err)
+		require.True(t, binding.PushEnabled)
 	})
 }

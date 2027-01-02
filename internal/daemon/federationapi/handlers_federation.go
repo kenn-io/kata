@@ -638,6 +638,12 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err := db.ValidateTokenActor(actor); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
+		stopPush := in.Body.PushEnabled != nil && !*in.Body.PushEnabled
+		if stopPush {
+			if err := checkPushNotConfigured(ctx, cfg, in.Body.ProjectName, in.Body.HubProjectUID); err != nil {
+				return nil, err
+			}
+		}
 		result, err := replica.EnsureFederationReplica(
 			ctx,
 			cfg.DB,
@@ -660,7 +666,8 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 					Actor:         strings.TrimSpace(actor),
 					AllowInsecure: in.Body.AllowInsecure,
 				},
-				PushEnabled:   in.Body.PushEnabled,
+				PushEnabled:   in.Body.PushEnabled != nil && *in.Body.PushEnabled,
+				StopPush:      stopPush,
 				AdoptExisting: in.Body.AdoptExisting,
 				ProjectEventSink: func(event db.Event) {
 					httpd.DeliverProjectMutation(cfg, &event)
@@ -678,11 +685,19 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
 		}
+		var unsent int64
+		if !result.Binding.PushEnabled {
+			if unsent, _, err = federationPendingPushStats(ctx, cfg.DB, result.Binding); err != nil {
+				return nil, httpd.InternalAPIError(err)
+			}
+		}
 		return &api.CreateFederationReplicaResponse{Body: api.CreateFederationReplicaResponseBody{
 			Project:               httpd.DbProjectToOut(result.Project),
 			Binding:               federationBindingToOut(result.Binding),
 			Adopted:               result.Adopted,
 			AdoptionSnapshotCount: result.AdoptionSnapshotCount,
+			PushTurnedOff:         result.PushTurnedOff,
+			UnsentChangeCount:     unsent,
 			MovedIssues:           api.FederationMovedIssuesOut(movedIssues),
 		}}, nil
 	})
@@ -1683,6 +1698,10 @@ func federationProjectStatus(
 	if err != nil {
 		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
+	resetBlocker, err := federationResetBlocker(ctx, store, binding, pendingPush, activeQuarantines)
+	if err != nil {
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
+	}
 	recentViolations, unresolvedViolationCount, err := store.UnresolvedClaimViolationsForProject(ctx, binding.ProjectID, 5)
 	if err != nil {
 		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
@@ -1755,7 +1774,7 @@ func federationProjectStatus(
 		PendingClaimCount:           pendingClaims,
 		ActiveQuarantineCount:       int64(len(activeQuarantines)),
 		ActiveQuarantines:           federationQuarantineSummaries(activeQuarantines),
-		ResetBlocker:                federationResetBlocker(pendingPush, activeQuarantines),
+		ResetBlocker:                resetBlocker,
 		UnresolvedViolationCount:    unresolvedViolationCount,
 		RecentViolationCount:        int64(len(recentViolations)),
 		RecentViolations:            federationViolationSummaries(recentViolations),
@@ -1826,14 +1845,27 @@ func federationQuarantineSummary(q db.FederationQuarantine) api.FederationQuaran
 	}
 }
 
-func federationResetBlocker(pendingPush int64, quarantines []db.FederationQuarantine) string {
+// federationResetBlocker names what would stop a hub reset. While push is off,
+// a reset keeps quarantined and other waiting edits, so only work that it would
+// delete stops it.
+func federationResetBlocker(ctx context.Context, store db.Storage, binding db.FederationBinding, pendingPush int64, quarantines []db.FederationQuarantine) (string, error) {
+	if binding.IsDirectSpoke() && !binding.PushEnabled {
+		if pendingPush == 0 {
+			return "", nil
+		}
+		err := store.CheckHeldFederationReset(ctx, binding.ProjectID)
+		if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
+			return "pending_push", nil
+		}
+		return "", err
+	}
 	if len(quarantines) > 0 {
-		return "quarantine"
+		return "quarantine", nil
 	}
 	if pendingPush > 0 {
-		return "pending_push"
+		return "pending_push", nil
 	}
-	return ""
+	return "", nil
 }
 
 func federationViolationSummaries(violations []db.ClaimViolationSummary) []api.FederationViolationSummary {
@@ -1855,8 +1887,30 @@ func federationViolationSummaries(violations []db.ClaimViolationSummary) []api.F
 	return out
 }
 
+// checkPushNotConfigured refuses to turn push off for a project that
+// config.toml maps to a hub, because the next restart would turn it on again.
+func checkPushNotConfigured(ctx context.Context, cfg httpd.Config, projectName, hubProjectUID string) error {
+	if cfg.FederationConfigManages == nil {
+		return nil
+	}
+	projectName = strings.TrimSpace(projectName)
+	// A join finds an attached project by its UID and ignores the given name.
+	project, err := cfg.DB.ProjectByUID(ctx, hubProjectUID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return httpd.InternalAPIError(err)
+	}
+	for _, name := range []string{projectName, project.Name} {
+		if name != "" && cfg.FederationConfigManages(name) {
+			return api.NewError(http.StatusConflict, "federation_binding_conflict",
+				fmt.Sprintf("join refused: config.toml maps project %q to its hub and decides whether it sends edits", name),
+				`if the [[federation.project]] entry uses a credential provider, set its intent to "read_only" and restart the daemon (leave the hub first if the intent is "migrate"); otherwise remove the entry, restart the daemon, and join again without --push`, nil)
+		}
+	}
+	return nil
+}
+
 func federationPendingPushStats(ctx context.Context, store db.Storage, binding db.FederationBinding) (int64, int64, error) {
-	if binding.Role != db.FederationRoleSpoke || !binding.PushEnabled {
+	if binding.Role != db.FederationRoleSpoke {
 		return 0, 0, nil
 	}
 	return store.PendingFederationPushStats(ctx, binding.ProjectID, store.InstanceUID(), binding.PushCursorEventID)

@@ -14,6 +14,7 @@ export interface CreateFederationReplicaRequestBody {
   hub_project_uid: string
   hub_url: string
   project_name: string
+  /** true sends local edits to the hub. false only receives, and turns push off on a project that is already joined. Omit it to receive only on a first join and to keep the current setting on a later one. */
   push_enabled?: boolean
   replay_horizon_event_id: number
   signing_key_env?: string

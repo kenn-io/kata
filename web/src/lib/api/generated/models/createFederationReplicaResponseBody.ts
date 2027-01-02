@@ -12,5 +12,9 @@ export interface CreateFederationReplicaResponseBody {
   /** Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub. */
   moved_issues?: FederationMovedIssueOut[]
   project: ProjectOut
+  /** This request turned push off. The project was sending local edits before it. */
+  push_turned_off?: boolean
+  /** Local changes the hub has not received, held on this computer while push is off. They are sent once push is on again. */
+  unsent_change_count?: number
   [key: string]: unknown
 }

@@ -38,6 +38,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/testenv"
 	katauid "go.kenn.io/kata/internal/uid"
@@ -2153,7 +2154,83 @@ func TestFederationJoinCLIWarnsWhenPushCapabilityIsNotEnabledLocally(t *testing.
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "joined federation project fedlab")
 	assert.Contains(t, stderr, "warning:")
-	assert.Contains(t, stderr, "push capability is present but local push is disabled")
+	assert.Contains(t, stderr, "push is off for fedlab")
+	assert.NotContains(t, stderr, "unsent changes", "nothing made here waits on a first join")
+}
+
+func TestFederationJoinAgainWithoutPushStopsSending(t *testing.T) {
+	hub := testenv.New(t)
+	spoke := testenv.New(t)
+	ctx := t.Context()
+	hubProject, err := hub.DB.CreateProject(ctx, "fedlab")
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(ctx, hubProject.ID, "tester")
+	require.NoError(t, err)
+	_, err = hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		Token:            "spoke-token",
+		SpokeInstanceUID: spoke.DB.InstanceUID(),
+		ProjectID:        &hubProject.ID,
+		Capabilities:     "pull,push,claim",
+		Actor:            "tester",
+	})
+	require.NoError(t, err)
+	join := func(extra ...string) (string, string) {
+		t.Helper()
+		stdout, stderr, err := realdaemon.RunCmdCapture(t, spoke, append([]string{"federation", "join",
+			"--project", "fedlab", "--hub-url", hub.URL,
+			"--hub-project-id", strconv.FormatInt(hubProject.ID, 10),
+			"--token", "spoke-token", "--actor", "tester"}, extra...)...)
+		require.NoError(t, err, stderr)
+		return stdout, stderr
+	}
+	join("--push")
+	project, err := spoke.DB.ProjectByUID(ctx, hubProject.UID)
+	require.NoError(t, err)
+	pushing, err := spoke.DB.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	credentials := config.DefaultFederationCredentialStore()
+	credential, found, err := credentials.FederationCredential(ctx, project.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	syncOnce := func() {
+		t.Helper()
+		require.NoError(t, federation.SyncFederationOnce(ctx, spoke.DB, pushing, credential, credentials))
+	}
+	private, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "only for me", Author: "tester"})
+	require.NoError(t, err)
+
+	_, stderr := join()
+	assert.Contains(t, stderr, "push was on for fedlab and is now OFF")
+	assert.Contains(t, stderr, "unsent changes: 1")
+	assert.Contains(t, stderr, "Join again with --push to turn it back on")
+	// The sync still holds the binding it read before push turned off.
+	syncOnce()
+	_, err = hub.DB.IssueByUID(ctx, private.UID, db.IncludeDeletedNo)
+	require.ErrorIs(t, err, db.ErrNotFound)
+
+	join("--push")
+	out, _ := join("--agent")
+	assert.Contains(t, out, "push_enabled=false push_turned_off=true unsent_changes=1")
+	join("--push")
+	out, _ = join("--json")
+	var body struct {
+		Binding struct {
+			PushEnabled bool `json:"push_enabled"`
+		} `json:"binding"`
+		PushTurnedOff     bool  `json:"push_turned_off"`
+		UnsentChangeCount int64 `json:"unsent_change_count"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &body))
+	assert.False(t, body.Binding.PushEnabled)
+	assert.True(t, body.PushTurnedOff)
+	assert.Equal(t, int64(1), body.UnsentChangeCount)
+
+	_, stderr = join("--push")
+	assert.Empty(t, stderr)
+	syncOnce()
+	arrived, err := hub.DB.IssueByUID(ctx, private.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, "only for me", arrived.Title)
 }
 
 func TestFederationEnrollmentsListCLIShowsHubEnrollments(t *testing.T) {

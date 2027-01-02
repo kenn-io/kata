@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-27
+last_edited: 2027-01-01
 ---
 
 # HTTP API schema
@@ -597,6 +597,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.161.0` | `POST /api/v1/federation/replicas` with `push_enabled: false` turns push off for a project that is already joined, and the response reports `push_turned_off` and `unsent_change_count`. Leaving the field out keeps the current setting. |
 | `0.160.0` | `DELETE /api/v1/embeddings/local` turns off search by meaning immediately and returns the finished status. Removes `POST /api/v1/embeddings/local/restart` and the `can_restart`, `restart_in_progress`, and `job.turning_off` status fields. |
 | `0.159.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
 | `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
@@ -1614,6 +1615,21 @@ or a revoked replacement enrollment returns `409` with
 for an HTTPS `hub_url`. Supply one or more PEM-encoded X.509 certificates.
 The spoke stores the bundle with the project token and uses it in place
 of system roots for this hub. Invalid bundles fail before the replica is created.
+
+`push_enabled` decides whether the project sends local edits. Before API
+`0.161.0`, a daemon ignored `false` for a project that already pushed.
+
+| `push_enabled` | First join | Project that is already joined |
+| --- | --- | --- |
+| `true` | Push on | Push on |
+| `false` | Push off | Push off |
+| Left out | Push off | No change |
+
+When a request turns push off, the response has `push_turned_off: true`. While
+push is off, `unsent_change_count` is the number of local changes that wait
+for push. `false` returns `409 federation_binding_conflict` for a project that the
+daemon's `config.toml` maps to a hub. See
+[Stop sending edits to the hub](../operations/federation.md#stop-sending-edits-to-the-hub).
 
 `POST /api/v1/federation/replicas/{project_id}/actions/leave` accepts three
 mutually exclusive coordination flags:

@@ -2163,8 +2163,9 @@ By default, `join` uses the enrollment token to fetch hub project metadata, so
 the hub must be reachable and the token must include `pull`. The command
 creates a spoke replica bound to the hub project's UID and replay horizon,
 saves the hub URL, project ID, and token locally, and turns on push only when
-you pass `--push`. `--actor` is required; copy it from the printed join
-command.
+you pass `--push`. Joining again without `--push`
+[turns push off](#stop-sending-edits-to-the-hub). `--actor` is required; copy it
+from the printed join command.
 
 If you automate setup in a script, you can pass metadata explicitly:
 
@@ -2205,8 +2206,68 @@ Enrollment capabilities and local spoke behavior are independent:
 - `--push` on the spoke tells this replica to push local-origin events back to
   the hub.
 
-If a token includes `push` and you join without `--push`, the spoke stays
-pull-only and the CLI prints a warning.
+If you join without `--push`, the project only receives and refuses local edits.
+The CLI prints a warning if the token includes `push`.
+
+### Stop sending edits to the hub
+
+To stop sending, run the same join command again without `--push`. This
+turns push off whatever your reason for joining again. When you only want to
+replace a token, for example, **keep `--push` in the command**, or the
+project stops sending.
+
+After the command reports that push is off, Kata sends no more edits from this
+project. Lease requests still go to the hub:
+
+- If a sync is running, the command waits for it to finish. That sync can still
+  send edits you made before you ran the command.
+- The project becomes read-only on this computer. Creating or changing an issue
+  returns `federated_read_only`. To keep private issues, use a project that is
+  not shared.
+- Edits the hub has not received stay on this computer. The command and
+  `kata federation status` show how many wait. They go to the hub when you join
+  again with `--push`. To keep them off the hub, don't turn push on again.
+  The hub refuses an edit to an issue that it has purged, which
+  [quarantines the push](#quarantine) and holds the edits sent with it.
+- If a new issue, an issue you moved into this project, or scheduled jobs from
+  adopting it never reached the hub, a purge of any issue there stops receiving
+  with `federation reset blocked by pending push`. Otherwise Kata would delete
+  them. Other waiting edits don't stop receiving. `kata federation status` shows
+  `reset blocker: pending_push` before that happens. See
+  [Receive again while a new issue waits](#receive-again-while-a-new-issue-waits).
+
+The output always says what is in effect. The human output warns
+`push was on for <project> and is now OFF`. With `--agent`, read `push_enabled`,
+`push_turned_off`, and `unsent_changes`. With `--json`, read
+`binding.push_enabled`, `push_turned_off`, and `unsent_change_count`; the last two
+are left out when they are false or zero.
+
+Kata keeps push on and says why when:
+
+- An issue you moved out of the project has not reached the hub yet. Let both
+  projects sync, then run the command again. The project that now has the issue
+  must still send edits.
+- The project is connected with `kata federation bridge connect`. A bridge always
+  sends. Use `kata federation bridge disconnect` instead.
+- `config.toml` maps the project to a hub, because the next restart would turn
+  push on again. Remove the `[[federation.project]]` entry and restart the daemon
+  first. If the entry uses a credential provider,
+  [change its intent](#change-replica-intent) instead. With `migrate`, leave the
+  hub first.
+- The project has an active external root binding. Unbind the root first.
+
+#### Receive again while a new issue waits
+
+If you can still push, join again with `--push` and let the project sync.
+
+If you can no longer push, or want to keep the issue to yourself, move it to a
+project that is not shared:
+
+1. [Leave the hub](#leaving-a-federation) with `kata federation leave <project>`.
+2. Move each unsent issue with `kata move <issue> <private-project>`. It
+   [stays private](#issues-moved-while-disconnected), with your edits.
+3. Join again without `--push`, with a new enrollment token from the hub. A token
+   with only `pull` is enough; then also pass `--capabilities pull`.
 
 ### Adopting an existing project
 
@@ -2573,7 +2634,8 @@ acknowledged the comment when it pushes. While a project has retained local
 events, tasks cannot move into or out of it, though moves received from the hub
 still apply.
 
-A read-only rejoin keeps held offline edits local until push is enabled.
+A rejoin without `--push` keeps held offline edits local until push is enabled.
+Its output and `kata federation status` show how many wait.
 
 If you run `join` naming a *different* project while a local project still
 holds the hub project's UID, Kata refuses the join with
@@ -3040,7 +3102,8 @@ active:
 - `kata next --claim` and changes to native recurring jobs are refused, because
   they need the hub to have all of your earlier work. Claiming a named task
   works.
-- The hub can't [reset](#reset-recovery) the project on this spoke.
+- While push is on, the hub can't [reset](#reset-recovery) the project on this
+  spoke.
 
 A move to another shared project can arrive before the hub has the task's earlier
 changes. Then only that task waits in the new project, without a quarantine, and
@@ -3377,7 +3440,8 @@ replace yours, even in fields the hub did not touch. Comments on both sides are
 kept, and a comment on the hub does not count as such a change.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
-events or an active quarantine. Negotiated relays use the full
+events or an active quarantine. A spoke with push off refuses it while an unsent
+[new issue waits](#receive-again-while-a-new-issue-waits). Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
 
 ## Consistency limitations

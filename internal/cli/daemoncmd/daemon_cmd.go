@@ -2219,9 +2219,14 @@ func runDaemonProcess(
 		CronRecorder:                  cronRecorder,
 		FederationConfigHealth:        federationConfigHealth,
 		FederationConfigProjectStatus: federationConfigProjectStatus,
-		FederationSyncRetry:           federationRetries.FederationSyncRetry,
-		IdleAdmission:                 idleAdmission,
-		IdleShutdownHealth:            idleHealth,
+		FederationConfigManages: func(projectName string) bool {
+			return slices.ContainsFunc(dcfg.Federation.Projects, func(mapping config.FederationProjectConfig) bool {
+				return mapping.SpokeProject == projectName
+			})
+		},
+		FederationSyncRetry: federationRetries.FederationSyncRetry,
+		IdleAdmission:       idleAdmission,
+		IdleShutdownHealth:  idleHealth,
 	})
 	defer func() { _ = srv.Close() }()
 	var stopAdmission func()
