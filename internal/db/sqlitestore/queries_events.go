@@ -35,41 +35,7 @@ func (d *Store) MaxEventID(ctx context.Context) (int64, error) {
 // project filter: a link event's related issue may live in another project,
 // and `kata move` rehomes an issue while its historical events stay put.
 func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.Event, error) {
-	conds := []string{"e.id > ?", "p.name <> ?"}
-	args := []any{p.AfterID, db.SystemProjectName}
-	conds = append(conds, authorizedEventStreamPredicate(ctx, &args))
-	if p.ThroughID != 0 {
-		conds = append(conds, "e.id <= ?")
-		args = append(args, p.ThroughID)
-	}
-	conds, args = eventSubjectAndTypeFilters(conds, args, p.IssueUID, p.Types)
-	if p.TypeFilter.Active() {
-		conds = append(conds, p.TypeFilter.Predicate(func(prefixes []string) string {
-			encoded, _ := json.Marshal(prefixes)
-			args = append(args, string(encoded))
-			return "EXISTS (SELECT 1 FROM json_each(?) AS prefix WHERE instr(e.type, prefix.value) = 1)"
-		}))
-	}
-	where := strings.Join(conds, " AND ")
-	var q string
-	if p.ProjectID != 0 {
-		sharedArgs := args
-		q = eventSelect + " WHERE " + where + " AND e.project_id = ?"
-		args = append(args, p.ProjectID)
-		// Keep the moved-from expression searchable through idx_events_moved_from_id.
-		// Read the UID in this snapshot; unary + removes its column affinity so
-		// SQLite can seek the expression index even before ANALYZE.
-		// An inner ORDER BY/LIMIT on this leg can select a rowid walk after ANALYZE.
-		q += " UNION ALL " + eventSelect + " WHERE " + where + `
- AND e.type='issue.moved'
- AND json_extract(e.payload,'$.from_project_uid') = (SELECT +uid FROM projects WHERE id = ?)
- AND e.project_id <> ? ORDER BY 1 LIMIT ?`
-		args = append(args, sharedArgs...)
-		args = append(args, p.ProjectID, p.ProjectID)
-	} else {
-		q = eventSelect + " WHERE " + where + " ORDER BY e.id ASC LIMIT ?"
-	}
-	args = append(args, p.Limit)
+	q, args := eventsAfterQuery(ctx, p)
 	rows, err := d.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("events after: %w", err)
@@ -116,6 +82,55 @@ func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.E
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+func eventsAfterQuery(ctx context.Context, p db.EventsAfterParams) (string, []any) {
+	conds := []string{"e.id > ?", "p.name <> ?"}
+	args := []any{p.AfterID, db.SystemProjectName}
+	conds = append(conds, authorizedEventStreamPredicate(ctx, &args))
+	if p.ThroughID != 0 {
+		conds = append(conds, "e.id <= ?")
+		args = append(args, p.ThroughID)
+	}
+	conds, args = eventSubjectAndTypeFilters(conds, args, p.IssueUID, p.Types)
+	if p.StatusHistory {
+		conds = append(conds, db.StatusHistoryPredicate(func(key string) string {
+			return "json_type(e.payload, '$." + key + "') IS NOT NULL"
+		}))
+	}
+	if p.TypeFilter.Active() {
+		conds = append(conds, p.TypeFilter.Predicate(func(prefixes []string) string {
+			encoded, _ := json.Marshal(prefixes)
+			args = append(args, string(encoded))
+			return "EXISTS (SELECT 1 FROM json_each(?) AS prefix WHERE instr(e.type, prefix.value) = 1)"
+		}))
+	}
+	where := strings.Join(conds, " AND ")
+	selectEvents := eventSelect
+	if p.StatusHistory {
+		// SQLite otherwise prefers idx_events_issue_uid, which reads every event
+		// of the issue.
+		selectEvents = strings.Replace(eventSelect, "FROM events e", "FROM events e INDEXED BY idx_events_issue_status", 1)
+	}
+	var q string
+	if p.ProjectID != 0 {
+		sharedArgs := args
+		q = selectEvents + " WHERE " + where + " AND e.project_id = ?"
+		args = append(args, p.ProjectID)
+		// Keep the moved-from expression searchable through idx_events_moved_from_id.
+		// Read the UID in this snapshot; unary + removes its column affinity so
+		// SQLite can seek the expression index even before ANALYZE.
+		// An inner ORDER BY/LIMIT on this leg can select a rowid walk after ANALYZE.
+		q += " UNION ALL " + selectEvents + " WHERE " + where + `
+ AND e.type='issue.moved'
+ AND json_extract(e.payload,'$.from_project_uid') = (SELECT +uid FROM projects WHERE id = ?)
+ AND e.project_id <> ? ORDER BY 1 LIMIT ?`
+		args = append(args, sharedArgs...)
+		args = append(args, p.ProjectID, p.ProjectID)
+	} else {
+		q = selectEvents + " WHERE " + where + " ORDER BY e.id ASC LIMIT ?"
+	}
+	return q, append(args, p.Limit)
 }
 
 func eventsAfterTx(ctx context.Context, tx *sql.Tx, afterID int64) ([]db.Event, error) {

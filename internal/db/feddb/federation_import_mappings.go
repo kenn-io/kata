@@ -113,6 +113,33 @@ WHERE i.project_id = $1
 			return fmt.Errorf("save cross-project link import mappings: %w", err)
 		}
 	}
+
+	// Also retain already-saved cross-project link mappings from another
+	// project that started resetting first (cascade-deleting the live link row
+	// before projectID began its reset) so whichever project finishes replay
+	// last still restores the mapping.
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO federation_reset_import_mappings(
+	project_id, owner_project_id, source, external_id, object_type,
+	issue_uid, comment_uid, link_from_uid, link_to_uid, link_type, label,
+	source_updated_at, imported_at, observed_status, observed_status_at,
+	pending_event_uid, remote_locator, source_snapshot
+)
+SELECT
+	$1, r.owner_project_id, r.source, r.external_id, r.object_type,
+	r.issue_uid, r.comment_uid, r.link_from_uid, r.link_to_uid, r.link_type, r.label,
+	r.source_updated_at, r.imported_at, r.observed_status, r.observed_status_at,
+	r.pending_event_uid, r.remote_locator, r.source_snapshot
+FROM federation_reset_import_mappings r
+WHERE r.project_id <> $1
+  AND r.object_type = 'link'
+  AND (
+    EXISTS (SELECT 1 FROM issues i WHERE i.project_id = $1 AND i.uid = r.link_from_uid)
+    OR EXISTS (SELECT 1 FROM issues i WHERE i.project_id = $1 AND i.uid = r.link_to_uid)
+  )
+ON CONFLICT(project_id, owner_project_id, source, external_id, object_type) DO NOTHING`, projectID); err != nil {
+		return fmt.Errorf("save peer-reset link import mappings: %w", err)
+	}
 	return nil
 }
 
@@ -140,7 +167,10 @@ func PruneClaimRetainedImportMappings(ctx context.Context, tx *sql.Tx, projectID
 func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	var pending bool
 	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM federation_reset_import_mappings WHERE project_id = $1)`,
+		`SELECT EXISTS(
+		   SELECT 1 FROM federation_reset_import_mappings
+		    WHERE project_id = $1 OR owner_project_id = $1
+		 )`,
 		projectID).Scan(&pending); err != nil {
 		return fmt.Errorf("check pending federation import mappings: %w", err)
 	}

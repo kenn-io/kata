@@ -309,6 +309,15 @@ for board search and task pickers while keeping its `unaccent` full-text search.
 Schema 75 adds the first event to the unique index on active federation
 quarantines, so a direct spoke can hold several refused groups at once.
 
+Schema 76 adds the partial index `idx_events_issue_status` to both backends. It
+covers only the events that can change an issue's status, so showing a closed
+issue doesn't read its other edits.
+
+Schema 77 adds `federation_reset_import_mappings` (and its
+`idx_federation_reset_import_mappings_owner` index) plus
+`federation_bindings.replay_generation` so a spoke preserves external import
+mappings across hub purge resets.
+
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill
@@ -402,7 +411,11 @@ materialization, can starve paced local writes, and the reverse.
 
 - Read-only transactions, export snapshots and autocommit reads use a separate
   read-only pool so queued writers cannot take every connection a reader needs.
-  Each pool opens up to four SQLite connections on demand and retains them for reuse.
+- HTTP requests that change state look things up through a second read-only
+  pool, so slow searches, digests and exports cannot hold up a write.
+- Connections open on demand and are retained for reuse: up to eight for
+  ordinary reads, and up to four each for writes and for the lookups of
+  requests that change state.
 - Queued writers keep their FIFO position until admitted or their context ends;
   the in-process queue has no timer. Callers that need a bounded wait must
   provide a context deadline.

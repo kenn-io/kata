@@ -587,6 +587,12 @@ func runFederationResetCrossProjectLinkMappings(t *testing.T, store db.Storage) 
 		Actor: "alice",
 	})
 	require.NoError(t, err)
+	baseTime := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "a-1", ObjectType: "issue",
+		ProjectID: projA.ID, IssueID: &issueA.ID, SourceUpdatedAt: &baseTime,
+	})
+	require.NoError(t, err)
 	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
 		Source: "beads", ExternalID: "a-1->b-1:blocks", ObjectType: "link",
 		ProjectID: projA.ID, IssueID: &issueA.ID, LinkID: &link.ID,
@@ -615,18 +621,28 @@ func runFederationResetCrossProjectLinkMappings(t *testing.T, store db.Storage) 
 	_, err = store.InsertRemoteEvent(ctx, projA.ID, linkRemote)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, projA.ID))
-	// Replay B before completing A so group link reconciliation recreates A->B
-	// and restores A's saved link mapping before A discards unmatched rows.
-	_, err = store.InsertRemoteEvent(ctx, projB.ID, dbtest.NewRemoteEvent(t, projB, &issueB.UID, evB.Type, evB.Actor, hub, 703, jsontext.Value(evB.Payload)))
-	require.NoError(t, err)
-	require.NoError(t, store.MaterializeFederatedProject(ctx, projB.ID))
 	bA, err := store.FederationBindingByProject(ctx, projA.ID)
 	require.NoError(t, err)
 	bB, err := store.FederationBindingByProject(ctx, projB.ID)
 	require.NoError(t, err)
+	// Complete A BEFORE B replays: B must retain the cross-project link mapping
+	// and keep overlapping imports on A blocked until B finishes rebuilding.
 	require.NoError(t, store.AdvanceFederationPullCursor(
 		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ReplayGeneration: bA.ReplayGeneration, ExpectedCursor: 702}),
 		projA.ID, 702))
+
+	dropLinkBatch := db.ImportBatchParams{
+		ProjectID: projA.ID, Source: "beads", Actor: "importer", SourceOwnsContent: true,
+		Items: []db.ImportItem{
+			{ExternalID: "a-1", Title: "A task", Author: "alice", Status: "open", CreatedAt: baseTime, UpdatedAt: baseTime.Add(time.Minute)},
+		},
+	}
+	_, _, err = store.ImportBatch(ctx, dropLinkBatch)
+	require.ErrorIs(t, err, db.ErrImportValidation, "imports on A must stay blocked while B still holds A's pending link mapping")
+
+	_, err = store.InsertRemoteEvent(ctx, projB.ID, dbtest.NewRemoteEvent(t, projB, &issueB.UID, evB.Type, evB.Actor, hub, 703, jsontext.Value(evB.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, projB.ID))
 	require.NoError(t, store.AdvanceFederationPullCursor(
 		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ReplayGeneration: bB.ReplayGeneration, ExpectedCursor: 704}),
 		projB.ID, 704))
@@ -635,22 +651,64 @@ func runFederationResetCrossProjectLinkMappings(t *testing.T, store db.Storage) 
 	require.NoError(t, err)
 	require.NotNil(t, restoredLinkMapping.LinkID)
 
-	// Resetting ONLY target project B (leaving A untouched) cascades the A->B
-	// link row; replaying B must still preserve and restore A's link mapping.
+	// Reverse simultaneous-reset order: reset B first, then A, and complete B
+	// BEFORE A replays. A must retain and restore its cross-project link mapping.
 	require.NoError(t, store.ResetFederatedProject(ctx, projB.ID, 2, 1))
+	require.NoError(t, store.ResetFederatedProject(ctx, projA.ID, 2, 1))
+	bBRev, err := store.FederationBindingByProject(ctx, projB.ID)
+	require.NoError(t, err)
+	bARev, err := store.FederationBindingByProject(ctx, projA.ID)
+	require.NoError(t, err)
+	_, err = store.InsertRemoteEvent(ctx, projB.ID, dbtest.NewRemoteEvent(t, projB, &issueB.UID, evB.Type, evB.Actor, hub, 705, jsontext.Value(evB.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, projB.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ReplayGeneration: bBRev.ReplayGeneration, ExpectedCursor: 706}),
+		projB.ID, 706))
+	_, err = store.InsertRemoteEvent(ctx, projA.ID, dbtest.NewRemoteEvent(t, projA, &issueA.UID, evA.Type, evA.Actor, hub, 707, jsontext.Value(evA.Payload)))
+	require.NoError(t, err)
+	linkRemote2 := dbtest.NewRemoteEvent(t, projA, &issueA.UID, evLink.Type, evLink.Actor, hub, 708, jsontext.Value(evLink.Payload))
+	linkRemote2.RelatedIssueUID = &issueB.UID
+	linkRemote2.ContentHash, err = db.RemoteEventContentHash(linkRemote2)
+	require.NoError(t, err)
+	_, err = store.InsertRemoteEvent(ctx, projA.ID, linkRemote2)
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, projA.ID))
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ReplayGeneration: bARev.ReplayGeneration, ExpectedCursor: 709}),
+		projA.ID, 709))
+	restoredAfterReverse, err := store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
+	require.NoError(t, err)
+	require.NotNil(t, restoredAfterReverse.LinkID)
+
+	// Resetting ONLY target project B (leaving A untouched) cascades the A->B
+	// link row; overlapping imports on A must be blocked until B finishes, and
+	// replaying B must restore A's link mapping so a later import can prune it.
+	require.NoError(t, store.ResetFederatedProject(ctx, projB.ID, 3, 2))
 	bB2, err := store.FederationBindingByProject(ctx, projB.ID)
 	require.NoError(t, err)
 	_, err = store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
 	require.ErrorIs(t, err, db.ErrNotFound, "target reset cascades the cross-project link row")
+	_, _, err = store.ImportBatch(ctx, dropLinkBatch)
+	require.ErrorIs(t, err, db.ErrImportValidation, "target-project reset must block imports on the link owner project")
 	_, err = store.InsertRemoteEvent(ctx, projB.ID, dbtest.NewRemoteEvent(t, projB, &issueB.UID, evB.Type, evB.Actor, hub, 710, jsontext.Value(evB.Payload)))
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, projB.ID))
 	require.NoError(t, store.AdvanceFederationPullCursor(
-		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 2, ReplayGeneration: bB2.ReplayGeneration, ExpectedCursor: 711}),
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 3, ReplayGeneration: bB2.ReplayGeneration, ExpectedCursor: 711}),
 		projB.ID, 711))
 	restoredAfterTargetReset, err := store.ImportMappingBySource(ctx, projA.ID, "beads", "link", "a-1->b-1:blocks")
 	require.NoError(t, err)
 	require.NotNil(t, restoredAfterTargetReset.LinkID)
+
+	// Once B finishes, a newer Beads import on A omitting the link prunes it.
+	_, _, err = store.ImportBatch(ctx, dropLinkBatch)
+	require.NoError(t, err)
+	replayedA, err := store.IssueByUID(ctx, issueA.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	linksAfterPrune, err := store.LinksByIssue(ctx, replayedA.ID)
+	require.NoError(t, err)
+	require.Empty(t, linksAfterPrune, "restored cross-project link mapping must let a subsequent import prune the dropped link")
 }
 
 func runFederationResetPendingStatusAndRestore(t *testing.T, store db.Storage) {

@@ -246,6 +246,9 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 					if entry[0].String == "table" && entry[1].String == "import_mappings" {
 						entry[3].String = strings.Replace(entry[3].String, ", source_snapshot TEXT,\n", ",\n  source_snapshot       TEXT,\n", 1)
 					}
+					if entry[0].String == "table" && entry[1].String == "federation_bindings" {
+						entry[3].String = strings.Replace(entry[3].String, ", replay_generation INTEGER NOT NULL DEFAULT 0,\n", ",\n  replay_generation INTEGER NOT NULL DEFAULT 0,\n", 1)
+					}
 					entries = append(entries, entry)
 				}
 				require.NoError(t, rows.Err())
@@ -295,6 +298,10 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
+	if version < 77 {
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE federation_bindings DROP COLUMN replay_generation`)
+		require.NoError(t, err)
+	}
 	if version <= 52 {
 		_, err = source.ExecContext(t.Context(), testfix.DropCloseMessageSearchSQL+`ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 		require.NoError(t, err)
@@ -338,6 +345,8 @@ func indexOnlySource(t *testing.T, version int) string {
 		{65, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil},
 		{70, []string{"idx_events_link_history"}, nil},
 		{73, []string{"idx_events_next_claim"}, nil},
+		{76, []string{"idx_events_issue_status"}, nil},
+		{77, []string{"idx_federation_reset_import_mappings_owner"}, []string{"federation_reset_import_mappings"}},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {
@@ -363,13 +372,15 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; UPDATE meta SET value='68' WHERE key='schema_version'`)
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; DROP INDEX idx_events_issue_status`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Upgrade", Author: "tester"})
 	require.NoError(t, err)
 	_, _, _, err = source.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Retired the old formatter", nil)
+	require.NoError(t, err)
+	_, err = source.ExecContext(ctx, `DROP TABLE federation_reset_import_mappings; ALTER TABLE federation_bindings DROP COLUMN replay_generation; UPDATE meta SET value='68' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 

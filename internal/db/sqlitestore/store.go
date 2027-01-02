@@ -41,7 +41,7 @@ var ErrSchemaCutoverRequired = errors.New("schema cutover required")
 // consistent snapshot even if other writers commit mid-export.
 type Store struct {
 	*sql.DB
-	readPool                     *sql.DB
+	readPool                     *readPools
 	path                         string
 	instanceUID                  string
 	replaceTargetMetadata        bool
@@ -137,8 +137,8 @@ func Open(ctx context.Context, path string, opts ...db.OpenOption) (*Store, erro
 		return nil, err
 	}
 	// Writers wait in the driver, after taking a connection. Give WAL readers
-	// their own bounded pool so a full writer queue cannot block them.
-	d.readPool, err = openQueuedSQLite(dsn + "&mode=ro")
+	// their own bounded pools so a full writer queue cannot block them.
+	d.readPool, err = openReadPools(dsn + "&mode=ro")
 	if err != nil {
 		_ = sdb.Close()
 		return nil, fmt.Errorf("open readers for %s: %w", path, err)
@@ -149,7 +149,7 @@ func Open(ctx context.Context, path string, opts ...db.OpenOption) (*Store, erro
 
 // queryDB keeps statements with side effects, including RETURNING and WAL
 // checkpoints, on the writable pool. Bootstrap and single-pool stores use DB.
-func (d *Store) queryDB(query string) *sql.DB {
+func (d *Store) queryDB(query string) readQuerier {
 	if d.readPool != nil && classifyStatement(query) == statementRead {
 		return d.readPool
 	}

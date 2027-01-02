@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2026-12-25
+last_edited: 2027-01-01
 ---
 
 # PostgreSQL operations
@@ -256,7 +256,7 @@ before starting the matching binary. See the
 for locking, grants, SQLite upgrade, and rollback details.
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, and 73 add no new tables,
+before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, 73, 75, and 76 add no new tables,
 sequences, or functions.
 
 Schema 72 adds four optional comment vector tables and a sequence. Apply the
@@ -270,11 +270,14 @@ the `comments` table. Plan for an offline migration. If the database uses
 another encoding, [convert it to UTF-8](#convert-a-database-to-utf-8) instead of
 running `migrate`. See
 [schema 74 migration requirements](../development/postgres-migrations.md#schema-74-search-folding).
+Schema 76 adds the partial index `idx_events_issue_status` for reading closed
+issues; see the
+[schema 76 migration requirements](../development/postgres-migrations.md#schema-76-issue-status-history-index).
 
-Schema 76 adds `federation_reset_import_mappings` so external import mappings
+Schema 77 adds `federation_reset_import_mappings` so external import mappings
 survive federation resets. Apply the runtime grants below if default privileges
 did not cover the new table. See
-[schema 76 migration requirements](../development/postgres-migrations.md#schema-76-federation-reset-import-mappings).
+[schema 77 migration requirements](../development/postgres-migrations.md#schema-77-federation-reset-import-mappings).
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
@@ -591,6 +594,24 @@ A `pg_dump --schema=kata` archive does not include database roles or the
 install both extensions and recreate the roles, then reapply the grants above.
 For the portable JSONL workflow, see [Backup and restore](backup-restore.md).
 
+## NUL characters in an export
+
+Older Kata versions saved a NUL character (U+0000) on SQLite. PostgreSQL can't
+store it, so `kata import` stops and names the first record that holds it.
+Editing the text in the source doesn't help, because its history keeps the old
+text.
+
+You can repair a comment or description in a project that isn't joined to a hub,
+or on the hub itself: run `kata purge` on the named task in the source, then
+export again. A purge removes the task and can't be undone.
+
+Keep the data on SQLite in all other cases:
+
+- The project is joined to a hub, because a joined computer can't purge.
+- The task's title or author holds the character, because the purge record keeps
+  both.
+- Something that isn't a task holds it, such as project metadata.
+
 ## Common failures
 
 | Error | Meaning | Operator action |
@@ -601,6 +622,7 @@ For the portable JSONL workflow, see [Backup and restore](backup-restore.md).
 | `schema_version ... does not match` | Validation found an older or newer schema. | Run the correct new migrator for an older schema; use a matching newer binary for a newer schema. |
 | `runtime role lacks ... privilege` | The serving credential is missing a required schema, table, sequence, or adoption-function grant. | Re-run the runtime-role grants from [Prepare the schema](#prepare-the-schema), then retry `status`. |
 | `Kata needs a UTF8 database` | The database uses another encoding, such as `LATIN1`. The refused upgrade changed nothing. | [Convert the database to UTF-8](#convert-a-database-to-utf-8). |
+| `contains a NUL character (U+0000)` during `kata import` | The export holds a character that PostgreSQL can't store. The import changed nothing. | See [NUL characters in an export](#nul-characters-in-an-export). |
 | `permission denied` during `migrate` | The schema-owner role lacks database, schema, extension, or object ownership. | Repair ownership/privileges as an administrator, then retry. |
 | `permission denied` during daemon startup or use | Runtime grants are incomplete. | Reapply the schema, table, sequence, and default grants. |
 

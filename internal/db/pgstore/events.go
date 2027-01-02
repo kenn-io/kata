@@ -65,6 +65,11 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))
 	}
 	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
+	if params.StatusHistory {
+		conditions = append(conditions, db.StatusHistoryPredicate(func(key string) string {
+			return "e.payload::jsonb -> '" + key + "' IS NOT NULL"
+		}))
+	}
 	if params.TypeFilter.Active() {
 		bind := numberedArg(&args)
 		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
@@ -503,7 +508,7 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 	if err != nil {
 		return db.Event{}, err
 	}
-	if input.Type != db.ProjectScopeResetEventType {
+	if input.Type != db.ProjectScopeResetEventType && (!input.SkipRelay || input.Type != "issue.close_history") {
 		if input.ContentHash == "" {
 			if err := s.recordNativeRootAttributionTx(ctx, tx, event); err != nil {
 				return db.Event{}, err

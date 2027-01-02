@@ -32,8 +32,12 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // with the version that the migration under test will read.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
-	if n, err := strconv.Atoi(version); err != nil || n < 76 {
+	if n, err := strconv.Atoi(version); err != nil || n < 77 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS %[1]s.federation_reset_import_mappings; ALTER TABLE IF EXISTS %[1]s.federation_bindings DROP COLUMN IF EXISTS replay_generation`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 76 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_events_issue_status`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)
 	}
 	if n, err := strconv.Atoi(version); err != nil || n < 75 {

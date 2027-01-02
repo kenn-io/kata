@@ -185,7 +185,8 @@ Unknown routes deny scoped callers.
 | --- | --- |
 | Show/list/search/ready/next and bounded issue graphs | Restrict to accessible issues before counts, ordering, pagination, snippets, or candidate expansion. |
 | Project catalog and lookup | Return only `P`, with the identity fields needed by CLI/MCP: ID, UID, name, revision, and active status. Return empty metadata and zero creation timestamps in required response fields; redact aliases, host paths, integration state, and project-wide aggregates. |
-| Issue fields, comments, labels, metadata, priority, assignment, claim/unassign | Permit existing ordinary operations on accessible targets with existing validation and actor rules. Label discovery contains only labels on accessible issues. |
+| Issue fields, comments, labels, metadata, priority, assignment, claim/unassign | Permit existing ordinary operations on accessible targets with existing validation and actor rules. Label discovery contains only labels on accessible issues. Non-null `attachment.*` metadata writes are denied (`403 scoped_operation_forbidden`); setting an `attachment.*` key to `null` to unlink an attachment stays permitted. |
+| Attachments | Permit uploading new attachments to accessible issues, downloading existing attachments on accessible issues, and unlinking attachments (`attachment.*` set to `null`). Linking existing Docbank files (`POST .../attachments/links`) is denied (`403 scoped_operation_forbidden`) so a scoped token cannot read files from unrelated issues or elsewhere in the shared vault. |
 | Issue creation | Require an accessible parent and create the child plus parent link in one transaction. |
 | Close and reopen | Permit normal evidenced transitions; every referenced issue must be accessible. Preserve all real blocker, child, revision, and completion checks. |
 | Related and dependency links | Permit ordinary changes only when both endpoints are accessible. No change may modify an inaccessible peer. |

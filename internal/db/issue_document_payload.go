@@ -41,6 +41,7 @@ type IssueDocumentPayload struct {
 	Source                 string                 `json:"source,omitempty"`
 	ExternalID             string                 `json:"external_id,omitempty"`
 	ImportMappings         []AdoptionMapping      `json:"import_mappings,omitempty"`
+	EffectiveCloseUID      string                 `json:"effective_close_uid,omitempty"`
 }
 
 // IssueDocumentLink is one link in an IssueDocumentPayload.
@@ -67,6 +68,32 @@ func AdoptionSnapshotPayload(payload string, mappings []AdoptionMapping) (string
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		return "", fmt.Errorf("encode adoption snapshot: %w", err)
+	}
+	return string(encoded), nil
+}
+
+// BaselineNoEffectiveClose is written into EffectiveCloseUID on a hub baseline
+// issue.snapshot when a closed issue currently has no effective close event,
+// distinguishing an explicit absence of close attribution from legacy or
+// adoption snapshots that omit the field and rely on closed_at matching.
+const BaselineNoEffectiveClose = "none"
+
+// WithBaselineEffectiveClose attaches the selected effective close event UID
+// (or BaselineNoEffectiveClose when none applies) to a baseline issue.snapshot
+// payload so spokes restore close provenance even when a same-status update
+// shifted closed_at and never resurrect stale closes across repeated purges.
+func WithBaselineEffectiveClose(payload, closeUID string) (string, error) {
+	if closeUID == "" {
+		return payload, nil
+	}
+	var document IssueDocumentPayload
+	if err := json.Unmarshal([]byte(payload), &document); err != nil {
+		return "", fmt.Errorf("decode baseline snapshot: %w", err)
+	}
+	document.EffectiveCloseUID = closeUID
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return "", fmt.Errorf("encode baseline snapshot: %w", err)
 	}
 	return string(encoded), nil
 }

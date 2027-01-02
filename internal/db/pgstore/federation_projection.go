@@ -281,6 +281,16 @@ func (s *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, err
 	}
+	var (
+		baselineCloses        []db.AdoptionClose
+		effectiveCloseByIssue map[string]string
+	)
+	if !feddb.RelayStateCapture(ctx) {
+		baselineCloses, effectiveCloseByIssue, err = db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, true)
+		if err != nil {
+			return db.Event{}, err
+		}
+	}
 	for _, issue := range issues {
 		issueClock := issueClocks[issue.UID]
 		if feddb.RelayStateCapture(ctx) {
@@ -292,11 +302,32 @@ func (s *Store) insertFederationBaselineEventsTx(
 		if err != nil {
 			return db.Event{}, err
 		}
+		if !feddb.RelayStateCapture(ctx) && issue.Status == "closed" {
+			if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+				if snapshot, err = db.WithBaselineEffectiveClose(snapshot, closeUID); err != nil {
+					return db.Event{}, err
+				}
+			}
+		}
 		issueUID := issue.UID
 		if _, err := s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			IssueID: &issue.ID, IssueUID: &issueUID, Type: "issue.snapshot",
 			Actor: actor, Payload: snapshot, HLC: &issueClock, CreatedAt: createdAt,
+		}); err != nil {
+			return db.Event{}, err
+		}
+	}
+	for _, closeEvent := range baselineCloses {
+		payload, err := closeEvent.HistoryPayload()
+		if err != nil {
+			return db.Event{}, err
+		}
+		if _, err := s.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+			IssueID: &closeEvent.IssueID, IssueUID: &closeEvent.IssueUID,
+			Type: "issue.close_history", Actor: actor, Payload: payload,
+			HLC: &boundary, CreatedAt: createdAt, SkipRelay: true,
 		}); err != nil {
 			return db.Event{}, err
 		}

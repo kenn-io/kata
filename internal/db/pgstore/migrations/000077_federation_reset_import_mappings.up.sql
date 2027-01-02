@@ -19,5 +19,6 @@ CREATE TABLE federation_reset_import_mappings (
   source_snapshot    TEXT,
   PRIMARY KEY (project_id, owner_project_id, source, external_id, object_type)
 );
+CREATE INDEX idx_federation_reset_import_mappings_owner ON federation_reset_import_mappings(owner_project_id);
 
 ALTER TABLE federation_bindings ADD COLUMN replay_generation BIGINT NOT NULL DEFAULT 0;

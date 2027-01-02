@@ -241,6 +241,7 @@ CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NU
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
+CREATE INDEX idx_events_issue_status ON events(issue_uid, id) WHERE type IN ('issue.created','issue.snapshot','issue.restated','issue.closed','issue.reopened','issue.moved') OR (type = 'issue.updated' AND (json_type(payload, '$.status') IS NOT NULL OR json_type(payload, '$.closed_at') IS NOT NULL));
 CREATE INDEX idx_events_moved_from ON events(json_extract(payload, '$.from_project_uid'), json_extract(payload, '$.from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events(json_extract(payload, '$.from_project_uid'), id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
@@ -671,6 +672,7 @@ CREATE TABLE federation_reset_import_mappings (
   source_snapshot    TEXT,
   PRIMARY KEY (project_id, owner_project_id, source, external_id, object_type)
 );
+CREATE INDEX idx_federation_reset_import_mappings_owner ON federation_reset_import_mappings(owner_project_id);
 
 CREATE TABLE external_root_bindings (
   id                       INTEGER PRIMARY KEY AUTOINCREMENT,

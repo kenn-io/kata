@@ -141,14 +141,17 @@ func docbankHealth(client *docbank.Client) (*api.DocbankConfigHealth, *api.Docba
 	state := "unconfigured"
 	var checked bool
 	var err error
+	var localHome string
 	if client != nil {
 		checked, err = client.CheckKey()
 		state = "local"
 		if checked {
 			state = "remote"
+		} else if home, ok := client.LocalHome(); ok {
+			localHome = home
 		}
 	}
-	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state}
+	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state, LocalHome: localHome}
 	if !checked {
 		return cfg, nil
 	}

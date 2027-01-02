@@ -10,9 +10,9 @@ import (
 	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
-// Upgrading schema 75 to 76 adds federation_reset_import_mappings so a spoke
+// Upgrading schema 76 to 77 adds federation_reset_import_mappings so a spoke
 // preserves import mappings across federation project resets.
-func TestFederationResetImportMappingsMigrationUpgradesVersion75(t *testing.T) {
+func TestFederationResetImportMappingsMigrationUpgradesVersion76(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -41,9 +41,9 @@ func TestFederationResetImportMappingsMigrationUpgradesVersion75(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	stampSchemaVersion(ctx, t, admin, config.Schema, "75")
+	stampSchemaVersion(ctx, t, admin, config.Schema, "76")
 
-	// Opening applies migration 76 and validates the canonical schema manifest.
+	// Opening applies migration 77 and validates the canonical schema manifest.
 	store, err = pgstore.OpenWithConfig(ctx, dsn, config)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })

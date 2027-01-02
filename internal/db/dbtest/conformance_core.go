@@ -269,6 +269,10 @@ func checkProjects(t *testing.T, store db.Storage) error {
 	assert.Equal(t, alpha, byUIDTx)
 	_, err = store.ProjectByUIDTx(ctx, tx, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	assert.ErrorIs(t, err, db.ErrNotFound)
+	listedTx, err := store.ListProjectsIncludingArchivedTx(ctx, tx)
+	require.NoError(t, err)
+	require.Len(t, listedTx, 2)
+	assert.Equal(t, []string{alpha.UID, beta.UID}, []string{listedTx[0].UID, listedTx[1].UID})
 	require.NoError(t, tx.Rollback())
 
 	renamed, renamedEvent, changed, err := store.RenameProjectAndEvent(ctx, beta.ID, "renamed-project", "user-a")
