@@ -1,4 +1,5 @@
 import { applicationRoutePath } from './applicationBase'
+import { parseCronRoute, writeCronRoute, type CronRouteState } from './cron/route'
 
 export const systemViews = [
   'inbox',
@@ -11,7 +12,7 @@ export const systemViews = [
 ] as const
 
 export type SystemView = (typeof systemViews)[number]
-export type DaemonView = 'settings'
+export type DaemonView = 'settings' | 'cron'
 export type SettingsSection = 'appearance' | 'backups' | 'attachments' | 'search' | 'access'
 export type SettingsSectionID = SettingsSection
 
@@ -32,6 +33,8 @@ export type KataRoute =
       kind: 'kata'
       view?: SystemView | DaemonView
       section?: SettingsSection
+      /** The Cron page's tab and filters, on `view=cron`. */
+      cron?: CronRouteState
       projectUID?: string
       issueUID?: string
       link?: { scope?: string; issue: string }
@@ -62,6 +65,15 @@ export function parseRoute(url: URL, routePath = applicationRoutePath()): KataRo
         : isSettingsSection(section)
           ? { section }
           : {}),
+      graph: false,
+      filters: { status: [], owner: [], label: [], relationship: [] },
+    }
+  }
+  if (view === 'cron') {
+    return {
+      kind: 'kata',
+      view: 'cron',
+      cron: parseCronRoute(url.searchParams),
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     }
@@ -117,6 +129,7 @@ export function serializeRoute(route: KataRoute, routePath = applicationRoutePat
   const query = new URLSearchParams()
   if (route.view) query.set('view', route.view)
   if (route.view === 'settings' && route.section) query.set('section', route.section)
+  if (route.view === 'cron' && route.cron) writeCronRoute(query, route.cron)
   const scope = route.link ? route.link.scope : route.projectUID
   const issue = route.link ? route.link.issue : route.issueUID
   if (scope) query.set('scope', scope)
@@ -176,7 +189,7 @@ export function validUID(value: string): boolean {
 
 export function screenNameForRoute(route: KataRoute): string | undefined {
   if (route.kind === 'route-error') return undefined
-  if (route.view === 'settings') return route.view
+  if (route.view === 'settings' || route.view === 'cron') return route.view
   if (route.issueUID) return route.graph ? 'graph' : 'issue'
   if (route.board) return 'board'
   if (route.view) return route.view === 'all-open' ? 'issues' : route.view

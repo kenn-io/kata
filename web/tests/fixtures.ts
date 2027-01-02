@@ -59,6 +59,8 @@ export interface KataFixture {
   restart(): Promise<void>
   restartReadonly(): Promise<void>
   restartIdentity(enabled?: boolean): Promise<void>
+  /** Records a failing job and a job that never ran in example-project, then pauses its cron. */
+  seedCron(): Promise<void>
   prepareSyncDiagnostic(name?: string): Promise<void>
   recordSyncDiagnosticError(): void
   clearSyncDiagnosticError(): void
@@ -254,6 +256,72 @@ listen = "127.0.0.1:${port}"
       } finally {
         database.close()
       }
+    },
+    async seedCron() {
+      const write = async (name: string, body: unknown): Promise<string> => {
+        const path = join(root, name)
+        await writeFile(path, JSON.stringify(body))
+        return path
+      }
+      const definition = (title: string) => ({
+        version: 1,
+        kind: 'job',
+        enabled: true,
+        trigger: { kind: 'cron', cron: '0 9 * * *', timezone: 'UTC' },
+        action: { kind: 'execute', prompt: 'Check the example project.' },
+        issue: { kind: 'per-run', title },
+        overlap: 'forbid',
+        catchup: 'latest',
+        checkout_key: 'example-project',
+        options: { adapter: 'example-adapter' },
+      })
+      const createJob = async (name: string) => {
+        const file = await write('cron-job.json', { name, definition: definition(name) })
+        const out = run(
+          binary,
+          ['cron', 'job', 'create', '--file', file, '--json'],
+          workspace,
+          environment,
+        )
+        const { job } = JSON.parse(out) as { job: { uid: string; definition_event_uid: string } }
+        return job
+      }
+      const failing = await createJob('Nightly check')
+      await createJob('Weekly digest')
+      const observation = await write('cron-observation.json', {
+        job_uid: failing.uid,
+        definition_event_uid: failing.definition_event_uid,
+        occurrence_key: 'daily:2026-12-18',
+        executor_label: 'example-runner',
+        status: 'failed',
+        started_at: '2026-12-18T09:00:00Z',
+        ended_at: '2026-12-18T09:01:00Z',
+        summary: {
+          version: 1,
+          message: 'reason: check_failed\nThe example check exited with status 2.',
+        },
+        expected_revision: 0,
+      })
+      run(
+        binary,
+        [
+          'cron',
+          'run',
+          'observe',
+          '01J00000000000000000000R01',
+          '--json-input',
+          observation,
+          '--json',
+        ],
+        workspace,
+        environment,
+      )
+      run(
+        binary,
+        ['cron', 'pause', '--reason', 'example maintenance', '--json'],
+        workspace,
+        environment,
+      )
     },
     async prepareSyncDiagnostic(name = `spoke \\"project"’s'\\`) {
       run(binary, ['projects', 'rename', 'example-project', name], workspace, environment)

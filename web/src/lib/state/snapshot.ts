@@ -325,7 +325,7 @@ export function snapshotIntentForRoute(
   timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
   options: { closedLimit?: number; logbookLimit?: number | 'all' } = {},
 ): UISnapshotIntent {
-  if (route.view === 'settings') {
+  if (route.view === 'settings' || route.view === 'cron') {
     return {
       view: 'all-open',
       statuses: [],

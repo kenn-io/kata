@@ -2,6 +2,7 @@
   import AlarmClockIcon from '@lucide/svelte/icons/alarm-clock'
   import BellRingIcon from '@lucide/svelte/icons/bell-ring'
   import BookCheckIcon from '@lucide/svelte/icons/book-check'
+  import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock'
   import FolderGit2Icon from '@lucide/svelte/icons/folder-git-2'
   import InboxIcon from '@lucide/svelte/icons/inbox'
   import ListTodoIcon from '@lucide/svelte/icons/list-todo'
@@ -34,11 +35,14 @@
     createDraft?: string
     draftFenceGeneration?: number | undefined
     settingsActive?: boolean | undefined
+    cronActive?: boolean | undefined
     header?: Snippet | undefined
     onOpenView: (name: KataTaskViewName) => void | Promise<void>
     onOpenProject: (projectUID: string) => void | Promise<void>
     onCreateProject: (name: string) => Promise<KataTaskMutationResponse>
     onOpenSettings?: (() => void | Promise<void>) | undefined
+    /** Opens the Cron page; the entry is hidden when undefined. */
+    onOpenCron?: (() => void) | undefined
     /** Opens Add repository; the row is hidden when undefined. */
     onAddRepository?: (() => void) | undefined
   }
@@ -53,11 +57,13 @@
     createDraft = $bindable(''),
     draftFenceGeneration = 0,
     settingsActive = false,
+    cronActive = false,
     header,
     onOpenView,
     onOpenProject,
     onCreateProject,
     onOpenSettings = () => {},
+    onOpenCron = undefined,
     onAddRepository = undefined,
   }: Props = $props()
 
@@ -216,6 +222,7 @@
           type="button"
           class:group-start={view.name === 'all'}
           class:active={!settingsActive &&
+            !cronActive &&
             currentView.name === view.name &&
             (view.name !== 'all' || searchFilters.scope.kind === 'all')}
           aria-label={count !== undefined ? `${view.label} ${count}` : view.label}
@@ -230,6 +237,12 @@
           {/if}
         </button>
       {/each}
+      {#if onOpenCron}
+        <button type="button" class:active={cronActive} onclick={() => onOpenCron()}>
+          <span class="nav-icon"><CalendarClockIcon size={16} /></span>
+          <span class="nav-label">Cron</span>
+        </button>
+      {/if}
     </nav>
 
     {#each areas as area (area.name)}

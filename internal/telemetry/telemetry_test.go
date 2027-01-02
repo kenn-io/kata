@@ -232,11 +232,13 @@ func TestOutcomesProperties(t *testing.T) {
 	}
 }
 
-func TestScreenViewedKeepsBoardScreen(t *testing.T) {
+func TestScreenViewedKeepsWebScreens(t *testing.T) {
 	reporter, err := NewReporter(Options{DistinctID: "anonymous-instance-id"})
 	require.NoError(t, err)
 
-	props, err := reporter.SanitizeProperties("screen_viewed", map[string]any{"screen": "board", "surface": "web"})
-	require.NoError(t, err)
-	assert.Equal(t, "board", props["screen"])
+	for _, screen := range []string{"board", "cron"} {
+		props, err := reporter.SanitizeProperties("screen_viewed", map[string]any{"screen": screen, "surface": "web"})
+		require.NoError(t, err)
+		assert.Equal(t, screen, props["screen"])
+	}
 }
