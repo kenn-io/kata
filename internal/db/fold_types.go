@@ -85,7 +85,7 @@ type FoldIssue struct {
 	// baselineCloseUID carries the close attribution mode for restoreImportedCloses:
 	// "" matches imported closes by closed_at (legacy/adoption snapshots),
 	// BaselineNoEffectiveClose ("none") suppresses imported-close matching,
-	// and any other non-empty value pins that exact historical close UID.
+	// and any other non-empty value pins that exact close UID, live or imported.
 	baselineCloseUID string `json:"-"`
 }
 
