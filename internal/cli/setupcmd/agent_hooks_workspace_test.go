@@ -69,14 +69,28 @@ func TestAgentHooksStatusDoesNotFetchMissingGuidance(t *testing.T) {
 	require.NoError(t, os.Mkdir(source, 0o700))
 	clitest.RunGit(t, source, "init", "-q")
 	clitest.RunGit(t, source, "config", "uploadpack.allowFilter", "true")
-	require.NoError(t, os.WriteFile(filepath.Join(source, "AGENTS.md"), []byte(agentguide.BlockBegin+"\n"), 0o600))
-	clitest.RunGit(t, source, "add", "AGENTS.md")
+	// Different contents, so that each file is an object of its own.
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		require.NoError(t, os.WriteFile(filepath.Join(source, name), []byte(agentguide.BlockBegin+"\n"+name+"\n"), 0o600))
+	}
+	clitest.RunGit(t, source, "add", "AGENTS.md", "CLAUDE.md")
 	clitest.RunGit(t, source, "-c", "user.name=Example Actor", "-c", "user.email=actor@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
 	clitest.RunGit(t, base, "clone", "-q", "--no-checkout", "--filter=blob:none", "file://"+source, partial)
 	clitest.RunGit(t, partial, "config", "remote.origin.uploadpack", "touch '"+marker+"'; git-upload-pack")
 
 	got, err := readCommittedGuidance(t.Context(), partial)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "AGENTS.md")
+	require.ErrorContains(t, err, "CLAUDE.md")
 	require.Empty(t, got)
 	require.NoFileExists(t, marker)
+
+	// Either file counts on its own once the repository holds it.
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		clone := filepath.Join(base, "partial-"+name)
+		clitest.RunGit(t, base, "clone", "-q", "--no-checkout", "--filter=blob:none", "file://"+source, clone)
+		clitest.RunGit(t, clone, "checkout", "-q", "HEAD", "--", name)
+		got, err := readCommittedGuidance(t.Context(), clone)
+		require.Error(t, err)
+		require.Equal(t, []string{name}, got)
+	}
 }

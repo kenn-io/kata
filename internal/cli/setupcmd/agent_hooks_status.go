@@ -154,7 +154,9 @@ func collectAgentHookWorkspaceStatus(ctx context.Context, workspace string) agen
 	}
 	report.Workspace.CommittedGuidance, err = readCommittedGuidance(ctx, workspace)
 	if err != nil {
-		report.Workspace.CommittedGuidance = []string{}
+		if report.Workspace.CommittedGuidance == nil {
+			report.Workspace.CommittedGuidance = []string{}
+		}
 		report.Warnings = append(report.Warnings, fmt.Sprintf("inspect committed guidance: %v", err))
 	}
 	return report
@@ -170,6 +172,7 @@ func guidanceGit(ctx context.Context, args ...string) *exec.Cmd {
 }
 
 // Overlap means committed team guidance, not a local or staged-only marker.
+// One unreadable file does not hide what the other one holds.
 func readCommittedGuidance(ctx context.Context, workspace string) ([]string, error) {
 	result := []string{}
 	output, err := exec.CommandContext(ctx, "git", "-C", workspace, "rev-parse", "--show-toplevel").CombinedOutput() //nolint:gosec // G204: workspace is a directory argument to fixed read-only git commands; no shell.
@@ -188,6 +191,7 @@ func readCommittedGuidance(ctx context.Context, workspace string) ([]string, err
 		}
 		return nil, fmt.Errorf("inspect committed guidance HEAD: %w", err)
 	}
+	var unread error
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		path := prefix + name
 		tracked, err := guidanceGit(ctx, "-C", workspace, "ls-tree", "-z", "HEAD", "--", ":(top)"+path).Output()
@@ -199,13 +203,14 @@ func readCommittedGuidance(ctx context.Context, workspace string) ([]string, err
 		}
 		data, err := guidanceGit(ctx, "-C", workspace, "show", "HEAD:"+path).Output()
 		if err != nil {
-			return nil, err
+			unread = errors.Join(unread, fmt.Errorf("read committed %s: %w", name, err))
+			continue
 		}
 		if bytes.Contains(data, []byte(agentguide.BlockBegin)) {
 			result = append(result, name)
 		}
 	}
-	return result, nil
+	return result, unread
 }
 
 func printAgentHookStatus(cmd *cobra.Command, report agentHookStatusReport) error {
