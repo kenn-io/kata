@@ -222,7 +222,7 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 			case "close":
 				f.issues[idx].State, f.issues[idx].ClosedAt = "closed", &now
 			case "reopen":
-				f.issues[idx].State, f.issues[idx].ClosedAt = "opened", nil
+				f.issues[idx].State, f.issues[idx].ClosedAt, f.issues[idx].MovedToID = "opened", nil, nil
 			}
 			f.issues[idx].UpdatedAt = &now
 			f.release(r)

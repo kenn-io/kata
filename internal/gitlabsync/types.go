@@ -30,6 +30,7 @@ type Issue struct {
 	ID             int64      `json:"id"`
 	IID            int        `json:"iid"`
 	ProjectID      int64      `json:"project_id"`
+	MovedToID      *int64     `json:"moved_to_id"`
 	Title          string     `json:"title"`
 	Description    *string    `json:"description"`
 	State          string     `json:"state"`
@@ -44,6 +45,11 @@ type Issue struct {
 	UpdatedAt      *time.Time `json:"updated_at"`
 	ClosedAt       *time.Time `json:"closed_at"`
 }
+
+// Moved reports whether GitLab moved this issue to another project. GitLab
+// closes the original issue and records the destination issue's global ID in
+// moved_to_id.
+func (i Issue) Moved() bool { return i.MovedToID != nil && *i.MovedToID > 0 }
 
 // Note is the subset of a GitLab issue note needed for imports.
 type Note struct {

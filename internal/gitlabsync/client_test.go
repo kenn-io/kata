@@ -453,3 +453,39 @@ func TestUnprefixedCredentialNeverAppearsInErrors(t *testing.T) {
 	require.ErrorContains(t, err, "request failed")
 	assert.NotContains(t, err.Error(), syntheticOAuthToken, "transport error")
 }
+
+func TestStatusReadsAndWritesRefuseMovedIssue(t *testing.T) {
+	f := newFakeGitLab(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	moved := f.addIssue(1, "Moved elsewhere", "closed", now)
+	moved.MovedToID = new(int64(777001))
+	normal := f.addIssue(2, "Still here", "opened", now)
+	s := boundSession(t, f)
+	cfg := f.config(true, "two-way")
+
+	_, err := s.ReadStatus(t.Context(), cfg, moved.ID, moved.IID)
+	var statusErr *issuesync.StatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.True(t, statusErr.Blocked)
+	assert.Contains(t, statusErr.Message, "moved")
+	assert.Contains(t, statusErr.Message, "777001")
+
+	results := s.ReadStatuses(t.Context(), cfg, []StatusTarget{
+		{IssueID: moved.ID, IID: moved.IID},
+		{IssueID: normal.ID, IID: normal.IID},
+	})
+	require.Len(t, results, 2)
+	require.ErrorAs(t, results[moved.ID].Err, &statusErr)
+	assert.True(t, statusErr.Blocked)
+	require.NoError(t, results[normal.ID].Err)
+	assert.Equal(t, "open", results[normal.ID].Observation.Status)
+
+	admit := func() error { return nil }
+	for _, desired := range []string{"open", "closed"} {
+		_, err = s.WriteStatus(t.Context(), cfg, moved.ID, moved.IID, desired, admit)
+		require.ErrorAs(t, err, &statusErr)
+		assert.True(t, statusErr.Blocked)
+	}
+	assert.Empty(t, f.writes, "status writes must never mutate a moved GitLab issue")
+	assert.Empty(t, f.requestsTo(http.MethodPut, "/api/v4/projects/4242/issues/1"))
+}
