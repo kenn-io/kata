@@ -27,7 +27,7 @@
   let checklistPending = $state(false)
   let checklistDraft = $state('')
   let addingItem = $state(false)
-  let renaming = $state<{ key: string; text: string } | null>(null)
+  let renaming = $state<{ key: string; id: string; text: string; sharing: number } | null>(null)
   let checklistInput: HTMLInputElement | null = $state(null)
   let trackedUID = $state<string | null>(null)
   let lastDraftResetGeneration = $state<number | null>(null)
@@ -59,12 +59,19 @@
       return [{ key, index, item }]
     })
   })
+
+  function countSharing(id: string): number {
+    return rows.filter(({ item }) => item.id === id).length
+  }
+
   // A refresh can remove the item being renamed and give its key to another one
-  // with the same ID. The rename ends then, so it can't change that one.
+  // with the same ID, and even the same text. The rename ends then, so it can't
+  // change that one.
   const renamingKey = $derived(
     renaming &&
       (checklistPending ||
-        rows.some(({ key, item }) => key === renaming?.key && item.text === renaming.text))
+        (countSharing(renaming.id) === renaming.sharing &&
+          rows.some(({ key, item }) => key === renaming?.key && item.text === renaming.text)))
       ? renaming.key
       : null,
   )
@@ -227,7 +234,7 @@
         ariaLabel={`Rename ${item.text}`}
         disabled={disabled || checklistPending}
         onclick={() => {
-          renaming = { key, text: item.text }
+          renaming = { key, id: item.id, text: item.text, sharing: countSharing(item.id) }
         }}><PencilIcon size={13} aria-hidden="true" /></IconButton
       >
     {/if}
