@@ -496,12 +496,12 @@ func foldClosedAt(e FoldEvent, payload map[string]jsontext.Value) string {
 	return e.CreatedAt
 }
 
-// restoreImportedCloses names the imported close a closed issue rests on: either
-// the close explicitly selected by a hub baseline snapshot, or (for legacy and
-// adoption snapshots) the one made at the time the issue says it was closed.
+// restoreImportedCloses names the close a closed issue rests on: either the one
+// a hub baseline snapshot selected, or (for legacy and adoption snapshots) the
+// imported close made at the time the issue says it was closed.
 func (p *FoldProjection) restoreImportedCloses(ordered []FoldEvent) {
 	for _, e := range ordered {
-		if !IsImportedClose(e.Type, e.HLCPhysicalMS) {
+		if e.Type != "issue.closed" {
 			continue
 		}
 		issue := p.Issues[e.IssueUID]
@@ -512,11 +512,13 @@ func (p *FoldProjection) restoreImportedCloses(ordered []FoldEvent) {
 		case BaselineNoEffectiveClose:
 			continue
 		case "":
-			if issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
+			if IsImportedClose(e.Type, e.HLCPhysicalMS) && issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
 				issue.StatusIntentUID = e.UID
 				p.Issues[e.IssueUID] = issue
 			}
 		default:
+			// The hub holds this close live and its spokes hold an imported copy,
+			// so both must match for them to report the same close.
 			if e.UID == issue.baselineCloseUID {
 				issue.StatusIntentUID = e.UID
 				p.Issues[e.IssueUID] = issue
