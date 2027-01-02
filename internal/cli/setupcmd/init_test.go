@@ -398,22 +398,36 @@ func TestInit_ExplicitWorkspaceSymlinkBinding(t *testing.T) {
 }
 
 func TestInit_PlainInitRefusesBindingLinkOutsideWorkspace(t *testing.T) {
-	base := t.TempDir()
-	repo := filepath.Join(base, "repo")
-	require.NoError(t, os.Mkdir(repo, 0o755)) //nolint:gosec // test fixture under TempDir
-	clitest.RunGit(t, repo, "init", "--quiet")
-	outside := filepath.Join(base, "notes.toml")
-	if err := os.Symlink(outside, filepath.Join(repo, ".kata.toml")); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
+	for _, tc := range []struct {
+		name string
+		git  bool
+		args []string
+	}{
+		{"repository", true, []string{"--project", "demo"}},
+		{"folder", false, []string{"--project", "demo"}},
+		{"folder without a project name", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			dir := filepath.Join(base, "workspace")
+			require.NoError(t, os.Mkdir(dir, 0o755)) //nolint:gosec // test fixture under TempDir
+			if tc.git {
+				clitest.RunGit(t, dir, "init", "--quiet")
+			}
+			outside := filepath.Join(base, "notes.toml")
+			if err := os.Symlink(outside, filepath.Join(dir, ".kata.toml")); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			t.Chdir(dir)
+			daemon := newFakeDaemon(t)
+			err := executeInitSetup(t, daemon.srv.URL, tc.args...)
+			var ce *cli.Error
+			require.ErrorAs(t, err, &ce)
+			assert.Equal(t, "project_binding_conflict", ce.Code)
+			assert.Nil(t, daemon.request())
+			assert.NoFileExists(t, outside)
+		})
 	}
-	t.Chdir(repo)
-	daemon := newFakeDaemon(t)
-	err := executeInitSetup(t, daemon.srv.URL, "--project", "demo")
-	var ce *cli.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, "project_binding_conflict", ce.Code)
-	assert.Nil(t, daemon.request())
-	assert.NoFileExists(t, outside)
 }
 
 func TestInit_PlainInitFollowsBindingLinkInsideRepository(t *testing.T) {

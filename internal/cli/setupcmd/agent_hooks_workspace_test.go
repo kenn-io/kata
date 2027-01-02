@@ -89,8 +89,9 @@ func TestAgentHooksStatusDoesNotFetchMissingGuidance(t *testing.T) {
 		clone := filepath.Join(base, "partial-"+name)
 		clitest.RunGit(t, base, "clone", "-q", "--no-checkout", "--filter=blob:none", "file://"+source, clone)
 		clitest.RunGit(t, clone, "checkout", "-q", "HEAD", "--", name)
-		got, err := readCommittedGuidance(t.Context(), clone)
-		require.Error(t, err)
-		require.Equal(t, []string{name}, got)
+		report := collectAgentHookWorkspaceStatus(t.Context(), clone)
+		require.Equal(t, []string{name}, report.Workspace.CommittedGuidance)
+		require.Len(t, report.Warnings, 1)
+		require.Contains(t, report.Warnings[0], "read committed")
 	}
 }
