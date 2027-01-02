@@ -21,6 +21,9 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 	}
 	prefix := cfg.UseTitlePrefix()
 	for _, issue := range issues {
+		if issue.Moved() {
+			continue
+		}
 		createdAt, updatedAt := normalizedTimes(issue, syncStartedAt)
 		body := issueDescription(issue)
 		item := db.ImportItem{
@@ -74,6 +77,12 @@ func IssueExternalID(id int64) string { return fmt.Sprintf("issue-id:%d", id) }
 
 // NoteExternalID is the canonical import key for an issue note.
 func NoteExternalID(id int64) string { return fmt.Sprintf("note-id:%d", id) }
+
+// MovedCommentExternalID is the canonical import key for the notice recorded
+// when an already-imported GitLab issue is moved to another project.
+func MovedCommentExternalID(issueID, movedToID int64) string {
+	return fmt.Sprintf("moved:%d:%d", issueID, movedToID)
+}
 
 func issueTitle(issue Issue, prefix bool) string {
 	title := strings.TrimSpace(issue.Title)

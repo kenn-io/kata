@@ -183,7 +183,9 @@ It does not import:
   cross-project parent. Kata keeps an existing parent link instead of deleting
   it;
 - edited or deleted notes after their first import, deleted or moved issues, or
-  merge requests;
+  merge requests. If an issue is moved to another GitLab project after it was
+  already imported, Kata leaves the task open instead of closing it as done,
+  posts a comment noting the move, and stops syncing its status to GitLab;
 - any Kata title, body, comment, label, or relationship write back to GitLab.
 
 Only the first assignee maps to the Kata owner.

@@ -774,3 +774,133 @@ func TestNewerThanImportComparesAtStoredPrecision(t *testing.T) {
 	assert.True(t, newerThanImport(issue, map[string]*time.Time{}), "an unimported issue counts as newer")
 	assert.False(t, newerThanImport(issue, nil), "only rescans compare versions")
 }
+
+func TestMovedIssueBeforeFirstSyncIsNotImported(t *testing.T) {
+	h := newRunnerHarness(t, true, "")
+	upstream := h.now.Add(-time.Hour)
+	h.fake.addIssue(1, "Still in project", "opened", upstream)
+	moved := h.fake.addIssue(2, "Already moved", "closed", upstream.Add(time.Minute))
+	moved.MovedToID = new(int64(777002))
+
+	result, err := h.run()
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Import.Created)
+	assert.Equal(t, 1, h.count())
+	assert.Equal(t, "[GitLab #1] Still in project", h.issue(1).Title)
+	_, err = h.store.ImportMappingBySource(t.Context(), h.project.ID, h.binding.SourceKey, "issue", IssueExternalID(900002))
+	assert.ErrorIs(t, err, db.ErrNotFound, "a GitLab issue moved before first sync must not be imported")
+}
+
+func TestMovedIssueStaysOpenKeepsBlockedWorkBlockedAndRecordsMoveNote(t *testing.T) {
+	for _, mode := range []string{"one-way", "two-way"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newRunnerHarness(t, true, mode)
+			upstream := h.now.Add(-time.Hour)
+			h.fake.addIssue(1, "Blocker work", "opened", upstream)
+			h.fake.addIssue(2, "Waiting work", "opened", upstream.Add(time.Minute))
+
+			_, err := h.run()
+			require.NoError(t, err)
+			blocker := h.issue(1)
+			waiting := h.issue(2)
+			_, err = h.store.CreateLink(t.Context(), db.CreateLinkParams{
+				FromIssueID: blocker.ID, ToIssueID: waiting.ID, Type: "blocks", Author: "tester",
+			})
+			require.NoError(t, err)
+			_, err = h.store.CreateRecurrenceForIssue(t.Context(), db.CreateRecurrenceForIssueIn{
+				IssueID: blocker.ID,
+				Recurrence: db.CreateRecurrenceIn{
+					ProjectID: h.project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-11-20", Timezone: "UTC",
+					Template: db.RecurrenceTemplate{Title: blocker.Title},
+				},
+			})
+			require.NoError(t, err)
+
+			readyBefore, err := h.store.ReadyIssues(t.Context(), h.project.ID, 20, db.ReadyIssuesFilter{})
+			require.NoError(t, err)
+			require.Len(t, readyBefore, 1)
+			assert.Equal(t, blocker.ID, readyBefore[0].ID)
+
+			// Move issue #1 in GitLab: GitLab closes the original and sets moved_to_id.
+			movedAt := h.now.Add(5 * time.Minute)
+			h.fake.update(1, func(i *Issue) {
+				i.State = "closed"
+				i.MovedToID = new(int64(777001))
+				i.ClosedAt = &movedAt
+				i.UpdatedAt = &movedAt
+			})
+
+			result, err := h.run()
+			require.NoError(t, err)
+			assert.Equal(t, 0, result.Import.Updated, "moving an issue must not close it as done")
+			assert.Equal(t, 1, result.Import.Comments, "an explanation comment must be recorded once")
+
+			gotBlocker := h.issue(1)
+			assert.Equal(t, "open", gotBlocker.Status, "moved issue must stay open instead of counting as done")
+			assert.Nil(t, gotBlocker.ClosedReason)
+			assert.Equal(t, 2, h.count(), "recurrence must not materialize a next occurrence")
+
+			readyAfter, err := h.store.ReadyIssues(t.Context(), h.project.ID, 20, db.ReadyIssuesFilter{})
+			require.NoError(t, err)
+			for _, iss := range readyAfter {
+				assert.NotEqual(t, waiting.ID, iss.ID, "blocked task must not become ready when its blocker was moved")
+			}
+
+			comments, err := h.store.CommentsByIssue(t.Context(), gotBlocker.ID)
+			require.NoError(t, err)
+			require.Len(t, comments, 1)
+			assert.Contains(t, comments[0].Body, "moved to another project")
+			assert.Contains(t, comments[0].Body, "777001")
+
+			if mode == "two-way" {
+				require.NotEmpty(t, h.warnings)
+				assert.Contains(t, h.warnings[len(h.warnings)-1], "moved to another project")
+			}
+
+			// A subsequent sync is idempotent and does not duplicate the move comment.
+			result, err = h.run()
+			require.NoError(t, err)
+			assert.Zero(t, result.Import.Created+result.Import.Updated+result.Import.Comments)
+			comments, err = h.store.CommentsByIssue(t.Context(), gotBlocker.ID)
+			require.NoError(t, err)
+			assert.Len(t, comments, 1)
+		})
+	}
+}
+
+func TestTwoWayNeverWritesStatusToMovedIssue(t *testing.T) {
+	h := newRunnerHarness(t, true, "two-way")
+	upstream := h.now.Add(-time.Hour)
+	h.fake.addIssue(1, "Moved task", "opened", upstream)
+	_, err := h.run()
+	require.NoError(t, err)
+
+	movedAt := h.now.Add(5 * time.Minute)
+	h.fake.update(1, func(i *Issue) {
+		i.State = "closed"
+		i.MovedToID = new(int64(777001))
+		i.ClosedAt = &movedAt
+		i.UpdatedAt = &movedAt
+	})
+	_, err = h.run()
+	require.NoError(t, err)
+
+	// Closing or reopening locally in Kata must never send PUT state_event to
+	// GitLab, which would reopen the old issue and erase moved_to_id.
+	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(1).ID, "superseded", "worker", "tracked in new project", nil)
+	require.NoError(t, err)
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Empty(t, h.fake.writes)
+	assert.Empty(t, h.fake.requestsTo(http.MethodPut, "/api/v4/projects/4242/issues/1"))
+
+	_, _, _, err = h.store.ReopenIssue(t.Context(), h.issue(1).ID, "worker")
+	require.NoError(t, err)
+	_, err = h.run()
+	require.NoError(t, err)
+	assert.Empty(t, h.fake.writes)
+	assert.Empty(t, h.fake.requestsTo(http.MethodPut, "/api/v4/projects/4242/issues/1"))
+	require.NotNil(t, h.fake.issues[0].MovedToID, "GitLab moved_to_id must never be cleared")
+	assert.Equal(t, int64(777001), *h.fake.issues[0].MovedToID)
+	assert.Equal(t, "closed", h.fake.issues[0].State)
+}

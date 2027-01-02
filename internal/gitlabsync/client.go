@@ -545,6 +545,12 @@ func validateStatusRow(row Issue, issueID int64, iid int, projectID int64) error
 	if row.ID != issueID || row.IID != iid || row.ProjectID != projectID {
 		return &issuesync.StatusError{Message: "GitLab status issue identity changed", Blocked: true}
 	}
+	if row.Moved() {
+		return &issuesync.StatusError{
+			Message: fmt.Sprintf("GitLab issue #%d was moved to another project (moved_to_id %d)", row.IID, *row.MovedToID),
+			Blocked: true,
+		}
+	}
 	if row.State != "opened" && row.State != "closed" || row.UpdatedAt == nil || row.UpdatedAt.IsZero() {
 		return &issuesync.StatusError{Message: "GitLab status observation has invalid state or version", Blocked: true}
 	}

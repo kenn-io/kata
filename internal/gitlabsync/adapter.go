@@ -142,6 +142,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 		return prepared, err
 	}
 	issues = eligibleIssues(issues, cutoff)
+	issues, moved := splitMovedIssues(issues)
 	var mapped map[string]*time.Time
 	var excluded []Issue
 	if rescan {
@@ -179,6 +180,10 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 			return prepared, err
 		}
 	}
+	movedLocators, err := a.appendMovedIssueItems(ctx, &batch, moved, startedAt)
+	if err != nil {
+		return prepared, err
+	}
 	if batch.Items, err = a.dropUnresolvedParents(ctx, batch, cutoff != nil); err != nil {
 		return prepared, err
 	}
@@ -187,6 +192,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	for _, issue := range slices.Concat(issues, excluded) {
 		prepared.Locators = append(prepared.Locators, db.IssueStatusLocator{ExternalID: IssueExternalID(issue.ID), Locator: strconv.Itoa(issue.IID)})
 	}
+	prepared.Locators = append(prepared.Locators, movedLocators...)
 	if rescan {
 		prepared.Finalize = a.recordParentRescan(prepared.Binding, startedAt)
 	}
@@ -206,6 +212,67 @@ func (a *Adapter) recordParentRescan(binding db.IssueSyncBinding, startedAt time
 			BindingUpdatedAt: new(binding.UpdatedAt), ReplaceProviderCheckpoint: true,
 		})
 	}
+}
+
+func splitMovedIssues(issues []Issue) (active, moved []Issue) {
+	active = make([]Issue, 0, len(issues))
+	for _, issue := range issues {
+		if issue.Moved() {
+			moved = append(moved, issue)
+			continue
+		}
+		active = append(active, issue)
+	}
+	return active, moved
+}
+
+// appendMovedIssueItems records a one-time explanation comment on already
+// imported issues that GitLab moved to another project, without importing
+// GitLab's close as done. Issues moved before their first sync are skipped.
+func (a *Adapter) appendMovedIssueItems(ctx context.Context, batch *db.ImportBatchParams, moved []Issue, startedAt time.Time) ([]db.IssueStatusLocator, error) {
+	var locators []db.IssueStatusLocator
+	for _, issue := range moved {
+		if issue.MovedToID == nil || *issue.MovedToID <= 0 {
+			continue
+		}
+		issuesync.ReportActivity(ctx)
+		externalID := IssueExternalID(issue.ID)
+		mapping, err := a.store.ImportMappingBySource(ctx, batch.ProjectID, batch.Source, "issue", externalID)
+		if errors.Is(err, db.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lookup moved gitlab issue %q: %w", externalID, err)
+		}
+		if mapping.IssueID == nil {
+			continue
+		}
+		existing, err := a.store.IssueByID(ctx, *mapping.IssueID)
+		if errors.Is(err, db.ErrNotFound) || (err == nil && existing.DeletedAt != nil) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lookup moved gitlab local issue %q: %w", externalID, err)
+		}
+		createdAt := timeValue(issue.UpdatedAt)
+		if createdAt.IsZero() {
+			createdAt = timeValue(issue.ClosedAt)
+		}
+		if createdAt.IsZero() {
+			createdAt = startedAt
+		}
+		item := issuesync.LocalReconcileItem(existing, externalID)
+		item.LinkTypesAuthoritative = map[string]bool{"parent": false}
+		item.Comments = []db.ImportComment{{
+			ExternalID: MovedCommentExternalID(issue.ID, *issue.MovedToID),
+			Author:     actorGitLab,
+			Body:       fmt.Sprintf("GitLab issue #%d was moved to another project (new GitLab issue ID %d). Kata left this task as-is so blocked work does not become ready automatically and status is no longer synced to GitLab.", issue.IID, *issue.MovedToID),
+			CreatedAt:  createdAt,
+		}}
+		batch.Items = append(batch.Items, item)
+		locators = append(locators, db.IssueStatusLocator{ExternalID: externalID, Locator: strconv.Itoa(issue.IID)})
+	}
+	return locators, nil
 }
 
 func eligibleIssues(issues []Issue, cutoff *time.Time) []Issue {
@@ -264,6 +331,9 @@ func excludedImports(ctx context.Context, session Session, eligible []Issue, map
 	}
 	var out []Issue
 	for _, issue := range all {
+		if issue.Moved() {
+			continue
+		}
 		id := IssueExternalID(issue.ID)
 		if _, ok := mapped[id]; ok && !selected[id] {
 			out = append(out, issue)
