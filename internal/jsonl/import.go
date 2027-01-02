@@ -548,6 +548,12 @@ func toImportRecord(env Envelope, exportVersion int, localInstanceUID string, pr
 			return nil, err
 		}
 		return &rec, nil
+	case KindFederationResetImportMapping:
+		var rec db.FederationResetImportMappingExport
+		if err := json.Unmarshal(env.Data, &rec, json.RejectUnknownMembers(true)); err != nil {
+			return nil, err
+		}
+		return &rec, nil
 	case KindCronRun:
 		var rec db.CronRunExport
 		if err := json.Unmarshal(env.Data, &rec, json.RejectUnknownMembers(true)); err != nil {

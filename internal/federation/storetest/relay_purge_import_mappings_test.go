@@ -105,6 +105,11 @@ func TestRelayPurgeKeepsBeadsImportMappings(t *testing.T) {
 				relay.Project.ID).Scan(&lingering))
 			require.Zero(t, lingering, "relay reset must discard unmatched saved import mappings")
 
+			// Surviving link mapping must be restored before re-import.
+			linkMap, err := relay.Store.ImportMappingBySource(ctx, relay.Project.ID, "beads", "link", db.ImportLinkExternalID("bd-1", db.ImportLink{Type: "blocks", TargetExternalID: "bd-2"}))
+			require.NoError(t, err)
+			require.NotNil(t, linkMap.LinkID)
+
 			// Re-running the Beads import for the two surviving tasks must stay idempotent.
 			surviving := batch
 			surviving.Items = batch.Items[:2]
@@ -222,6 +227,10 @@ func TestDirectSpokePurgeKeepsBeadsImportMappings(t *testing.T) {
 				`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1`,
 				spokeProject.ID).Scan(&lingering))
 			require.Zero(t, lingering, "direct spoke replay completion must discard purged import mappings")
+
+			linkMap, err := spoke.ImportMappingBySource(ctx, spokeProject.ID, "beads", "link", db.ImportLinkExternalID("bd-1", db.ImportLink{Type: "blocks", TargetExternalID: "bd-2"}))
+			require.NoError(t, err)
+			require.NotNil(t, linkMap.LinkID)
 
 			surviving := batch
 			surviving.Items = batch.Items[:2]

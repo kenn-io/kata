@@ -13,12 +13,12 @@ import (
 const (
 	canonicalColumnFingerprint     = "6717e9e507cd5ce2aef738a61c71a501f225f665c0a253614aea870735139d6d"
 	canonicalConstraintFingerprint = "51519b9366cdc8be6bdbbf4e238c305d2a889f6c2216b84aa1a230437fd67c49"
-	canonicalIndexFingerprint      = "c4705712998e65a8d8fc4ad0b6b5333337038a0a387c916c6e96d98d213c9bb4"
+	canonicalIndexFingerprint      = "3b2f69bb5e5ff1f728f335c757247278fa08888e2c6a9da455a433a4ee16d615"
 	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
 	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
 	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
-	canonicalFunctionFingerprint   = "1d6c4c4600d14871d18bd152b2ac3d83cff4a8e673242f11930b19a32e2645e3"
+	canonicalFunctionFingerprint   = "a87f00b31d7046216a660fff1f2460129b183cb67e7136ae19b53fcfe56fb889"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
 )
 
@@ -92,7 +92,7 @@ idx_issues_project_status_updated idx_issues_project_updated idx_issues_owner id
 idx_issues_project_created idx_issues_created idx_issues_uid_prefix idx_issues_project_uid_prefix
 uniq_issues_project_short_id issues_recurrence_occurrence_uniq idx_comments_issue idx_comments_reply_to idx_comments_uid_handle
 uniq_one_parent_per_child idx_links_from idx_links_to idx_links_from_uid idx_links_to_uid
-idx_issue_labels_label idx_events_project idx_events_issue idx_events_related
+idx_issue_labels_label idx_events_project idx_events_project_events idx_events_link_uids idx_events_issue idx_events_related
 idx_events_issue_uid idx_events_issue_uid_id idx_events_issue_status idx_events_moved_from idx_events_moved_from_id idx_events_project_moves idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
 idx_events_claim_violated idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency idx_events_close_idempotency idx_events_close_message_search idx_events_next_claim
 idx_purge_log_reset idx_purge_log_project_reset idx_purge_log_issue idx_purge_log_issue_uid
@@ -121,6 +121,7 @@ enforce_links_uid_consistency()
 enforce_uid_immutable()
 rewrite_project_uid_for_adoption(bigint,text)
 enforce_issue_sync_binding_immutable()
+kata_event_link_uids(text,text,text)
 kata_search_text(text)
 kata_fold(text)
 kata_search_vector(text)

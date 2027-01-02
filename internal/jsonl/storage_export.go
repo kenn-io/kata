@@ -203,7 +203,12 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 		return err
 	}
 	if f.ProjectID == nil {
-		return streamExport(enc, KindMCPEventSubscription, store.ExportMCPEventSubscriptions(ctx, f))
+		if err := streamExport(enc, KindMCPEventSubscription, store.ExportMCPEventSubscriptions(ctx, f)); err != nil {
+			return err
+		}
+		if err := streamExport(enc, KindFederationResetImportMapping, store.ExportFederationResetImportMappings(ctx, f)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

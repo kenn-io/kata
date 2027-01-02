@@ -115,6 +115,9 @@ type Storage interface {
 	// ExportMCPEventSubscriptions streams every subscription for a full
 	// backup. A project-scoped filter yields nothing.
 	ExportMCPEventSubscriptions(context.Context, ExportFilter) iter.Seq2[MCPEventSubscriptionExport, error]
+	// ExportFederationResetImportMappings streams saved mid-reset import
+	// mappings for a full backup. A project-scoped filter yields nothing.
+	ExportFederationResetImportMappings(context.Context, ExportFilter) iter.Seq2[FederationResetImportMappingExport, error]
 
 	ExportRelayState(ctx context.Context) iter.Seq2[ImportRecord, error]
 	AcceptRelayDeliveries(ctx context.Context, bindingUID string, batch RelayBatch) (RelayAcceptance, error)

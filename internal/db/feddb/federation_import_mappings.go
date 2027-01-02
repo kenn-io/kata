@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
+	"iter"
 	"strings"
 	"time"
 
@@ -180,31 +180,13 @@ func RequireNoPendingFederationImportMappings(ctx context.Context, tx *sql.Tx, p
 	return fmt.Errorf("%w: project is reloading after a federation reset; wait for sync to finish before importing", db.ErrImportValidation)
 }
 
-// RestoreFederationImportMappings restores saved issue, comment, and link
-// mappings whose targets have been materialized from replayed events. Saved
-// rows remain in federation_reset_import_mappings until replay completes so
-// overlapping imports stay blocked across multi-page baselines and label
-// mappings wait for CompleteFederationImportMappings.
-func RestoreFederationImportMappings(ctx context.Context, tx *sql.Tx, projectIDs ...int64) error {
-	seen := make([]int64, 0, len(projectIDs))
-	for _, projectID := range projectIDs {
-		if projectID <= 0 || slices.Contains(seen, projectID) {
-			continue
-		}
-		seen = append(seen, projectID)
-		if err := restoreFederationImportMappingsTx(ctx, tx, projectID, false); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // CompleteFederationImportMappings finishes replay for projectID: when no
 // saved reset mappings exist it returns immediately without scanning
-// import_mappings; otherwise it restores any remaining issue, comment, link,
-// and label mappings whose targets exist in the replayed projection, deletes
-// all saved rows for projectID (so purged issue bodies do not linger), and
-// clears any stale pending_event_uid references.
+// import_mappings; otherwise it prunes live mappings still attached to
+// claim-retained placeholders whose issues never returned in replay, restores
+// surviving issue, comment, link, and label mappings once, deletes all saved
+// rows for projectID (so purged issue bodies do not linger), and clears any
+// stale pending_event_uid references.
 func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	var hasSaved bool
 	if err := tx.QueryRowContext(ctx,
@@ -215,7 +197,24 @@ func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID
 	if !hasSaved {
 		return nil
 	}
-	if err := restoreFederationImportMappingsTx(ctx, tx, projectID, true); err != nil {
+	// Remove live mappings left on claim-retained placeholder issues whose
+	// issue was purged on the hub and never returned during replay, while
+	// keeping the placeholder issue row itself for the pending claim.
+	if _, err := tx.ExecContext(ctx, `
+DELETE FROM import_mappings
+ WHERE id IN (
+   SELECT m.id
+     FROM import_mappings m
+     JOIN issues i ON i.id = m.issue_id
+    WHERE m.project_id = $1
+      AND i.project_id = $1
+      AND NOT EXISTS (
+        SELECT 1 FROM events e WHERE e.project_id = $1 AND e.issue_uid = i.uid
+      )
+ )`, projectID); err != nil {
+		return fmt.Errorf("prune purged placeholder import mappings: %w", err)
+	}
+	if err := restoreFederationImportMappingsTx(ctx, tx, projectID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -227,10 +226,11 @@ func CompleteFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID
 }
 
 // ClearFederationImportMappings deletes all saved reset import mappings for a
-// project that is leaving federation or being archived.
+// project that is leaving federation or being archived, including cross-project
+// link mappings owned by the departing project under a resetting neighbor.
 func ClearFederationImportMappings(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM federation_reset_import_mappings WHERE project_id = $1`,
+		`DELETE FROM federation_reset_import_mappings WHERE project_id = $1 OR owner_project_id = $1`,
 		projectID); err != nil {
 		return fmt.Errorf("clear federation import mappings: %w", err)
 	}
@@ -257,17 +257,14 @@ UPDATE import_mappings
 	return nil
 }
 
-func restoreFederationImportMappingsTx(ctx context.Context, tx *sql.Tx, projectID int64, includeLabels bool) error {
-	query := `
+func restoreFederationImportMappingsTx(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	const query = `
 SELECT owner_project_id, source, external_id, object_type, issue_uid,
        comment_uid, link_from_uid, link_to_uid, link_type, label,
        source_updated_at, imported_at, observed_status, observed_status_at,
        pending_event_uid, remote_locator, source_snapshot
   FROM federation_reset_import_mappings
  WHERE project_id = $1`
-	if !includeLabels {
-		query += ` AND object_type <> 'label'`
-	}
 	rows, err := tx.QueryContext(ctx, query, projectID)
 	if err != nil {
 		return fmt.Errorf("load saved federation import mappings: %w", err)
@@ -346,9 +343,6 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 			}
 			linkID = &id
 		case "label":
-			if !includeLabels {
-				continue
-			}
 			ok, err := replayedLabelExists(ctx, tx, issueID, *m.label)
 			if err != nil {
 				return err
@@ -359,6 +353,26 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 			label = m.label
 		default:
 			continue
+		}
+
+		// Refuse to transfer an existing live mapping's ownership to a
+		// different issue (e.g. if another issue already claimed this external
+		// identity in ownerProjectID).
+		var existingIssueID int64
+		err := tx.QueryRowContext(ctx, `
+SELECT issue_id
+  FROM import_mappings
+ WHERE source = $1 AND external_id = $2 AND object_type = $3 AND project_id = $4`,
+			m.source, m.externalID, m.objectType, ownerProjectID).Scan(&existingIssueID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check existing federation import mapping: %w", err)
+		}
+		if err == nil && existingIssueID != issueID {
+			return fmt.Errorf("restore federation import mapping: %w", &db.ProjectMergeImportMappingCollisionError{
+				Mappings: []db.ProjectMergeImportMappingCollision{{
+					Source: m.source, ExternalID: m.externalID, ObjectType: m.objectType,
+				}},
+			})
 		}
 
 		pendingEventUID, err := validateReplayedPendingEventUID(ctx, tx, ownerProjectID, m.pendingEventUID)
@@ -496,4 +510,94 @@ func validateReplayedPendingEventUID(ctx context.Context, tx *sql.Tx, projectID 
 		return nil, nil
 	}
 	return eventUID, nil
+}
+
+// ExportFederationResetImportMappingsSQL streams every saved reset import
+// mapping for a full backup. A project-scoped filter yields nothing because
+// federation reset state and cross-project owner references do not travel in
+// single-project portable exports.
+func ExportFederationResetImportMappingsSQL(ctx context.Context, query db.CronQuery, filter db.ExportFilter) iter.Seq2[db.FederationResetImportMappingExport, error] {
+	return func(yield func(db.FederationResetImportMappingExport, error) bool) {
+		if filter.ProjectID != nil {
+			return
+		}
+		rows, err := query(ctx, `
+SELECT project_id, owner_project_id, source, external_id, object_type,
+       issue_uid, comment_uid, link_from_uid, link_to_uid, link_type, label,
+       source_updated_at, imported_at, observed_status, observed_status_at,
+       pending_event_uid, remote_locator, source_snapshot
+  FROM federation_reset_import_mappings
+ ORDER BY project_id, owner_project_id, source, external_id, object_type`)
+		if err != nil {
+			yield(db.FederationResetImportMappingExport{}, err)
+			return
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var r db.FederationResetImportMappingExport
+			if err := rows.Scan(
+				&r.ProjectID, &r.OwnerProjectID, &r.Source, &r.ExternalID, &r.ObjectType,
+				&r.IssueUID, &r.CommentUID, &r.LinkFromUID, &r.LinkToUID, &r.LinkType, &r.Label,
+				&r.SourceUpdatedAt, &r.ImportedAt, &r.ObservedStatus, &r.ObservedStatusAt,
+				&r.PendingEventUID, &r.RemoteLocator, &r.SourceSnapshot,
+			); err != nil {
+				yield(db.FederationResetImportMappingExport{}, err)
+				return
+			}
+			if !yield(r, nil) {
+				return
+			}
+		}
+		if err := rows.Err(); err != nil {
+			yield(db.FederationResetImportMappingExport{}, err)
+		}
+	}
+}
+
+// ReplayFederationResetImportMapping validates and writes one saved reset
+// import mapping inside a full restore or cutover transaction. When
+// preserveStatus is false (ordinary restore), instance-private issue-status
+// observations are cleared to match import_mappings replay semantics while
+// preserving external identity mappings across a mid-reset backup.
+func ReplayFederationResetImportMapping(ctx context.Context, tx *sql.Tx, rec *db.FederationResetImportMappingExport, preserveStatus bool) error {
+	if rec == nil {
+		return fmt.Errorf("nil federation reset import mapping")
+	}
+	if err := db.ValidateFederationResetImportMappingExport(*rec); err != nil {
+		return err
+	}
+	var observedStatus, observedStatusAt, pendingEventUID, remoteLocator *string
+	if preserveStatus {
+		observedStatus = rec.ObservedStatus
+		observedStatusAt = rec.ObservedStatusAt
+		pendingEventUID = rec.PendingEventUID
+		remoteLocator = rec.RemoteLocator
+	}
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO federation_reset_import_mappings(
+	project_id, owner_project_id, source, external_id, object_type,
+	issue_uid, comment_uid, link_from_uid, link_to_uid, link_type, label,
+	source_updated_at, imported_at, observed_status, observed_status_at,
+	pending_event_uid, remote_locator, source_snapshot
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+ON CONFLICT(project_id, owner_project_id, source, external_id, object_type) DO UPDATE SET
+	issue_uid = excluded.issue_uid,
+	comment_uid = excluded.comment_uid,
+	link_from_uid = excluded.link_from_uid,
+	link_to_uid = excluded.link_to_uid,
+	link_type = excluded.link_type,
+	label = excluded.label,
+	source_updated_at = excluded.source_updated_at,
+	imported_at = excluded.imported_at,
+	observed_status = excluded.observed_status,
+	observed_status_at = excluded.observed_status_at,
+	pending_event_uid = excluded.pending_event_uid,
+	remote_locator = excluded.remote_locator,
+	source_snapshot = excluded.source_snapshot`,
+		rec.ProjectID, rec.OwnerProjectID, rec.Source, rec.ExternalID, rec.ObjectType,
+		rec.IssueUID, rec.CommentUID, rec.LinkFromUID, rec.LinkToUID, rec.LinkType, rec.Label,
+		rec.SourceUpdatedAt, rec.ImportedAt, observedStatus, observedStatusAt,
+		pendingEventUID, remoteLocator, rec.SourceSnapshot,
+	)
+	return err
 }

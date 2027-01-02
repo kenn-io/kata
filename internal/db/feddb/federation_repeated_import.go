@@ -3,6 +3,7 @@ package feddb
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -162,10 +163,15 @@ func RepeatedImportClock(ctx context.Context, q federationHistoryQuery, issueUID
 // AcknowledgeSupersededFederationSnapshots. IssueUIDs holds the distinct
 // non-empty issue UIDs from the deleted rows unless FullScope is true (a
 // deleted row had no issue UID and requires a full project reconciliation).
+// ParentChildUIDs holds distinct non-empty child UIDs from incoming parent
+// edges inside the deleted snapshots (where child != deleted subject) so scoped
+// link replay can restore those children's earlier parents without putting a
+// deleted child's parent target into FullScope and replaying unrelated siblings.
 type SupersededFederationSnapshotsResult struct {
-	Deleted   int64
-	IssueUIDs []string
-	FullScope bool
+	Deleted         int64
+	IssueUIDs       []string
+	ParentChildUIDs []string
+	FullScope       bool
 }
 
 // AcknowledgeSupersededFederationSnapshots deletes a spoke's own adoption
@@ -203,6 +209,7 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 	}
 	var out SupersededFederationSnapshotsResult
 	seen := map[string]struct{}{}
+	seenParentChildren := map[string]struct{}{}
 	for chunk := range slices.Chunk(eventUIDs, 500) {
 		slots, args := make([]string, len(chunk)), []any{projectID, originInstanceUID}
 		for i, uid := range chunk {
@@ -211,13 +218,14 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 		}
 		//nolint:gosec // G202: the concatenated SQL fragments contain no user data.
 		rows, err := tx.QueryContext(ctx, `DELETE FROM events WHERE project_id=$1 AND origin_instance_uid=$2
- AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`) RETURNING issue_uid`, args...)
+ AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`) RETURNING issue_uid, type, payload`, args...)
 		if err != nil {
 			return SupersededFederationSnapshotsResult{}, fmt.Errorf("drop superseded federation snapshots: %w", err)
 		}
 		for rows.Next() {
 			var issueUID sql.NullString
-			if err := rows.Scan(&issueUID); err != nil {
+			var eventType, payload string
+			if err := rows.Scan(&issueUID, &eventType, &payload); err != nil {
 				_ = rows.Close()
 				return SupersededFederationSnapshotsResult{}, fmt.Errorf("scan dropped superseded federation snapshot issue: %w", err)
 			}
@@ -231,6 +239,15 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 				seen[uid] = struct{}{}
 				out.IssueUIDs = append(out.IssueUIDs, uid)
 			}
+			for _, edge := range db.EventLinkEdges(eventType, uid, jsontext.Value(payload)) {
+				if edge.Type != "parent" || edge.FromUID == "" || edge.FromUID == uid {
+					continue
+				}
+				if _, ok := seenParentChildren[edge.FromUID]; !ok {
+					seenParentChildren[edge.FromUID] = struct{}{}
+					out.ParentChildUIDs = append(out.ParentChildUIDs, edge.FromUID)
+				}
+			}
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -242,6 +259,7 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 	}
 	if out.FullScope {
 		out.IssueUIDs = nil
+		out.ParentChildUIDs = nil
 	}
 	return out, nil
 }

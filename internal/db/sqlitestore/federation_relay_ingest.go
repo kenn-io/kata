@@ -86,10 +86,11 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			}
 		}
 		// Folding new ingress must not prune current rows whose replay source
-		// was compacted. Capture the root's existing native baseline first.
+		// was compacted. Capture the root's existing native baseline first,
+		// scoping the check to the batch's issues when the batch is issue-scoped.
 		if batch.Stream == db.RelayStreamEvent && pin.AuthorityUID == d.instanceUID && len(batch.Envelopes) > 0 {
-			var missing bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues i WHERE i.project_id=? AND NOT EXISTS(SELECT 1 FROM events e WHERE e.project_id=? AND e.issue_uid=i.uid AND e.type IN ('issue.created','issue.snapshot')))`, projectID, projectID).Scan(&missing); err != nil {
+			missing, err := relayRootMissingBaselineTx(ctx, tx, projectID, batch.Envelopes)
+			if err != nil {
 				return err
 			}
 			if missing {
@@ -414,11 +415,112 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	}
 	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
 		issueScope:        issueScope,
+		batchEvents:       feddb.FoldEventsFromDBEvents(insertedEvents),
 		reconcileLinks:    linksAffected,
 		reconcileCron:     cronAffected,
 		acceptedEventUIDs: insertedEventUIDs,
 		validator:         cronValidator,
 	})
+}
+
+func relayRootMissingBaselineTx(ctx context.Context, tx *sql.Tx, projectID int64, envelopes []db.RelayEnvelope) (bool, error) {
+	var checkUIDs []string
+	seenCheck := map[string]struct{}{}
+	addCheck := func(uid string) {
+		if uid == "" {
+			return
+		}
+		if _, ok := seenCheck[uid]; !ok {
+			seenCheck[uid] = struct{}{}
+			checkUIDs = append(checkUIDs, uid)
+		}
+	}
+	var fullScopeUIDs []string
+	seenFull := map[string]struct{}{}
+	full := false
+	for _, env := range envelopes {
+		source, err := db.DecodeRelaySourceEvent(env.Body)
+		if err != nil {
+			full = true
+			break
+		}
+		if db.EventRequiredFeatures(source.Type) == db.CronEventFeature {
+			continue
+		}
+		uid := db.EventIssueUID(source.IssueUID)
+		if uid == "" || strings.HasPrefix(source.Type, "project.") {
+			full = true
+			break
+		}
+		addCheck(uid)
+		for _, endpoint := range db.EventLinkEndpointUIDs(source.Type, uid, source.Payload) {
+			addCheck(endpoint)
+		}
+		switch source.Type {
+		case "issue.created", "issue.snapshot", "issue.moved", "issue.soft_deleted", "issue.restored":
+			if _, ok := seenFull[uid]; !ok {
+				seenFull[uid] = struct{}{}
+				fullScopeUIDs = append(fullScopeUIDs, uid)
+			}
+		}
+	}
+	var missing bool
+	if full {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues i WHERE i.project_id=? AND NOT EXISTS(SELECT 1 FROM events e WHERE e.project_id=? AND e.issue_uid=i.uid AND e.type IN ('issue.created','issue.snapshot')))`, projectID, projectID).Scan(&missing); err != nil {
+			return false, err
+		}
+		return missing, nil
+	}
+	if len(checkUIDs) == 0 {
+		return false, nil
+	}
+	// Any issue whose links will be reconciled must have a retained baseline
+	// before folding so compaction cannot drop its pre-existing parent or peer
+	// links. That includes direct envelope endpoints plus any child or peer
+	// linked to a FullScope issue in current links or historical link refs.
+	query, args := relayRootMissingBaselineQuery(projectID, checkUIDs, fullScopeUIDs)
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&missing); err != nil {
+		return false, err
+	}
+	return missing, nil
+}
+
+func relayRootMissingBaselineQuery(projectID int64, checkUIDs, fullScopeUIDs []string) (string, []any) {
+	query := `
+		WITH direct_scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?)),
+		full_scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?)),
+		full_ref_events(event_id) AS MATERIALIZED (
+			SELECT DISTINCT r.event_id
+			  FROM full_scope f
+			  CROSS JOIN event_link_refs r ON r.issue_uid = f.uid
+		),
+		base_candidates(uid) AS MATERIALIZED (
+			SELECT uid FROM direct_scope
+			UNION
+			SELECT l.from_issue_uid FROM full_scope f CROSS JOIN links l INDEXED BY idx_links_to_uid ON l.to_issue_uid = f.uid
+			UNION
+			SELECT l.to_issue_uid FROM full_scope f CROSS JOIN links l INDEXED BY idx_links_from_uid ON l.from_issue_uid = f.uid
+			UNION
+			SELECT r2.issue_uid FROM full_ref_events fe CROSS JOIN event_link_refs r2 INDEXED BY idx_event_link_refs_event ON r2.event_id = fe.event_id
+		),
+		candidate_uids(uid) AS MATERIALIZED (
+			SELECT uid FROM base_candidates
+			UNION
+			SELECT l.to_issue_uid FROM base_candidates b CROSS JOIN links l INDEXED BY idx_links_from_uid ON l.from_issue_uid = b.uid WHERE l.type = 'parent'
+		)
+		SELECT EXISTS(
+			SELECT 1
+			  FROM candidate_uids s
+			  CROSS JOIN issues i ON i.uid = s.uid
+			 WHERE i.project_id = ?
+			   AND NOT EXISTS(
+				SELECT 1 FROM events e
+				 WHERE e.issue_uid = i.uid
+				   AND e.project_id = ?
+				   AND e.type IN ('issue.created','issue.snapshot')
+			   )
+		)`
+	return query, []any{encodeFederationUIDArray(checkUIDs), encodeFederationUIDArray(fullScopeUIDs), projectID, projectID}
 }
 
 func validateRelaySourceSequence(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, sequence int64, sourceUID string) error {

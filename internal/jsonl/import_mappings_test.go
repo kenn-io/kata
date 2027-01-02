@@ -116,3 +116,56 @@ func TestExportImport_PreservesImportMappings(t *testing.T) {
 	require.NotNil(t, got[0].SourceUpdatedAt)
 	assert.True(t, got[0].SourceUpdatedAt.Equal(srcUpdated), "got %s, want %s", got[0].SourceUpdatedAt, srcUpdated)
 }
+
+func TestExportImport_PreservesMidResetImportMappings(t *testing.T) {
+	ctx := t.Context()
+	src := openExportTestDB(t)
+	p, err := src.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "from beads", Author: "tester"})
+	require.NoError(t, err)
+	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source:     "beads",
+		ExternalID: "bd-mid-reset",
+		ObjectType: "issue",
+		ProjectID:  p.ID,
+		IssueID:    &issue.ID,
+	})
+	require.NoError(t, err)
+	_, err = src.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 7, HubProjectUID: p.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, src.ResetFederatedProject(ctx, p.ID, 2, 1))
+
+	var fullBuf bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &fullBuf, jsonl.ExportOptions{IncludeDeleted: true}))
+	require.Contains(t, fullBuf.String(), `"kind":"federation_reset_import_mapping"`)
+	require.Contains(t, fullBuf.String(), `"external_id":"bd-mid-reset"`)
+
+	var projectBuf bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &projectBuf, jsonl.ExportOptions{ProjectID: p.ID, IncludeDeleted: true}))
+	require.NotContains(t, projectBuf.String(), `"kind":"federation_reset_import_mapping"`)
+
+	dst := openExportTestDB(t)
+	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(fullBuf.Bytes()), dst))
+	var saved int
+	for rec, err := range dst.ExportFederationResetImportMappings(ctx, db.ExportFilter{}) {
+		require.NoError(t, err)
+		require.Equal(t, "bd-mid-reset", rec.ExternalID)
+		saved++
+	}
+	require.Equal(t, 1, saved)
+	// Overlapping import must remain blocked on the restored mid-reset DB.
+	_, _, err = dst.ImportBatch(ctx, db.ImportBatchParams{
+		ProjectID: p.ID, Source: "beads", Actor: "tester",
+		Items: []db.ImportItem{{ExternalID: "bd-mid-reset", Title: "duplicate?"}},
+	})
+	require.ErrorIs(t, err, db.ErrImportValidation)
+
+	// Merge-project import must reject federation_reset_import_mapping records.
+	mergeDst := openExportTestDB(t)
+	err = jsonl.ImportWithOptions(ctx, bytes.NewReader(fullBuf.Bytes()), mergeDst, jsonl.ImportOptions{MergeProject: true})
+	require.Error(t, err)
+}

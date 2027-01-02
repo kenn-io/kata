@@ -1,0 +1,1 @@
+index project events and link-bearing event endpoints for batch-scaled federation apply

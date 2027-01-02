@@ -442,6 +442,7 @@ func (d *Store) ingestFederationEventsOnce(
 	if materialization.needsOwnershipFence && !hasOwnershipFence && anyFreshPrepared(prepared) {
 		return db.FederationIngestResult{}, errNeedsOwnershipFence
 	}
+	var batchEvents []db.FoldEvent
 	for _, in := range prepared {
 		if in.Duplicate {
 			continue
@@ -469,6 +470,7 @@ func (d *Store) ingestFederationEventsOnce(
 			closes = append(closes, db.FoldEvent{UID: ev.EventUID, IssueUID: db.EventIssueUID(ev.IssueUID), Actor: ev.Actor})
 		}
 		result.Accepted++
+		batchEvents = append(batchEvents, feddb.FoldEventFromRemoteEvent(ev))
 		result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.EventUID)
 		result.Events = append(result.Events, auditEvents...)
 		for _, auditEvent := range auditEvents {
@@ -503,6 +505,7 @@ func (d *Store) ingestFederationEventsOnce(
 			if err != nil {
 				return db.FederationIngestResult{}, err
 			}
+			batchEvents = append(batchEvents, feddb.FoldEventFromDBEvent(event))
 			result.Events = append(result.Events, event)
 			result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
 			// The change comes from the pushing spoke, so a claim another
@@ -553,6 +556,7 @@ func (d *Store) ingestFederationEventsOnce(
 			} else {
 				err = d.materializeFederatedProjectScopedTx(ctx, tx, p.ProjectID, federatedMaterializeOptions{
 					issueScope:        scope,
+					batchEvents:       batchEvents,
 					reconcileLinks:    linksAffected,
 					reconcileCron:     materialization.cronAffected,
 					acceptedEventUIDs: result.InsertedEventUIDs,
@@ -1637,13 +1641,26 @@ func currentFederatedIssueUIDSet(ctx context.Context, tx *sql.Tx, projectID int6
 	if err != nil {
 		return nil, err
 	}
-	query := `
+	var query string
+	var args []any
+	if len(scope) > 0 {
+		query = `
+		WITH scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?))
+		SELECT e.issue_uid
+		  FROM scope s
+		  CROSS JOIN events e ON e.issue_uid = s.uid
+		 WHERE e.project_id = ?
+		   AND e.type IN ('issue.created', 'issue.snapshot', 'issue.moved')`
+		args = []any{encodeFederationUIDArray(scope), projectID}
+	} else {
+		query = `
 		SELECT issue_uid
 		  FROM events
 		 WHERE project_id = ?
 		   AND issue_uid IS NOT NULL
 		   AND type IN ('issue.created', 'issue.snapshot', 'issue.moved')`
-	query, args := scopedFederationRows(query, projectID, "issue_uid", scope)
+		args = []any{projectID}
+	}
 	eventRows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list event issue uids: %w", err)
@@ -1661,7 +1678,20 @@ func currentFederatedIssueUIDSet(ctx context.Context, tx *sql.Tx, projectID int6
 
 func materializedIssueUIDSet(ctx context.Context, tx *sql.Tx, projectID int64, scope ...string) (map[string]struct{}, error) {
 	out := map[string]struct{}{}
-	query, args := scopedFederationRows(`SELECT uid FROM issues WHERE project_id = ?`, projectID, "uid", scope)
+	var query string
+	var args []any
+	if len(scope) > 0 {
+		query = `
+		WITH scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?))
+		SELECT i.uid
+		  FROM scope s
+		  CROSS JOIN issues i ON i.uid = s.uid
+		 WHERE i.project_id = ?`
+		args = []any{encodeFederationUIDArray(scope), projectID}
+	} else {
+		query = `SELECT uid FROM issues WHERE project_id = ?`
+		args = []any{projectID}
+	}
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list current issue uids: %w", err)

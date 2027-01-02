@@ -8,7 +8,6 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/crondb"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type preparedFederationRebuildProject struct {
@@ -277,12 +276,6 @@ func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared prep
 				return err
 			}
 			if err := reconcileFederatedLinkRows(ctx, tx, m.links, ids, rows, bumped); err != nil {
-				return err
-			}
-		}
-		for _, p := range prepared.projects {
-			ids := append([]int64{p.id}, p.materialization.linkProjects...)
-			if err := feddb.RestoreFederationImportMappings(ctx, tx, ids...); err != nil {
 				return err
 			}
 		}

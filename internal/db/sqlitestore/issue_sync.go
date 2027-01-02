@@ -158,7 +158,7 @@ func rejectExternalRootIssueSyncSourceTx(
 	projectID int64,
 	sourceKey string,
 ) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, projectID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET created_at=created_at WHERE id=?`, projectID); err != nil {
 		return fmt.Errorf("lock issue sync project: %w", err)
 	}
 	var bindingID int64

@@ -9,9 +9,9 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-// Upgrading schema 76 to 77 adds federation_reset_import_mappings in place so
+// Upgrading schema 78 to 79 adds federation_reset_import_mappings in place so
 // a spoke preserves import mappings across federation project resets.
-func TestFederationResetImportMappingsUpgradeVersion76InPlace(t *testing.T) {
+func TestFederationResetImportMappingsUpgradeVersion78InPlace(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	store, err := sqlitestore.Open(ctx, path)
@@ -29,7 +29,7 @@ func TestFederationResetImportMappingsUpgradeVersion76InPlace(t *testing.T) {
 		HubProjectID: 42, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "worker", Enabled: true, PushEnabled: true,
 	})
 	require.NoError(t, err)
-	stampSchemaVersion(ctx, t, store, 76)
+	stampSchemaVersion(ctx, t, store, 78)
 	require.NoError(t, store.Close())
 
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))

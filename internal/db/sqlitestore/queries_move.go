@@ -44,7 +44,7 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 	if err := ensureFederatedMoveAllowedTx(ctx, tx, in.FromProjectID, in.ToProjectID); err != nil {
 		return out, err
 	}
-	inputs, err := db.IssueMoveTreeInputs(ctx, tx, in)
+	inputs, err := db.IssueMoveTreeInputs(ctx, tx, in, false)
 	if err != nil {
 		return out, err
 	}
@@ -310,7 +310,9 @@ func rejectIssueMoveExternalRootIssueSyncTx(
 	sourceProjectID int64,
 	targetProjectID int64,
 ) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, targetProjectID); err != nil {
+	// Take the write lock through a plain column. Assigning the primary key makes
+	// SQLite recheck every row that references the project.
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET created_at=created_at WHERE id=?`, targetProjectID); err != nil {
 		return fmt.Errorf("lock issue move target project: %w", err)
 	}
 	var bindingID int64
@@ -340,14 +342,28 @@ func issueMoveImportMappingCollisions(
 	rows, err := tx.QueryContext(ctx, `
 		SELECT source.source, source.external_id, source.object_type
 		  FROM import_mappings source
-		  JOIN import_mappings target
-		    ON target.project_id = ?
-		   AND target.source = source.source
-		   AND target.external_id = source.external_id
-		   AND target.object_type = source.object_type
-		 WHERE source.issue_id = ? AND source.project_id = ?
+		  JOIN issues source_issue ON source_issue.id = source.issue_id
+		 WHERE source.issue_id = ?
+		   AND source.project_id = ?
+		   AND (
+		     EXISTS (
+		       SELECT 1 FROM import_mappings target
+		        WHERE target.project_id = ?
+		          AND target.source = source.source
+		          AND target.external_id = source.external_id
+		          AND target.object_type = source.object_type
+		     )
+		     OR EXISTS (
+		       SELECT 1 FROM federation_reset_import_mappings target
+		        WHERE target.owner_project_id = ?
+		          AND target.source = source.source
+		          AND target.external_id = source.external_id
+		          AND target.object_type = source.object_type
+		          AND target.issue_uid <> source_issue.uid
+		     )
+		   )
 		 ORDER BY source.source, source.object_type, source.external_id
-		 LIMIT 20`, targetProjectID, issueID, sourceProjectID)
+		 LIMIT 20`, issueID, sourceProjectID, targetProjectID, targetProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("check issue move import mapping collisions: %w", err)
 	}

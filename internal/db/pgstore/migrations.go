@@ -155,7 +155,13 @@ var federationQuarantineGroupsMigrationSQL string
 //go:embed migrations/000076_event_issue_status_index.up.sql
 var eventIssueStatusIndexMigrationSQL string
 
-//go:embed migrations/000077_federation_reset_import_mappings.up.sql
+//go:embed migrations/000077_search_vector_size.up.sql
+var searchVectorSizeMigrationSQL string
+
+//go:embed migrations/000078_federation_link_refs.up.sql
+var federationLinkRefsMigrationSQL string
+
+//go:embed migrations/000079_federation_reset_import_mappings.up.sql
 var federationResetImportMappingsMigrationSQL string
 
 // Migration is one immutable Postgres schema transition. Assets form an exact
@@ -245,7 +251,9 @@ var migrationAssets = []Migration{
 	{FromVersion: 73, ToVersion: 74, Name: "000074_search_fold.up.sql", SQL: searchFoldMigrationSQL},
 	{FromVersion: 74, ToVersion: 75, Name: "000075_federation_quarantine_groups.up.sql", SQL: federationQuarantineGroupsMigrationSQL},
 	{FromVersion: 75, ToVersion: 76, Name: "000076_event_issue_status_index.up.sql", SQL: eventIssueStatusIndexMigrationSQL},
-	{FromVersion: 76, ToVersion: 77, Name: "000077_federation_reset_import_mappings.up.sql", SQL: federationResetImportMappingsMigrationSQL},
+	{FromVersion: 76, ToVersion: 77, Name: "000077_search_vector_size.up.sql", SQL: searchVectorSizeMigrationSQL},
+	{FromVersion: 77, ToVersion: 78, Name: "000078_federation_link_refs.up.sql", SQL: federationLinkRefsMigrationSQL},
+	{FromVersion: 78, ToVersion: 79, Name: "000079_federation_reset_import_mappings.up.sql", SQL: federationResetImportMappingsMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

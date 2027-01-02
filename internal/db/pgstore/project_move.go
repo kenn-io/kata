@@ -31,7 +31,7 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 		if err := ensureFederatedMoveAllowedTx(ctx, tx, input.FromProjectID, input.ToProjectID); err != nil {
 			return err
 		}
-		inputs, err := db.IssueMoveTreeInputs(ctx, tx, input)
+		inputs, err := db.IssueMoveTreeInputs(ctx, tx, input, true)
 		if err != nil {
 			return err
 		}
@@ -273,12 +273,26 @@ func issueMoveImportMappingCollisionsTx(
 ) ([]db.ProjectMergeImportMappingCollision, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT source.source, source.external_id, source.object_type
 FROM import_mappings source
-JOIN import_mappings target
-  ON target.project_id = $1
- AND target.source = source.source
- AND target.external_id = source.external_id
- AND target.object_type = source.object_type
-WHERE source.issue_id = $2 AND source.project_id = $3
+JOIN issues source_issue ON source_issue.id = source.issue_id
+WHERE source.issue_id = $2
+  AND source.project_id = $3
+  AND (
+    EXISTS (
+      SELECT 1 FROM import_mappings target
+      WHERE target.project_id = $1
+        AND target.source = source.source
+        AND target.external_id = source.external_id
+        AND target.object_type = source.object_type
+    )
+    OR EXISTS (
+      SELECT 1 FROM federation_reset_import_mappings target
+      WHERE target.owner_project_id = $1
+        AND target.source = source.source
+        AND target.external_id = source.external_id
+        AND target.object_type = source.object_type
+        AND target.issue_uid <> source_issue.uid
+    )
+  )
 ORDER BY source.source, source.object_type, source.external_id
 LIMIT 20`, targetProjectID, issueID, sourceProjectID)
 	if err != nil {

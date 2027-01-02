@@ -373,8 +373,9 @@ func (s *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			}
 		} else {
 			if err := s.materializeFederatedProjectScopedTx(applyCtx, tx, projectID, federatedMaterializeOptions{
-				issueScope:     ack.IssueUIDs,
-				reconcileLinks: true,
+				issueScope:          ack.IssueUIDs,
+				extraParentChildren: ack.ParentChildUIDs,
+				reconcileLinks:      true,
 			}); err != nil {
 				return err
 			}

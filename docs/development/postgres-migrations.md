@@ -847,7 +847,6 @@ Stop daemons and imports, back up the database, and run
 Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
 and matching older binary. SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
-
 ## Schema 76: issue status history index
 
 The 75→76 migration adds the partial index `idx_events_issue_status` on
@@ -865,10 +864,55 @@ backup and matching older binary.
 SQLite builds the index
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup)
 on first start.
+## Schema 77: search data size
 
-## Schema 77: federation reset import mappings
+PostgreSQL refuses search data over 1 MiB for one text, which a list of about
+10,500 links exceeds. The 76→77 migration replaces the function
+`kata_search_vector(text)`. A text that is too long is now saved with the
+separated words of its first 100,000 characters indexed, where the save used to
+fail with SQLSTATE 54000. If even those exceed the limit, for example because
+the server's `unaccent` rules expand the text, the text is saved without search
+data.
 
-The 76→77 migration adds `federation_reset_import_mappings` (with
+The function returns the same result as before for every text already stored, so
+the migration rewrites no rows and rebuilds no index. It finishes at once.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 77. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite has no such limit and only records the new
+version, [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 78: batch-scaled federation link and project event indexes
+
+Scoped federation pushes, spoke pulls, and relay deliveries previously scanned
+each project's event log for `project.%` records and replayed link-affecting
+events across the entire binding group. The 77→78 migration adds the partial
+index `idx_events_project_events` on `events(project_id, id)` for `project.%`
+rows, the immutable SQL function `kata_event_link_uids(text, text, text)`, and
+the partial GIN index `idx_events_link_uids` (`WITH (fastupdate = off)` so
+pending-list writes do not stall zero-match probes) over link-bearing event
+endpoints, then runs `ANALYZE events`. Events without links are excluded from
+the GIN index. Fresh PostgreSQL databases include the same function and indexes.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Building both indexes
+reads `events` and blocks event writes while it runs, so allow an offline
+window sized for the event log. No new table grants are needed unless you
+revoked the default `EXECUTE` privilege on functions; if you did, grant the
+runtime role `EXECUTE` on `kata_event_link_uids(text, text, text)` before
+restarting. Older binaries cannot open schema 78. Rollback requires the
+pre-upgrade backup and matching older binary.
+
+SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup):
+it adds `idx_events_project_events`, the derived `event_link_refs` lookup table
+and its triggers on `events`, and backfills existing link-bearing events in the
+same transaction.
+
+## Schema 79: federation reset import mappings
+
+The 78→79 migration adds `federation_reset_import_mappings` (with
 `idx_federation_reset_import_mappings_owner`) and
 `federation_bindings.replay_generation` so a spoke keeps external import
 mappings across a hub purge reset instead of losing them when the local
@@ -877,6 +921,6 @@ projection is cleared. The table starts empty and changes no existing data.
 Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` as the schema owner. Apply the
 [runtime role grants](../operations/postgres.md) to the new table if default
-privileges did not cover it. Older binaries cannot open schema 77. Rollback
+privileges did not cover it. Older binaries cannot open schema 79. Rollback
 requires the pre-upgrade backup and matching older binary. SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

@@ -1516,14 +1516,27 @@ func (d *Store) materializeFederatedProjectRematch(ctx context.Context, projectI
 
 // federatedMaterializeOptions configures a single scoped or full-project
 // federated materialization pass.
+type deferredScopedLinkDest struct {
+	projectID int64
+	binding   db.FederationBinding
+	issueIDs  map[string]int64
+	scope     []string
+	stale     map[string]int64
+}
+
 type federatedMaterializeOptions struct {
 	// issueScope limits reconciliation to the listed issue UIDs; empty runs a
 	// full project rebuild.
-	issueScope        []string
-	reconcileLinks    bool
-	reconcileCron     bool
-	acceptedEventUIDs []string
-	validator         *crondb.CronReplayValidator
+	issueScope          []string
+	extraLinkScope      []string
+	extraParentChildren []string
+	batchEvents         []db.FoldEvent
+	reconcileLinks      bool
+	reconcileCron       bool
+	acceptedEventUIDs   []string
+	validator           *crondb.CronReplayValidator
+	deferLinksTo        *[]deferredScopedLinkDest
+	bumped              map[int64]struct{}
 }
 
 // materializeFederatedIssuesAfter runs an issue-scoped materialization that
@@ -1659,6 +1672,11 @@ func (d *Store) materializeFederatedProjectScopedTx(
 	if err := d.rehomeFederatedMovedIssues(ctx, tx, moved, projection, decisions, opts.acceptedEventUIDs); err != nil {
 		return err
 	}
+	bumped := opts.bumped
+	if bumped == nil {
+		bumped = map[int64]struct{}{}
+	}
+	var deferredLinks []deferredScopedLinkDest
 	if !db.FollowingMovedProjects(ctx) {
 		for _, pid := range destinations {
 			if pid == projectID {
@@ -1677,15 +1695,18 @@ func (d *Store) materializeFederatedProjectScopedTx(
 			if len(destScope) == 0 {
 				continue
 			}
-			// Destination move passes always reconcile links for moved issues
-			// (matching full rebuild). Cron definitions and runs remain bound
-			// to their own project and never move with issues, so reconcileCron
-			// stays false on destination passes.
+			// Defer destination link reconciliation until after the source
+			// project materializes its rows so a single batch that both moves
+			// an issue and rotates parent edges validates the final post-batch
+			// graph rather than a transient pre-removal state.
 			if err := d.materializeFederatedProjectScopedTx(db.WithMovedProjectPass(ctx), tx, pid, federatedMaterializeOptions{
 				issueScope:        destScope,
+				extraLinkScope:    destScope,
 				reconcileLinks:    true,
 				acceptedEventUIDs: opts.acceptedEventUIDs,
 				validator:         opts.validator,
+				deferLinksTo:      &deferredLinks,
+				bumped:            bumped,
 			}); err != nil {
 				return err
 			}
@@ -1713,7 +1734,6 @@ func (d *Store) materializeFederatedProjectScopedTx(
 			return err
 		}
 	}
-	bumped := map[int64]struct{}{}
 	existingIssues, err := federatedIssueRowsByUID(ctx, tx, projectID, nil, opts.issueScope...)
 	if err != nil {
 		return err
@@ -1748,19 +1768,85 @@ func (d *Store) materializeFederatedProjectScopedTx(
 			}
 		}
 	}
-	if opts.reconcileLinks || len(stale) > 0 {
-		if err := reconcileFederatedLinksScoped(ctx, tx, binding, projectID, issueIDs, opts.issueScope, bumped); err != nil {
+	if opts.deferLinksTo != nil && len(opts.issueScope) > 0 {
+		scope := append([]string(nil), opts.issueScope...)
+		scope = append(scope, opts.extraLinkScope...)
+		for uid := range stale {
+			scope = append(scope, uid)
+		}
+		for _, decision := range decisions {
+			if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
+				scope = append(scope, decision.IssueUID)
+			}
+		}
+		*opts.deferLinksTo = append(*opts.deferLinksTo, deferredScopedLinkDest{
+			projectID: projectID,
+			binding:   binding,
+			issueIDs:  issueIDs,
+			scope:     scope,
+			stale:     stale,
+		})
+		return nil
+	}
+	if opts.reconcileLinks || len(stale) > 0 || len(deferredLinks) > 0 {
+		if len(opts.issueScope) > 0 {
+			extraLinkScope := append([]string(nil), opts.extraLinkScope...)
+			for uid := range stale {
+				extraLinkScope = append(extraLinkScope, uid)
+			}
+			for _, decision := range decisions {
+				if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
+					extraLinkScope = append(extraLinkScope, decision.IssueUID)
+				}
+			}
+			var outOfGroupDests []deferredScopedLinkDest
+			if len(deferredLinks) > 0 {
+				groupIDs, err := federationBindingGroupProjectIDs(ctx, tx, binding)
+				if err != nil {
+					return err
+				}
+				for _, dl := range deferredLinks {
+					if slices.Contains(groupIDs, dl.projectID) {
+						extraLinkScope = append(extraLinkScope, dl.scope...)
+					} else {
+						outOfGroupDests = append(outOfGroupDests, dl)
+					}
+				}
+			}
+			var plan *feddb.ScopedLinkPlan
+			if len(opts.batchEvents) > 0 {
+				plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, opts.batchEvents, true)
+			} else {
+				plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, nil, false)
+			}
+			for _, uid := range opts.extraParentChildren {
+				if uid != "" {
+					plan.ParentChildren[uid] = struct{}{}
+				}
+			}
+			if err := reconcileFederatedLinksScopedPlan(ctx, tx, binding, projectID, issueIDs, opts.issueScope, plan, bumped); err != nil {
+				return err
+			}
+			for _, dl := range outOfGroupDests {
+				destPlan := feddb.BuildScopedLinkPlan(dl.scope, nil, nil, false)
+				if err := reconcileFederatedLinksScopedPlan(ctx, tx, dl.binding, dl.projectID, dl.issueIDs, dl.scope, destPlan, bumped); err != nil {
+					return err
+				}
+			}
+		} else if err := reconcileFederatedLinksScoped(ctx, tx, binding, projectID, issueIDs, opts.issueScope, bumped); err != nil {
 			return err
 		}
-	}
-	if err := feddb.RestoreFederationImportMappings(ctx, tx, projectID); err != nil {
-		return err
 	}
 	if len(opts.issueScope) == 0 {
 		if err := pruneFederatedIssues(ctx, tx, projectID, issueIDs); err != nil {
 			return err
 		}
 		return updateFederatedProjectMetadataTx(ctx, tx, projectID, projection.ProjectMetadata[binding.HubProjectUID])
+	}
+	for _, dl := range deferredLinks {
+		if err := deleteUnreferencedFederatedIssues(ctx, tx, dl.stale); err != nil {
+			return err
+		}
 	}
 	return deleteUnreferencedFederatedIssues(ctx, tx, stale)
 }
@@ -1794,6 +1880,10 @@ func scopedDestinationIssueUIDs(ctx context.Context, tx *sql.Tx, destProjectID i
 	return out, nil
 }
 
+func decisionNeedsMoveApply(projectID int64, d db.FederatedMoveDecision) bool {
+	return !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.TargetID != projectID || d.Park || !d.Active
+}
+
 func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecision, destinations []int64) bool {
 	for _, pid := range destinations {
 		if pid != projectID {
@@ -1801,7 +1891,7 @@ func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecisio
 		}
 	}
 	for _, d := range decisions {
-		if !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.Park || !d.Active {
+		if decisionNeedsMoveApply(projectID, d) {
 			return true
 		}
 	}
@@ -2958,11 +3048,24 @@ func federatedIssueValues(issue db.FoldIssue, shortID string, metadata jsontext.
 }
 
 func federatedIssueRowsByUID(ctx context.Context, tx *sql.Tx, projectID int64, stamp *federationRowHasher, issueScope ...string) (map[string]federatedIssueRow, error) {
-	query := `SELECT uid, id, short_id, title, body, status, closed_reason, owner,
+	var query string
+	var args []any
+	if len(issueScope) > 0 {
+		query = `WITH scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?))
+SELECT i.uid, i.id, i.short_id, i.title, i.body, i.status, i.closed_reason, i.owner,
+ CAST(i.assignment_expires_on AS TEXT), i.priority, i.author, CAST(i.created_at AS TEXT),
+ CAST(i.updated_at AS TEXT), CAST(i.closed_at AS TEXT), CAST(i.deleted_at AS TEXT), i.metadata
+ FROM scope s
+ CROSS JOIN issues i ON i.uid = s.uid
+ WHERE i.project_id = ?`
+		args = []any{encodeFederationUIDArray(issueScope), projectID}
+	} else {
+		query = `SELECT uid, id, short_id, title, body, status, closed_reason, owner,
  CAST(assignment_expires_on AS TEXT), priority, author, CAST(created_at AS TEXT),
  CAST(updated_at AS TEXT), CAST(closed_at AS TEXT), CAST(deleted_at AS TEXT), metadata
  FROM issues WHERE project_id = ?`
-	query, args := scopedFederationRows(query, projectID, "uid", issueScope)
+		args = []any{projectID}
+	}
 	if stamp != nil {
 		query += " ORDER BY id"
 	}
@@ -3099,12 +3202,24 @@ func federatedExternalCommentOwnedTx(ctx context.Context, tx *sql.Tx, commentID 
 }
 
 func federatedCommentRowsByUID(ctx context.Context, tx *sql.Tx, projectID int64, stamp *federationRowHasher, issueScope ...string) (map[string]federatedCommentRow, error) {
-	query := `
+	var query string
+	var args []any
+	if len(issueScope) > 0 {
+		query = `WITH scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?))
+		SELECT c.uid, c.id, c.issue_id, c.author, CAST(c.created_at AS TEXT), c.body, c.teammate, CAST(c.edited_at AS TEXT)
+		  FROM scope s
+		  CROSS JOIN issues i ON i.uid = s.uid
+		  CROSS JOIN comments c ON c.issue_id = i.id
+		 WHERE i.project_id = ?`
+		args = []any{encodeFederationUIDArray(issueScope), projectID}
+	} else {
+		query = `
 		SELECT c.uid, c.id, c.issue_id, c.author, CAST(c.created_at AS TEXT), c.body, c.teammate, CAST(c.edited_at AS TEXT)
 		  FROM comments c
 		  JOIN issues i ON i.id = c.issue_id
 		 WHERE i.project_id = ?`
-	query, args := scopedFederationRows(query, projectID, "i.uid", issueScope)
+		args = []any{projectID}
+	}
 	if stamp != nil {
 		query += " ORDER BY c.id"
 	}
@@ -3207,12 +3322,24 @@ func reconcileFederatedLabelsFromRows(ctx context.Context, tx *sql.Tx, issueIDs 
 }
 
 func federatedLabelKeys(ctx context.Context, tx *sql.Tx, projectID int64, stamp *federationRowHasher, issueScope ...string) (map[federatedLabelKey]struct{}, error) {
-	query := `
+	var query string
+	var args []any
+	if len(issueScope) > 0 {
+		query = `WITH scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?))
+		SELECT il.issue_id, il.label
+		  FROM scope s
+		  CROSS JOIN issues i ON i.uid = s.uid
+		  CROSS JOIN issue_labels il ON il.issue_id = i.id
+		 WHERE i.project_id = ?`
+		args = []any{encodeFederationUIDArray(issueScope), projectID}
+	} else {
+		query = `
 		SELECT il.issue_id, il.label
 		  FROM issue_labels il
 		  JOIN issues i ON i.id = il.issue_id
 		 WHERE i.project_id = ?`
-	query, args := scopedFederationRows(query, projectID, "i.uid", issueScope)
+		args = []any{projectID}
+	}
 	if stamp != nil {
 		query += " ORDER BY il.issue_id,il.label"
 	}
@@ -3276,10 +3403,7 @@ func reconcileFederatedLinksScoped(
 	if err != nil {
 		return err
 	}
-	if err := reconcileFederatedLinkGroupScoped(ctx, tx, projectIDs, projectIDs, currentProjectID, currentIssueIDs, currentIssueScope, bumped); err != nil {
-		return err
-	}
-	return feddb.RestoreFederationImportMappings(ctx, tx, projectIDs...)
+	return reconcileFederatedLinkGroupScoped(ctx, tx, projectIDs, projectIDs, currentProjectID, currentIssueIDs, currentIssueScope, bumped)
 }
 
 func reconcileFederatedLinkGroup(

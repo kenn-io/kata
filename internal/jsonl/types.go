@@ -55,6 +55,9 @@ const (
 	// KindMCPEventSubscription appears only in full exports. It is written
 	// last so it never reorders the older kinds.
 	KindMCPEventSubscription Kind = "mcp_event_subscription"
+	// KindFederationResetImportMapping appears only in full exports. It carries
+	// saved external import mappings waiting for a federation reset replay.
+	KindFederationResetImportMapping Kind = "federation_reset_import_mapping"
 )
 
 // Sentinel errors returned by the decoder for malformed or out-of-order envelopes.
@@ -68,8 +71,9 @@ var kindOrder = map[Kind]int{
 	KindTeam: 28, KindTeamMembership: 29, KindProjectAccessPolicy: 30,
 	KindProjectCronAccessPolicy: 31, KindRootKey: 32, KindEventProvenance: 33, KindEntityProvenance: 34,
 	KindRelayOutbox: 35, KindRelayInbox: 36, KindRelayCursors: 37,
-	KindEmbeddingArtifact:    38,
-	KindMCPEventSubscription: 39,
+	KindEmbeddingArtifact:            38,
+	KindMCPEventSubscription:         39,
+	KindFederationResetImportMapping: 40,
 	KindMeta:                 0,
 	KindProject:              1,
 	KindProjectAlias:         2,
