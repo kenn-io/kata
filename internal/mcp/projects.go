@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -70,6 +72,12 @@ type ProjectUpdateInput struct {
 	To       string         `json:"to,omitempty"`
 	AliasID  int64          `json:"alias_id,omitempty"`
 	Force    bool           `json:"force,omitempty"`
+}
+
+// UnmarshalJSON preserves exact JSON number literals in project metadata.
+func (in *ProjectUpdateInput) UnmarshalJSON(data []byte) error {
+	type plain ProjectUpdateInput
+	return json.Unmarshal(data, (*plain)(in), jsonutil.PreserveNumberLiterals())
 }
 
 // ProjectMutationOutput reports a project mutation.
