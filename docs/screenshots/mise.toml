@@ -5,9 +5,11 @@ locked = true
 lockfile = true
 lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64", "windows-arm64"]
 
-[tools]
 # The docs screenshots and their tests depend on this release's SVG output.
-"github:charmbracelet/freeze" = "0.2.2"
+# Freeze has no ARM64 build for Windows, which can run the x64 one.
+[tools."github:charmbracelet/freeze"]
+version = "0.2.2"
+platforms.windows-arm64 = { asset_pattern = "freeze_*_Windows_x86_64.zip" }
 
 [tasks.generate]
 description = "Generate the docs screenshots"

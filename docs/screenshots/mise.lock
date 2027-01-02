@@ -31,13 +31,21 @@ checksum_source = "mise-versions"
 url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Darwin_x86_64.tar.gz"
 url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747185"
 
-[tools."github:charmbracelet/freeze"."platforms.windows-arm64"]
-checksum = "sha256:e5b4eb0f6a27e8ac948f2884ad28816b85862a8074f5afc0a6718af7ceb87d69"
-checksum_source = "mise-versions"
-url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Netbsd_arm64.tar.gz"
-url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747194"
-
 [tools."github:charmbracelet/freeze"."platforms.windows-x64"]
+checksum = "sha256:971fc4b83ca797835505929620012db39a9c5aa849dccca369e852575fb1d344"
+checksum_source = "mise-versions"
+url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Windows_x86_64.zip"
+url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747196"
+
+[[tools."github:charmbracelet/freeze"]]
+version = "0.2.2"
+backend = "github:charmbracelet/freeze"
+specifiers = ["0.2.2"]
+
+[tools."github:charmbracelet/freeze".options]
+asset_pattern = "freeze_*_Windows_x86_64.zip"
+
+[tools."github:charmbracelet/freeze"."platforms.windows-arm64"]
 checksum = "sha256:971fc4b83ca797835505929620012db39a9c5aa849dccca369e852575fb1d344"
 checksum_source = "mise-versions"
 url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Windows_x86_64.zip"
