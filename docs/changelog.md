@@ -62,6 +62,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   it. Kata refuses the character in new text, and importing an export into
   PostgreSQL names the comment or task that holds it. See
   [Text with a NUL character](operations/federation.md#text-with-a-nul-character).
+- Choose where to save an attachment whose name starts with a dot or contains a
+  colon. [`kata docbank attachments get`](reference/cli.md) now asks for `-o` in
+  that case. It used to create the hidden file in the current folder.
+- Keep `kata init` inside the repository. It now refuses a `.kata.toml` that
+  links to a file elsewhere, as it already did with `--workspace`.
 - Restore a backup of a disconnected shared project with `--new-instance` on
   PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)

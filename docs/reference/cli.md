@@ -4364,7 +4364,9 @@ read. Without `--reuse-existing`, each add or link creates a reference.
 
 `<attachment>` accepts a full ID or a unique suffix, and uploads are limited to
 256 MiB per file. `get` checks the stored byte count before publishing and
-requires `--force` to replace a destination. `rm` clears only that file's
+requires `--force` to replace a destination. Without `-o`, it saves the file
+under its own name in the current folder, unless that name starts with a dot or
+contains a colon. `rm` clears only that file's
 metadata key. All commands support the usual output modes.
 
 To point the daemon for the current `KATA_HOME` at a Docbank, run
