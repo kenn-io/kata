@@ -96,9 +96,10 @@ func RetainFederationAdoptedComments(ctx context.Context, tx *sql.Tx, projectID 
 	return err
 }
 
-// FederationUnresolvedEventSQL excludes events already accepted or superseded on leave.
+// FederationUnresolvedEventSQL excludes events already accepted or superseded on leave,
+// as well as historical imported closes restored from adoption or hub baselines.
 func FederationUnresolvedEventSQL(alias string) string {
-	return alias + `.type IN (` + FederationPushEventTypesSQL() + `) AND NOT EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid)`
+	return alias + `.type IN (` + FederationPushEventTypesSQL() + `) AND NOT ` + IsImportedCloseSQL(alias) + ` AND NOT EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid)`
 }
 
 // RecordFederationAcknowledgedEvents retains exact accepted event identities.

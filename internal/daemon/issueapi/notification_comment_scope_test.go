@@ -79,9 +79,10 @@ func checkNotificationCommentLateDetach(t *testing.T, detachSource bool, kind st
 	cfg.Auth.Token = "bootstrap-token"
 	d := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = d.Close() })
-	// Materialize valid, bounded UTF-8 while keeping arbitrary text in the
-	// generator. The prefix meets every canonical kind's evidence minimum.
-	runes := []rune(suffix)
+	// Materialize valid, bounded UTF-8 without NUL, which the API refuses, while
+	// keeping arbitrary text in the generator. The prefix meets every canonical
+	// kind's evidence minimum.
+	runes := []rune(strings.ReplaceAll(suffix, "\x00", ""))
 	evidence := "An independently reproduced response with enough evidence for verification. " + string(runes[:min(len(runes), 128)])
 	body, err := json.Marshal(map[string]any{
 		"reply_to": target.UID, "kind": kind, "force": true,

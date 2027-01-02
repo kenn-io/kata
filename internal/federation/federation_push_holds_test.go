@@ -559,3 +559,14 @@ func TestFederationPushSubjects(t *testing.T) {
 		})
 	}
 }
+
+// SQLite spokes and hubs exchanged text with a NUL character before Kata
+// refused it in new text. A hub that refused that history would hold it back.
+func TestSyncFederationSQLiteHubStillTakesNULText(t *testing.T) {
+	f := newHoldFixture(t, "sqlite")
+	issue := f.create(t, "Build fails")
+	f.comment(t, issue, "cut\x00off", "")
+	require.NoError(t, f.sync(t))
+	require.Equal(t, []string{"cut\x00off"}, f.hubComments(t, issue))
+	require.Empty(t, f.quarantines(t))
+}

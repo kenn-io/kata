@@ -367,6 +367,27 @@ func TestDoctorStripsTerminalControlsFromReportedAPIVersion(t *testing.T) {
 	require.NotContains(t, summary, "\n")
 }
 
+func TestDoctorDocbankShowsLocalVaultPath(t *testing.T) {
+	_, workspace := doctorTestEnv(t)
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
+	health := `{"ok":true,"schema_version":28,"api_schema_version":"0.146.0","db_path":"/data/kata.db","docbank_config":{"configured":true,"state":"local","local_home":"/srv/team-docbank"}}`
+	ctx := doctorServerContext(t, map[string]string{"/api/v1/health": health}, nil)
+
+	finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
+	require.EqualValues(t, "info", finding.Status)
+	require.Contains(t, finding.Summary, "Selected daemon uses the local Docbank")
+	require.Contains(t, finding.Details, "vault: /srv/team-docbank")
+
+	// Control characters in local_home are stripped before display.
+	dirtyHealth := `{"ok":true,"schema_version":28,"api_schema_version":"0.146.0","db_path":"/data/kata.db","docbank_config":{"configured":true,"state":"local","local_home":"/srv/team\u001b[2J\nforged"}}`
+	ctx = doctorServerContext(t, map[string]string{"/api/v1/health": dirtyHealth}, nil)
+	dirtyFinding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
+	for _, detail := range dirtyFinding.Details {
+		require.NotContains(t, detail, "\x1b")
+		require.NotContains(t, detail, "\n")
+	}
+}
+
 func TestDoctorProfileIdentityUsesBoundedTimeout(t *testing.T) {
 	instanceCalls := &atomic.Int32{}
 	server := setupDoctorLocalProfileTarget(t, func(uid string, w http.ResponseWriter, _ *http.Request) {

@@ -47,7 +47,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 	var after int64
 	for {
 		// #nosec G202 -- The event-type predicate is fixed native SQL; all project and cursor values remain bound.
-		rows, err := tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=$1 AND e.id>$2 AND `+pgFederationPushEventTypeCondition("e.type")+` AND NOT `+db.FederationPrivateEventSQL("e")+` ORDER BY e.id LIMIT 100`, projectID, after)
+		rows, err := tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=$1 AND e.id>$2 AND e.type<>'issue.close_history' AND `+pgFederationPushEventTypeCondition("e.type")+` AND NOT `+db.FederationPrivateEventSQL("e")+` ORDER BY e.id LIMIT 100`, projectID, after)
 		if err != nil {
 			return err
 		}

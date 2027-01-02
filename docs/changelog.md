@@ -9,6 +9,19 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Linking an existing Docbank file now needs access to every project on the
+  daemon, because the vault has no access rules of its own. Before, anyone who
+  could edit one task could link, and so download, any file in the vault.
+  Uploading still works for everyone who can edit the task. Upgrade computers
+  and relays together with the hub, or linking from them can fail with
+  `hub_credential_rejected`. See
+  [Link a file](guide/attachments.md#link-a-file-already-in-docbank).
+- Keep using the Docbank vault you approved. `kata docbank setup` now saves the
+  vault's folder as `home` in `[docbank]`. Before, a daemon that started without
+  `DOCBANK_HOME` could share files from `~/.docbank` instead. If you already use
+  another vault, add its folder as `home`. Older Kata versions refuse to start
+  with that line; see
+  [Connect from the terminal](guide/attachments.md#connect-from-the-terminal).
 - Start the daemon even when the scheduled backup folder is unavailable, such
   as an external drive that is not connected. Kata shows the error in Settings,
   logs it, and retries at the next backup interval, creating the storage
@@ -22,6 +35,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   lost. After a skip, move affected tasks on the hub while surviving skipped
   work remains, because your computer can refuse to move them. See
   [What a reset keeps](operations/federation.md#what-a-reset-keeps).
+- Keep the current close message, evidence, author, timestamp, and successor of
+  closed tasks on directly joined spokes after a hub purge or a fresh join. Hub
+  baselines now carry each closed issue's effective close record so
+  `kata audit closes`, close-message `kata search`, and `kata show` stay
+  complete on upgraded spokes without disrupting older spokes. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See
@@ -44,6 +63,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   sync stops until you retry or skip one. The hub doesn't need an update. On
   PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
   up. See [Quarantine](operations/federation.md#quarantine).
+- Keep syncing with a PostgreSQL hub when an old comment or description holds a
+  NUL character, which cut-off logs sometimes contain. PostgreSQL can't store it,
+  so one such comment used to stop everything you sent after it. Now only that
+  task waits in the quarantine. Update the hub and the computers that send to
+  it. Kata refuses the character in new text, and importing an export into
+  PostgreSQL names the comment or task that holds it. See
+  [Text with a NUL character](operations/federation.md#text-with-a-nul-character).
 - Restore a backup of a disconnected shared project with `--new-instance` on
   PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
@@ -495,6 +521,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   later full exports don't contain them. Records from earlier purges keep their
   titles. See
   [Project commands](guide/workspaces-projects.md#project-commands) for what stays.
+- Open a closed issue quickly however often it has been edited. Showing a closed
+  issue used to load its whole history, so one with 217,000 metadata changes
+  took about 50 seconds and 6 GB of memory, enough to crash the daemon on a small
+  server. It now takes a few milliseconds. SQLite adds the schema 76 index at
+  startup. On PostgreSQL, run `kata storage postgres migrate` before starting the
+  new binary. See
+  [schema 76](development/postgres-migrations.md#schema-76-issue-status-history-index).
 
 ## 0.28.0
 <small>2026-12-23</small>

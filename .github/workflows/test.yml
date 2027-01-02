@@ -769,9 +769,27 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'postgres')) }}
     # Tests run on the oldest supported PostgreSQL, so newer-only SQL fails here.
-    name: PostgreSQL pg17 conformance
+    name: PostgreSQL pg17 conformance (${{ matrix.shard }})
     runs-on: *linux-runner
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: storage
+            # Runs every package in POSTGRES_PACKAGES not assigned to another shard,
+            # so adding a package to POSTGRES_PACKAGES never drops it silently.
+            packages: ""
+            run_single: false
+          - shard: daemon
+            packages: &postgres-daemon-packages >-
+              .
+              ./internal/daemon/storetest
+              ./internal/mcpevents
+            run_single: true
+          - shard: federation
+            packages: &postgres-federation-packages ./internal/federation/storetest
+            run_single: false
 
     steps:
       - name: Check out repository
@@ -827,25 +845,57 @@ jobs:
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
           POSTGRES_PACKAGES: *postgres-packages
           POSTGRES_TESTS: *postgres-tests
+          SHARD_NAME: ${{ matrix.shard }}
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          POSTGRES_DAEMON_PACKAGES: *postgres-daemon-packages
+          POSTGRES_FEDERATION_PACKAGES: *postgres-federation-packages
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
-        run: >-
-          env -u KATA_AUTH_TOKEN
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/postgres-pg17.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/postgres-pg17-reruns.txt"
-          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 1
+        run: |
+          # shellcheck disable=SC2086 # Package lists hold several arguments.
+          all_packages=$(go list $POSTGRES_PACKAGES)
+          # shellcheck disable=SC2086 # Package lists hold several arguments.
+          daemon_packages=$(go list $POSTGRES_DAEMON_PACKAGES)
+          # shellcheck disable=SC2086 # Package lists hold several arguments.
+          federation_packages=$(go list $POSTGRES_FEDERATION_PACKAGES)
+          assigned_packages=$(printf '%s\n%s\n' "$daemon_packages" "$federation_packages")
+          missing=$(printf '%s\n' "$assigned_packages" | grep -vxF "$all_packages" || true)
+          if [ -n "$missing" ]; then
+            echo "PostgreSQL shard packages missing from POSTGRES_PACKAGES: $missing" >&2
+            exit 1
+          fi
+          dupes=$(printf '%s\n' "$assigned_packages" | sort | uniq -d || true)
+          if [ -n "$dupes" ]; then
+            echo "Duplicate PostgreSQL shard packages: $dupes" >&2
+            exit 1
+          fi
+          if [ -n "$SHARD_PACKAGES" ]; then
+            # shellcheck disable=SC2086 # SHARD_PACKAGES holds several arguments.
+            packages=$(go list $SHARD_PACKAGES)
+          else
+            packages=$(printf '%s\n' "$all_packages" | grep -vxF "$assigned_packages" || true)
+          fi
+          if [ -z "$packages" ]; then
+            echo "PostgreSQL shard $SHARD_NAME resolved to no packages." >&2
+            exit 1
+          fi
+          env -u KATA_AUTH_TOKEN \
+            go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+            --jsonfile "gotestsum/postgres-pg17-$SHARD_NAME.json" --rerun-fails=2 \
+            --rerun-fails-report "gotestsum/postgres-pg17-$SHARD_NAME-reruns.txt" \
+            --packages "$packages" -- -count=1 -p 1
 
       - name: Upload PostgreSQL test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-reruns.txt') != ''
+        if: ${{ failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-pg17-{0}-reruns.txt', matrix.shard)) != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-postgres-pg17-attempt-${{ github.run_attempt }}
-          path: gotestsum/postgres-pg17.json
+          name: gotestsum-postgres-pg17-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: gotestsum/postgres-pg17-${{ matrix.shard }}.json
           retention-days: 14
           if-no-files-found: ignore
 
       # PostgreSQL tests in internal/cli carry Postgres in their name or are in POSTGRES_TESTS.
       - name: Run PostgreSQL CLI tests and single tests
+        if: matrix.run_single
         env: *postgres-test-env
         run: >-
           env -u KATA_AUTH_TOKEN
@@ -856,7 +906,7 @@ jobs:
           ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 1 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
+        if: ${{ matrix.run_single && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != '') }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-pg17-cli-attempt-${{ github.run_attempt }}

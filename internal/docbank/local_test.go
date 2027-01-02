@@ -171,3 +171,40 @@ func TestLocalFound(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalClientPinnedHomeIgnoresDOCBANK_HOME(t *testing.T) {
+	privateHome := t.TempDir()
+	teamHome := t.TempDir()
+	t.Setenv("DOCBANK_HOME", privateHome)
+
+	privateVault := docbanktest.New(t)
+	privateVault.Publish(t, privateHome)
+	teamVault := docbanktest.New(t)
+	teamVault.Publish(t, teamHome)
+
+	client := docbank.NewLocalClient(docbank.Local{Home: teamHome, Start: publishedOnly.Start})
+	gotHome, ok := client.LocalHome()
+	require.True(t, ok)
+	require.Equal(t, teamHome, gotHome)
+
+	_, err := client.ResolvePath(t.Context(), "/")
+	require.NoError(t, err)
+	require.Len(t, teamVault.Requests(), 1)
+	require.Empty(t, privateVault.Requests(), "pinned local client must never contact DOCBANK_HOME")
+
+	// When the pinned vault is stopped, Start receives the pinned home, never DOCBANK_HOME.
+	stoppedHome := t.TempDir()
+	var started []string
+	startedClient := docbank.NewLocalClient(docbank.Local{
+		Home: stoppedHome,
+		Start: func(_ context.Context, h string) error {
+			started = append(started, h)
+			teamVault.Publish(t, h)
+			return nil
+		},
+	})
+	_, err = startedClient.ResolvePath(t.Context(), "/")
+	require.NoError(t, err)
+	require.Equal(t, []string{stoppedHome}, started)
+	require.Empty(t, privateVault.Requests())
+}

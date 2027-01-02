@@ -2850,6 +2850,9 @@ components:
         configured:
           description: Whether a Docbank integration is configured for this daemon.
           type: boolean
+        local_home:
+          description: Resolved local Docbank vault directory when state is local.
+          type: string
         state:
           description: Docbank configuration mode, independent of reachability.
           enum:

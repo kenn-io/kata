@@ -31,6 +31,10 @@ func linkAttachment(ctx context.Context, cfg httpd.Config, in *api.LinkAttachmen
 	if err != nil {
 		return nil, err
 	}
+	ctx, err = httpd.AuthorizeDocbankVaultReference(ctx, cfg.DB)
+	if err != nil {
+		return nil, err
+	}
 	iss, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 	if err != nil {
 		return nil, err
