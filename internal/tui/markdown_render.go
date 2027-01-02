@@ -6,11 +6,12 @@ import (
 
 func renderMarkdownLines(markdown string, width int) []string {
 	lines, err := markdownrender.RenderLines(markdown, markdownrender.Options{
+		ShowRawHTML:         true,
 		Width:               width,
 		CodeBlockBackground: markdownCodeBlockBackground(),
 	})
 	if err != nil {
-		return wrapBody(sanitizeForDisplay(markdown), width)
+		return wrapBody(sanitizeProse(markdown), width)
 	}
 	if activeColorMode == colorNone {
 		for i := range lines {

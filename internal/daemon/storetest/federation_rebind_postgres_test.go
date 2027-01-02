@@ -12,16 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 )
 
 func TestRebindFederationReplicaWaitsForClaimAcrossPostgresDaemons(t *testing.T) {
@@ -126,14 +127,14 @@ func TestRebindFederationReplicaWaitsForClaimAcrossPostgresDaemons(t *testing.T)
 	claimCredentials.Put(project.UID, credential)
 	rebindCredentials.Put(project.UID, credential)
 
-	claimDaemon := daemon.NewServer(daemon.ServerConfig{
+	claimDaemon := daemon.NewServer(httpd.Config{
 		DB: claimStore, StartedAt: now, FederationCredentials: claimCredentials,
 	})
 	t.Cleanup(func() { require.NoError(t, claimDaemon.Close()) })
 	claimServer := httptest.NewServer(claimDaemon.Handler())
 	t.Cleanup(claimServer.Close)
 
-	rebindDaemon := daemon.NewServer(daemon.ServerConfig{
+	rebindDaemon := daemon.NewServer(httpd.Config{
 		DB: rebindStore, StartedAt: now, FederationCredentials: rebindCredentials,
 		FederationCatalog: []config.CatalogDaemonConfig{{
 			Name: "primary-hub", URL: targetHub.URL,

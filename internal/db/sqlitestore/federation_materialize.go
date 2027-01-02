@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Scoped preparation uses an optimistic transaction. Full-history pulls fold
@@ -26,6 +28,7 @@ type federationMaterialization struct {
 	fullHistory         bool
 	linksAffected       bool
 	issueScope          []string
+	batchEvents         []db.FoldEvent
 	eventStamp          [32]byte
 	rowStamp            [32]byte
 	rowHasher           *federationRowHasher
@@ -46,6 +49,7 @@ type federationMaterialization struct {
 	status          []federatedStatusIntentUpdate
 	binding         db.FederationBinding
 	linkProjects    []int64
+	linkPlan        *feddb.ScopedLinkPlan
 	links           db.FoldProjection
 	issueRows       map[string]federatedIssueRow
 	issueIDs        map[string]int64
@@ -117,7 +121,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		}
 		fresh = append(fresh, event)
 		accepted = append(accepted, event.UID)
-		linksAffected = linksAffected || db.FederationEventAffectsLinks(ev.Type)
+		linksAffected = linksAffected || feddb.FederationEventAffectsLinks(ev.Type)
 		cronOnly = cronOnly && db.EventRequiredFeatures(ev.Type) == db.CronEventFeature
 		if !alreadyStored && event.IssueUID != "" {
 			if _, ok := seenHistory[event.IssueUID]; !ok {
@@ -181,7 +185,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 	if !alreadyStored {
 		events = append(events, fresh...)
 		if len(issueScope) > 0 {
-			events = db.FederationMoveBaselineEvents(events)
+			events = feddb.FederationMoveBaselineEvents(events)
 		}
 	}
 	hasMove := slices.ContainsFunc(events, func(event db.FoldEvent) bool {
@@ -212,12 +216,13 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		return federationMaterialization{fullReplay: true}, nil
 	}
 	if len(issueScope) > 0 && (hasMove || rehome) {
-		cronAffected := db.CronMaterializationNeeded(events, accepted)
+		cronAffected := feddb.CronMaterializationNeeded(events, accepted)
 		if hasFreshMove || rehome {
 			return federationMaterialization{
 				scopedMoves:         true,
 				needsOwnershipFence: true,
 				issueScope:          issueScope,
+				batchEvents:         fresh,
 				linksAffected:       true,
 				cronAffected:        cronAffected,
 			}, nil
@@ -233,6 +238,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 				scopedMoves:         true,
 				needsOwnershipFence: true,
 				issueScope:          issueScope,
+				batchEvents:         fresh,
 				linksAffected:       true,
 				cronAffected:        cronAffected,
 			}, nil
@@ -253,7 +259,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		// page must not reconcile unrelated project metadata.
 		m.projection.ProjectMetadata = nil
 	}
-	m.cronAffected = db.CronMaterializationNeeded(events, accepted)
+	m.cronAffected = feddb.CronMaterializationNeeded(events, accepted)
 	// Provider status intent is enqueued by hub ingest, not spoke pulls.
 	if !alreadyStored {
 		m.status, err = prepareFederatedStatusIntentTx(ctx, tx, projectID, events, accepted, m.projection)
@@ -262,8 +268,27 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		}
 	}
 	if linksAffected {
-		if err := m.foldLinks(ctx, tx, fresh, alreadyStored, nil); err != nil {
-			return federationMaterialization{}, err
+		if len(issueScope) > 0 {
+			var extraLinkScope []string
+			for _, uid := range issueScope {
+				if _, ok := m.projection.Issues[uid]; !ok {
+					extraLinkScope = append(extraLinkScope, uid)
+				}
+			}
+			plan := feddb.BuildScopedLinkPlan(issueScope, extraLinkScope, fresh, true)
+			if !plan.Empty() {
+				projectUID, err := projectUIDTx(ctx, tx, projectID)
+				if err != nil {
+					return federationMaterialization{}, err
+				}
+				if err := m.foldLinksScoped(ctx, tx, projectUID, fresh, alreadyStored, plan); err != nil {
+					return federationMaterialization{}, err
+				}
+			}
+		} else {
+			if err := m.foldLinks(ctx, tx, fresh, alreadyStored, nil); err != nil {
+				return federationMaterialization{}, err
+			}
 		}
 	}
 	if m.fullHistory {
@@ -316,6 +341,32 @@ func federationIssuesHeldElsewhere(ctx context.Context, tx *sql.Tx, projectID in
 	return false, nil
 }
 
+func (m *federationMaterialization) foldLinksScoped(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectUID string,
+	fresh []db.FoldEvent,
+	alreadyStored bool,
+	plan *feddb.ScopedLinkPlan,
+) error {
+	var err error
+	m.linkProjects, err = federationBindingGroupProjectIDs(ctx, tx, m.binding)
+	if err != nil {
+		return err
+	}
+	m.linkPlan = plan
+	m.links, err = foldScopedFederatedLinks(ctx, tx, scopedLinkFoldInput{
+		groupProjectIDs:   m.linkProjects,
+		plan:              plan,
+		fresh:             fresh,
+		alreadyStored:     alreadyStored,
+		overlayProjectUID: projectUID,
+		overlayIssues:     m.projection.Issues,
+		overlayScope:      m.issueScope,
+	})
+	return err
+}
+
 func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, fresh []db.FoldEvent, alreadyStored bool, raw *[]db.FoldEvent) error {
 	var err error
 	m.linkProjects, err = federationBindingGroupProjectIDs(ctx, tx, m.binding)
@@ -323,14 +374,19 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 		return err
 	}
 	var events []db.FoldEvent
-	for _, id := range m.linkProjects {
-		history, err := federationFoldEventsOfTypes(ctx, tx, id, db.FederationLinkAffectingEventTypes())
+	if !m.fullHistory {
+		events, err = federationFoldEventsForProjects(ctx, tx, m.linkProjects)
 		if err != nil {
 			return err
 		}
-		events = append(events, history...)
-	}
-	if m.fullHistory {
+	} else {
+		for _, id := range m.linkProjects {
+			history, err := federationFoldEventsOfTypes(ctx, tx, id, feddb.FederationLinkAffectingEventTypes())
+			if err != nil {
+				return err
+			}
+			events = append(events, history...)
+		}
 		m.recordMoveIssueUIDs(events)
 		m.linkReadProjects = slices.Clone(m.linkProjects)
 		seen := map[string]bool{}
@@ -351,7 +407,7 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 	}
 	if !alreadyStored {
 		for _, event := range fresh {
-			if db.FederationEventAffectsLinks(event.Type) {
+			if feddb.FederationEventAffectsLinks(event.Type) {
 				events = append(events, event)
 			}
 		}
@@ -480,7 +536,7 @@ func (m *federationMaterialization) stampFullHistoryLinks(ctx context.Context, t
 		if id == projectID {
 			continue
 		}
-		stamp, err := federationEventStamp(ctx, tx, id, db.FederationLinkAffectingEventTypes(), nil)
+		stamp, err := federationEventStamp(ctx, tx, id, feddb.FederationLinkAffectingEventTypes(), nil)
 		if err != nil {
 			return err
 		}
@@ -530,13 +586,13 @@ func federationEventStamp(ctx context.Context, tx *sql.Tx, projectID int64, even
 	return [32]byte(h.Sum(nil)), nil
 }
 
-func (m *federationMaterialization) apply(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator) error {
+func (m *federationMaterialization) apply(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator) error {
 	return m.applyWithBumped(ctx, tx, projectID, validator, map[int64]struct{}{})
 }
 
-func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator, bumped map[int64]struct{}) error {
+func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator, bumped map[int64]struct{}) error {
 	if m.cronAffected {
-		if err := db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
+		if err := crondb.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
 			return err
 		}
 	}
@@ -693,6 +749,9 @@ func canonicalFederatedLinkKey(key db.FoldLinkKey) db.FoldLinkKey {
 }
 
 func (m *federationMaterialization) prepareLinks(ctx context.Context, tx *sql.Tx, projectID int64, issueScope []string) error {
+	if m.linkPlan != nil {
+		return m.prepareLinksScoped(ctx, tx, projectID, issueScope)
+	}
 	ids, err := federationGroupIssueIDs(ctx, tx, m.linkProjects, projectID, m.issueIDs, issueScope, m.rowHasher)
 	if err != nil {
 		return err
@@ -734,4 +793,69 @@ func (m *federationMaterialization) prepareLinks(ctx context.Context, tx *sql.Tx
 		}
 	}
 	return validateFederatedParentGraph(graph)
+}
+
+func (m *federationMaterialization) prepareLinksScoped(ctx context.Context, tx *sql.Tx, projectID int64, issueScope []string) error {
+	endpointSet := map[string]struct{}{}
+	for key, state := range m.links.Links {
+		if !state.Present {
+			delete(m.links.Links, key)
+			continue
+		}
+		endpointSet[key.FromUID] = struct{}{}
+		endpointSet[key.ToUID] = struct{}{}
+	}
+	ids, err := federationGroupIssueIDsScoped(ctx, tx, m.linkProjects, projectID, m.issueIDs, issueScope, slices.Sorted(maps.Keys(endpointSet)))
+	if err != nil {
+		return err
+	}
+	for uid := range m.projection.Issues {
+		if _, ok := ids[uid]; !ok {
+			ids[uid] = 0
+		}
+	}
+	m.linkIDs = ids
+
+	var desiredKeys []db.FoldLinkKey
+	var newParentTargets, newParentChildren []string
+	for key := range m.links.Links {
+		_, from := ids[key.FromUID]
+		_, to := ids[key.ToUID]
+		if !from || !to {
+			delete(m.links.Links, key)
+			continue
+		}
+		desiredKeys = append(desiredKeys, key)
+		if key.Type == "parent" {
+			newParentChildren = append(newParentChildren, key.FromUID)
+			newParentTargets = append(newParentTargets, key.ToUID)
+		}
+	}
+
+	loaded, err := federatedScopedLinksAndNeighbors(ctx, tx, m.linkProjects, m.linkPlan, newParentTargets, newParentChildren)
+	if err != nil {
+		return err
+	}
+	if err := validateScopedFederatedParentGraphTx(ctx, tx, m.linkProjects, m.linkPlan, desiredKeys, loaded.existing, loaded.knownParents, loaded.knownChildren); err != nil {
+		return err
+	}
+
+	existing := loaded.existing
+	m.linkRows = existing
+	byUID := make(map[db.FoldLinkKey]db.FoldLinkKey, len(existing))
+	for key := range existing {
+		byUID[canonicalFederatedLinkKey(key)] = key
+	}
+	for key, state := range m.links.Links {
+		oldKey, ok := byUID[canonicalFederatedLinkKey(key)]
+		if !ok {
+			continue
+		}
+		row := existing[oldKey]
+		if row.author == nonEmptyAuthor(state.Author) && (state.CreatedAt == "" || db.SameFederatedTimestamp(row.createdAt, state.CreatedAt)) {
+			delete(existing, oldKey)
+			delete(m.links.Links, key)
+		}
+	}
+	return nil
 }

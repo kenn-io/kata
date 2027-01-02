@@ -1,6 +1,7 @@
 ---
 title: Embedding kata in Go
 description: Mount kata's HTTP service inside a Go application.
+last_edited: 2026-12-31
 ---
 
 # Embedding kata in Go
@@ -21,8 +22,9 @@ and optional MCP Events background workers associated with that handle.
 
 A Postgres-backed service can enable semantic and hybrid issue search with
 `Config.Embeddings`. Set `BaseURL` and `Model` for an embedding server, or set
-`Local` with `Model: "nomic-embed-text"` to use an already installed local
-model server. Kata does not install or download a model for the host. Call
+`Local: true` to use an already installed local model server (leaving `Model`
+empty selects Granite by default; `Model: "nomic-embed-text"` also works
+locally). Kata does not install or download a model for the host. Call
 `Run` to build and update issue vectors. A host that runs its own workers can
 call `RunSemanticIndex` to run only the semantic index reconciler. Writes on
 another replica or from host-owned workers that write directly to storage can
@@ -37,7 +39,9 @@ later attempts. A nil callback allows every project. For excluded projects,
 explicit semantic and hybrid searches return unavailable, while auto search
 falls back to keyword search.
 Daemons sharing a PostgreSQL schema must return the same decision for each
-project because they share the mirror, vector index, and reconciler lease.
+project and use the same `[search.embeddings].comments` value. They share
+the mirror, vector index, and reconciler lease. The lease holder's setting
+determines whether the shared index contains comment vectors.
 The Postgres database needs the pgvector extension. Without it, lexical search
 remains available and semantic search reports the missing extension. After
 installing pgvector, have the schema owner open the service once with
@@ -551,7 +555,7 @@ the provider authorizes that exact token for one project and installation.
 The request carries a candidate federation token, not a daemon administration
 token. The helper itself is trusted local code, not a sandboxed process.
 
-**Development branch; not a tagged release.** The Go package
+The Go package
 `go.kenn.io/kata/pkg/federationprovider` handles the helper exchange. Choose the
 entry point for the code you are writing:
 

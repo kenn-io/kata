@@ -12,11 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestServicePgvectorRecoveryWithSchemaBootstrap(t *testing.T) {
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -43,7 +44,7 @@ func TestServicePgvectorRecoveryWithSchemaBootstrap(t *testing.T) {
 	t.Cleanup(func() {
 		cancelMissing()
 		if missingDone != nil {
-			<-missingDone
+			require.NoError(t, <-missingDone)
 		}
 	})
 	server := httptest.NewServer(service.Handler())

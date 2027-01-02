@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 // ImportReplay atomically restores normalized JSONL records into Postgres.
@@ -23,7 +26,7 @@ func (s *Store) ImportReplay(ctx context.Context, records []db.ImportRecord, opt
 		return err
 	}
 	if !opts.MergeProject {
-		records = db.ReconcileOwnerCronWorkflowReplay(records)
+		records = crondb.ReconcileOwnerCronWorkflowReplay(records)
 	}
 	var finalInstanceUID string
 	err := s.withTx(ctx, sql.LevelReadCommitted, func(tx *sql.Tx) error {
@@ -83,7 +86,7 @@ func (s *Store) importReplayTx(
 	for _, record := range records {
 		skip, err := s.importReplayRecord(ctx, tx, record, opts, skippedLinkIDs, sequenceFloors)
 		if err != nil {
-			return err
+			return nameNULRecord(err, record, records)
 		}
 		switch skip {
 		case replayLinkMissingPeer:
@@ -145,11 +148,6 @@ func (s *Store) importReplayTx(
 	}
 	if err := pgReplayEnsureSystemProject(ctx, tx); err != nil {
 		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO meta(key,value) VALUES('instance_uid',$1) ON CONFLICT(key) DO NOTHING`,
-		preservedInstanceUID); err != nil {
-		return fmt.Errorf("restore target instance_uid: %w", mapSQLError(err, nil))
 	}
 	if !opts.MergeProject {
 		if err := pgReplayRestoreInstanceCreatedAt(ctx, tx, preservedInstanceUID, preservedCreatedAt); err != nil {
@@ -247,6 +245,12 @@ func (s *Store) pgReplayClearTarget(
 		`TRUNCATE TABLE `+strings.Join(quotedAll, ", ")+` RESTART IDENTITY`); err != nil {
 		return "", "", fmt.Errorf("clear import target: %w", mapSQLError(err, nil))
 	}
+	// Receipts and bridge settings are checked against the target's identity
+	// while they are replayed.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO meta(key,value) VALUES('instance_uid',$1)`, preservedInstanceUID); err != nil {
+		return "", "", fmt.Errorf("restore target instance_uid: %w", mapSQLError(err, nil))
+	}
 	return preservedInstanceUID, preservedCreatedAt, nil
 }
 
@@ -260,12 +264,12 @@ func (s *Store) importReplayRecord(
 ) (replayLinkSkip, error) {
 	switch rec := record.(type) {
 	case *db.CronJobExport, *db.CronWorkflowExport, *db.CronRunExport:
-		return replayLinkInserted, db.ReplayCronRecord(ctx, tx, rec, true)
+		return replayLinkInserted, crondb.ReplayCronRecord(ctx, tx, rec, true)
 	case *db.MCPEventSubscriptionExport:
 		if opts.MergeProject {
 			return replayLinkInserted, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindMCPEventSubscription)
 		}
-		return replayLinkInserted, pgReplayError(db.ImportKindMCPEventSubscription, db.ReplayMCPEventSubscription(ctx, tx, rec))
+		return replayLinkInserted, pgReplayError(db.ImportKindMCPEventSubscription, mcpevent.ReplayMCPEventSubscription(ctx, tx, rec))
 	case *db.MetaKV:
 		return replayLinkInserted, pgReplayMeta(ctx, tx, rec, opts, s.instanceUID)
 	case *db.EmbeddingArtifactExport:
@@ -278,7 +282,7 @@ func (s *Store) importReplayRecord(
 		_, err := tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES($1,$2,$3,$4,$5)`, rec.ProjectUID, rec.AuthorityUID, rec.KeyID, base64.StdEncoding.EncodeToString(rec.PublicKey), active)
 		return replayLinkInserted, err
 	case *db.AttributionReceipt:
-		return replayLinkInserted, persistReceiptTx(db.WithRelayStateCapture(ctx), tx, *rec, nil, false)
+		return replayLinkInserted, persistReceiptTx(feddb.WithRelayStateCapture(ctx), tx, *rec, nil, false)
 	case *db.EntityProvenance:
 		_, err := tx.ExecContext(ctx, `INSERT INTO federation_entity_provenance(project_uid,kind,entity_uid,event_uid) VALUES($1,$2,$3,$4)`, rec.ProjectUID, rec.Kind, rec.EntityUID, rec.EventUID)
 		return replayLinkInserted, err
@@ -289,7 +293,7 @@ func (s *Store) importReplayRecord(
 		_, err := tx.ExecContext(ctx, `INSERT INTO team_memberships(team_uid,actor) VALUES($1,$2)`, rec.TeamUID, rec.Actor)
 		return replayLinkInserted, err
 	case *db.ProjectCronAccessPolicy:
-		return replayLinkInserted, db.ImportCronAccessPolicyTx(ctx, tx, *rec)
+		return replayLinkInserted, crondb.ImportCronAccessPolicyTx(ctx, tx, *rec)
 	case *db.ProjectAccessPolicy:
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_access_policies(project_uid,visibility,revision) VALUES($1,$2,$3)`, rec.ProjectUID, rec.Visibility, rec.Revision); err != nil {
 			return replayLinkInserted, err

@@ -1,6 +1,6 @@
 import { FlashBanner } from '@kenn-io/kit-ui'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
-import type { ComponentProps } from 'svelte'
+import { tick, type ComponentProps } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { KataProjectSummary, KataTaskSearchFilters } from '../lib/kata/types'
@@ -71,6 +71,13 @@ describe('Sidebar', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it('hides the Inbox count until the full list arrives', async () => {
+    const view = renderSidebar({ currentView: { ...currentView, name: 'inbox' }, partial: true })
+    expect(screen.getByRole('button', { name: 'Inbox' })).toBeTruthy()
+    await view.rerender({ partial: false })
+    expect(screen.getByRole('button', { name: 'Inbox 0' })).toBeTruthy()
   })
 
   it('renders system views, expanded area groups, and project creation in order', () => {
@@ -282,6 +289,10 @@ describe('Sidebar', () => {
     const input = screen.getByRole('textbox', { name: 'New project name' })
     await waitFor(() => expect(input).toBe(document.activeElement))
     await fireEvent.input(input, { target: { value: 'New Project' } })
+    await fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(input.isConnected).toBe(true)
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onCreateProject).not.toHaveBeenCalled()
     await fireEvent.submit(input.closest('form')!)
 
     expect(await screen.findByText('Project creation refused')).not.toBeNull()
@@ -318,6 +329,64 @@ describe('Sidebar', () => {
     expect(onCreateProject).not.toHaveBeenCalled()
   })
 
+  async function openCreateField(): Promise<HTMLElement> {
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    await waitFor(() => expect(input).toBe(document.activeElement))
+    return input
+  }
+
+  it('on click-away, keeps a typed name and closes an empty field without moving focus', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    input.blur()
+    await tick()
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('example-project')
+
+    input.focus()
+    await fireEvent.input(input, { target: { value: '' } })
+    input.blur()
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('keeps the field focused on a press inside its border', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    // false means the default, which would blur the input, was prevented.
+    expect(await fireEvent.mouseDown(input.parentElement!)).toBe(false)
+  })
+
+  it('returns focus to New project after Escape', async () => {
+    renderSidebar()
+    await fireEvent.keyDown(await openCreateField(), { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
+    )
+  })
+
+  it.each([
+    { moved: false, focused: 'New project' },
+    { moved: true, focused: 'Settings' },
+  ])('focuses $focused after a slow create', async ({ moved, focused }) => {
+    let finish = () => {}
+    const onCreateProject = vi.fn(
+      () =>
+        new Promise<{ changed: boolean }>((resolve) => (finish = () => resolve({ changed: true }))),
+    )
+    renderSidebar({ onCreateProject })
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    if (moved) screen.getByRole('button', { name: 'Settings' }).focus()
+    finish()
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: focused })).toBe(document.activeElement),
+    )
+  })
+
   it('offers Add repository under New project only when linking is available', async () => {
     const view = renderSidebar()
     expect(screen.queryByRole('button', { name: 'Add repository' })).toBeNull()
@@ -331,16 +400,18 @@ describe('Sidebar', () => {
     expect(onAddRepository).toHaveBeenCalledOnce()
   })
 
-  it('discards its local draft when shared project creation ends', async () => {
-    const view = renderSidebar({ creatingProject: true })
-    await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
-      target: { value: 'cancelled-project' },
-    })
-    await view.rerender({ creatingProject: false })
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
-      '',
-    )
+  it('keeps a typed name after Escape until the project is created', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    await fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    const reopened = (await openCreateField()) as HTMLInputElement
+    expect(reopened.value).toBe('example-project')
+    await fireEvent.keyDown(reopened, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(((await openCreateField()) as HTMLInputElement).value).toBe('')
   })
 
   it('resets a project draft after authentication authority changes', async () => {

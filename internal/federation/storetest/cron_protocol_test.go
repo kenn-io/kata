@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-
-	"go.kenn.io/kata/internal/config"
-
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
@@ -51,7 +51,7 @@ func nativeJob(t *testing.T, store db.Storage, project db.Project) (db.CronJob, 
 }
 func nativeHTTP(t *testing.T, store db.Storage) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(daemon.NewServer(daemon.ServerConfig{DB: store, Broadcaster: daemon.NewEventBroadcaster()}).Handler())
+	server := httptest.NewServer(daemon.NewServer(httpd.Config{DB: store, Broadcaster: httpd.NewEventBroadcaster()}).Handler())
 	t.Cleanup(server.Close)
 	return server
 }

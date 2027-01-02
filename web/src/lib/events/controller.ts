@@ -1,3 +1,5 @@
+import { whileVisible } from '@kenn-io/kit-ui'
+
 import { isAuthenticationRequiredError } from '../auth/session'
 import type { EventFrame } from './sse'
 
@@ -228,7 +230,7 @@ export class EventStreamController {
 
 interface RefreshSchedulerOptions {
   refresh: () => Promise<void> | void
-  openEvents: () => void
+  openEvents: () => () => void
   now?: () => Date
   timeZone?: () => string
   wallClockSensitive?: () => boolean
@@ -236,10 +238,11 @@ interface RefreshSchedulerOptions {
 
 export class RefreshScheduler {
   readonly #refresh: () => Promise<void> | void
-  readonly #openEvents: () => void
+  readonly #openEvents: RefreshSchedulerOptions['openEvents']
   readonly #now: () => Date
   readonly #timeZone: () => string
   readonly #wallClockSensitive: () => boolean
+  #stopEvents: (() => void) | undefined
   #pollTimer: ReturnType<typeof setTimeout> | undefined
   #midnightTimer: ReturnType<typeof setTimeout> | undefined
   #wallClockTimer: ReturnType<typeof setTimeout> | undefined
@@ -262,7 +265,7 @@ export class RefreshScheduler {
     this.#updates = updates
     this.#lastTimeZone = this.#timeZone()
     if (updates === 'sse') {
-      this.#openEvents()
+      this.#stopEvents = whileVisible(this.#openEvents)
       this.#scheduleWallClock()
     } else this.#schedulePoll()
     this.#scheduleMidnight()
@@ -270,6 +273,8 @@ export class RefreshScheduler {
 
   stop(): void {
     this.#stopped = true
+    this.#stopEvents?.()
+    this.#stopEvents = undefined
     if (this.#pollTimer !== undefined) clearTimeout(this.#pollTimer)
     if (this.#midnightTimer !== undefined) clearTimeout(this.#midnightTimer)
     if (this.#wallClockTimer !== undefined) clearTimeout(this.#wallClockTimer)

@@ -250,6 +250,35 @@ describe('snapshot refresh scheduling', () => {
     expect(refresh).toHaveBeenCalledOnce()
   })
 
+  it('closes SSE while hidden, only while scheduling over SSE', () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get')
+    const setHidden = (value: boolean) => {
+      hidden.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    const closeEvents = vi.fn()
+    const openEvents = vi.fn(() => closeEvents)
+    const scheduler = new RefreshScheduler({ refresh: vi.fn(), openEvents })
+    setHidden(true)
+    scheduler.start('sse')
+    expect(openEvents).not.toHaveBeenCalled()
+
+    setHidden(false)
+    expect(openEvents).toHaveBeenCalledOnce()
+    setHidden(true)
+    expect(closeEvents).toHaveBeenCalledOnce()
+    setHidden(false)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+
+    scheduler.start('poll')
+    expect(closeEvents).toHaveBeenCalledTimes(2)
+    setHidden(true)
+    setHidden(false)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+    scheduler.stop()
+    hidden.mockRestore()
+  })
+
   it('refreshes on visibility, focus, timezone change, and local midnight', async () => {
     const refresh = vi.fn(async () => undefined)
     let zone = 'America/Chicago'

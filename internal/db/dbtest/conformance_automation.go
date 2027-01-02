@@ -107,7 +107,8 @@ func searchCandidateIDs(candidates []db.SearchCandidate) []int64 {
 	return ids
 }
 
-func eventTypeNames(events []db.Event) []string {
+// EventTypeNames returns the types of the events, in order.
+func EventTypeNames(events []db.Event) []string {
 	types := make([]string, 0, len(events))
 	for _, event := range events {
 		types = append(types, event.Type)
@@ -115,7 +116,8 @@ func eventTypeNames(events []db.Event) []string {
 	return types
 }
 
-func collectExport[T any](sequence iter.Seq2[T, error]) ([]T, error) {
+// CollectExport returns every value of an export, or its first error.
+func CollectExport[T any](sequence iter.Seq2[T, error]) ([]T, error) {
 	var values []T
 	for value, err := range sequence {
 		if err != nil {
@@ -446,7 +448,7 @@ func checkRecurrences(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("attach initial recurrence issue: %w", err)
 	}
-	assert.Equal(t, []string{"recurrence.created", "recurrence.materialized"}, eventTypeNames(attached.Events))
+	assert.Equal(t, []string{"recurrence.created", "issue.metadata_updated", "recurrence.materialized"}, EventTypeNames(attached.Events))
 	linkedIssue, err := store.IssueByID(ctx, initialIssue.ID)
 	if err != nil {
 		return fmt.Errorf("load attached recurrence issue: %w", err)
@@ -667,7 +669,7 @@ func checkRecurrences(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "closed", closedIssue.Status)
 	require.NotEmpty(t, closeEvents)
 	assert.Equal(t, []string{"issue.closed", "issue.created", "recurrence.materialized"},
-		eventTypeNames(closeEvents))
+		EventTypeNames(closeEvents))
 	assert.Contains(t, closeEvents[0].Payload, `"attributed_teammate":"worker"`)
 	assert.NotContains(t, closeEvents[1].Payload, "attributed_teammate")
 	assert.NotContains(t, closeEvents[2].Payload, "attributed_teammate")
@@ -832,19 +834,19 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create close audit project: %w", err)
 	}
-	parent, err := createFixtureIssue(ctx, store, primary.ID, "parent", "author", nil)
+	parent, err := CreateFixtureIssue(ctx, store, primary.ID, "parent", "author", nil)
 	if err != nil {
 		return err
 	}
-	first, err := createFixtureIssue(ctx, store, primary.ID, "first sibling", "agent", nil)
+	first, err := CreateFixtureIssue(ctx, store, primary.ID, "first sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
-	second, err := createFixtureIssue(ctx, store, primary.ID, "second sibling", "agent", nil)
+	second, err := CreateFixtureIssue(ctx, store, primary.ID, "second sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
-	refused, err := createFixtureIssue(ctx, store, primary.ID, "refused sibling", "agent", nil)
+	refused, err := CreateFixtureIssue(ctx, store, primary.ID, "refused sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
@@ -870,7 +872,7 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create archived sibling project: %w", err)
 	}
-	archivedSibling, err := createFixtureIssue(ctx, store, archivedProject.ID, "archived sibling", "agent", nil)
+	archivedSibling, err := CreateFixtureIssue(ctx, store, archivedProject.ID, "archived sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
@@ -943,5 +945,82 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	assert.Equal(t, db.CloseThrottleReasonDuplicateMessage, payload.Reason)
 	assert.Equal(t, parent.ShortID, payload.Parent)
 	assert.Equal(t, &prior, payload.Prior)
+	return nil
+}
+
+// twoDoneWeeklyOccurrences closes the first two tasks of a weekly series as
+// done, leaving the third open. complete closes a task as done and returns the
+// series as it then stands.
+func twoDoneWeeklyOccurrences(t *testing.T, store db.Storage) (first db.Issue, before db.Recurrence, complete func(int64) db.Recurrence) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "weekly")
+	require.NoError(t, err)
+	first, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "scheduler"})
+	require.NoError(t, err)
+	attached, err := store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: first.ID, Recurrence: db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "scheduler", Rule: "FREQ=WEEKLY", DTStart: "2027-01-04", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: "Review"},
+	}})
+	require.NoError(t, err)
+	complete = func(id int64) db.Recurrence {
+		t.Helper()
+		_, _, changed, err := store.CloseIssueWithEvents(ctx, id, "done", "scheduler", "completed", nil)
+		require.NoError(t, err)
+		require.True(t, changed)
+		rec, err := store.GetRecurrenceByID(ctx, attached.Recurrence.ID)
+		require.NoError(t, err)
+		require.NotNil(t, rec.LastMaterializedUID)
+		return rec
+	}
+	second, err := store.IssueByUID(ctx, *complete(first.ID).LastMaterializedUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	return first, complete(second.ID), complete
+}
+
+func checkReclosingEarlierOccurrence(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	first, before, complete := twoDoneWeeklyOccurrences(t, store)
+	tasks := func() int {
+		t.Helper()
+		issues, err := store.ListIssues(ctx, db.ListIssuesParams{ProjectID: first.ProjectID})
+		require.NoError(t, err)
+		return len(issues)
+	}
+	count := tasks()
+
+	// Older releases could move the series back to naming an earlier task as its latest.
+	latest, err := store.IssueByUID(ctx, *before.LastMaterializedUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	skipped, err := store.MaterializeNext(ctx, before.ID, "2027-01-04", "scheduler")
+	require.NoError(t, err)
+	require.True(t, skipped.Skipped)
+	listed, err := store.ListRecurrencesByProject(ctx, first.ProjectID)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, &latest.UID, listed[0].LastMaterializedUID)
+	snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", SelectedIssueUID: latest.UID})
+	require.NoError(t, err)
+	require.Len(t, snapshot.Recurrences, 1)
+	assert.Equal(t, &latest.UID, snapshot.Recurrences[0].LastMaterializedUID)
+	before = complete(latest.ID)
+	count++
+	assert.Equal(t, count, tasks())
+
+	for _, rule := range []string{"FREQ=WEEKLY", "FREQ=DAILY", "FREQ=MONTHLY"} {
+		if rule != before.RRule {
+			patched, err := store.PatchRecurrence(ctx, db.PatchRecurrenceIn{
+				RecurrenceID: before.ID, Actor: "scheduler", IfMatchRev: before.Revision, Update: db.RecurrenceUpdate{Rule: &rule},
+			})
+			require.NoError(t, err)
+			before = patched.Recurrence
+		}
+		_, _, _, err := store.ReopenIssue(ctx, first.ID, "scheduler")
+		require.NoError(t, err)
+		after := complete(first.ID)
+		assert.Equal(t, count, tasks(), rule)
+		assert.Equal(t, before.NextOccurrenceKey, after.NextOccurrenceKey, rule)
+		assert.Equal(t, before.LastMaterializedUID, after.LastMaterializedUID, rule)
+		assert.Equal(t, before.Revision, after.Revision, rule)
+	}
 	return nil
 }

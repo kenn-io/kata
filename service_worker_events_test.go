@@ -3,38 +3,16 @@ package kata
 import (
 	"context"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 )
-
-type recordingWorkerSink struct {
-	mu     sync.Mutex
-	events []db.Event
-}
-
-func (s *recordingWorkerSink) Enqueue(evt db.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, evt)
-}
-
-func (s *recordingWorkerSink) ids() []int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]int64, 0, len(s.events))
-	for _, evt := range s.events {
-		out = append(out, evt.ID)
-	}
-	return out
-}
 
 type workerEventFetcher struct {
 	issues []githubsync.Issue
@@ -90,7 +68,7 @@ func TestServiceRunExpiresTimedAssignments(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, seeded.Changed)
 
-	sub := service.broadcaster.Subscribe(daemon.SubFilter{})
+	sub := service.broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	runCtx, cancelRun := context.WithCancel(ctx)
@@ -102,7 +80,7 @@ func TestServiceRunExpiresTimedAssignments(t *testing.T) {
 	for expired == nil {
 		select {
 		case msg := <-sub.Ch:
-			if msg.Kind == daemon.StreamKindEvent && msg.Event != nil &&
+			if msg.Kind == httpd.StreamKindEvent && msg.Event != nil &&
 				msg.Event.Type == "issue.assignment_expired" {
 				expired = msg.Event
 			}
@@ -157,9 +135,9 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
-	sink := &recordingWorkerSink{}
-	service.publish = daemon.NewEventPublisher(service.broadcaster, sink)
-	sub := service.broadcaster.Subscribe(daemon.SubFilter{})
+	sink := &recordingHookSink{events: make(chan db.Event, 64)}
+	service.publish = httpd.NewEventPublisher(service.broadcaster, sink)
+	sub := service.broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	project, err := service.store.CreateProject(ctx, "spoke-project")
@@ -184,7 +162,7 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 	var broadcastID int64
 	select {
 	case msg := <-sub.Ch:
-		require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+		require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 		require.NotNil(t, msg.Event)
 		broadcastID = msg.Event.ID
 		assert.Equal(t, project.ID, msg.ProjectID)
@@ -192,11 +170,12 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 		require.FailNow(t, "worker import event was never broadcast")
 	}
 
-	require.Eventually(t, func() bool {
-		return len(sink.ids()) > 0
-	}, 5*time.Second, 10*time.Millisecond, "worker import event never reached the hook sink")
-	assert.Contains(t, sink.ids(), broadcastID,
-		"the broadcast event id must also appear on the hook sink")
+	select {
+	case evt := <-sink.events:
+		assert.Equal(t, broadcastID, evt.ID, "the broadcast event id must also appear on the hook sink")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "worker import event never reached the hook sink")
+	}
 
 	cancelRun()
 	select {

@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/transcript"
@@ -104,6 +106,7 @@ type UISessionResponse struct {
 type DocbankConfigHealth struct {
 	Configured bool   `json:"configured" doc:"Whether a Docbank integration is configured for this daemon."`
 	State      string `json:"state" enum:"unconfigured,local,remote" doc:"Docbank configuration mode, independent of reachability."`
+	LocalHome  string `json:"local_home,omitempty" doc:"Resolved local Docbank vault directory when state is local."`
 }
 
 // DocbankHealth reports whether the daemon can resolve its Docbank API key.
@@ -582,6 +585,8 @@ type MutationResponse struct {
 		Changed       bool                 `json:"changed"`
 		Reused        bool                 `json:"reused,omitzero"`
 		ParentReady   *IssueRef            `json:"parent_ready,omitempty" doc:"Open parent with no open children after this close; set only by close."`
+		Successor     *IssueRef            `json:"successor,omitempty" doc:"Open issue that replaces the closed one; set only by a close or close preview that also returns unblocked."`
+		Unblocked     []IssueRef           `json:"unblocked,omitempty" doc:"Other open issues this close leaves with no open blocker; set only by a close or close preview."`
 		Lookalikes    []LookalikeCandidate `json:"lookalikes,omitempty" doc:"Look-alike issues found for a create sent with lookalikes=report; set only by create."`
 	}
 }
@@ -611,6 +616,7 @@ type ListIssuesRequest struct {
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
 	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
+	OmitBody     bool   `query:"omit_body,omitempty" doc:"Leave out issue bodies while keeping metadata whole"`
 
 	ProjectID     int64    `path:"project_id" required:"true"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -639,6 +645,7 @@ type ListAllIssuesRequest struct {
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
 	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
+	OmitBody     bool   `query:"omit_body,omitempty" doc:"Leave out issue bodies while keeping metadata whole"`
 
 	ProjectID     int64    `query:"project_id,omitempty"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -743,7 +750,7 @@ type ListAllIssuesResponse struct {
 	}
 }
 
-// IssueRef is the compact issue identity used for parent context. UID is
+// IssueRef is the compact issue identity used for relationship context. UID is
 // canonical; ShortID and QualifiedID are display projections rendered at the
 // API boundary.
 type IssueRef struct {
@@ -754,11 +761,7 @@ type IssueRef struct {
 	Status      string `json:"status"`
 }
 
-// ShowIssueRequest is GET /api/v1/projects/{id}/issues/{ref}. Ref accepts a
-// short_id (e.g. "abc4"), a qualified short_id (e.g. "kata#abc4"), or a
-// 26-char ULID; the daemon's path resolver picks the matching column.
-// IncludeDeleted=true allows fetching soft-deleted issues; default returns 404
-// for them.
+// CommentSelectors are the query filters for an issue's comments.
 type CommentSelectors struct {
 	Thread  string `query:"thread,omitempty"`
 	Inbound string `query:"inbound,omitempty"`
@@ -769,6 +772,11 @@ type CommentSelectors struct {
 // CommentOut adds authorized graph annotations to a persisted comment.
 type CommentOut = commentref.Record
 
+// ShowIssueRequest is GET /api/v1/projects/{id}/issues/{ref}. Ref accepts a
+// short_id (e.g. "abc4"), a qualified short_id (e.g. "kata#abc4"), or a
+// 26-char ULID; the daemon's path resolver picks the matching column.
+// IncludeDeleted=true allows fetching soft-deleted issues; default returns 404
+// for them.
 type ShowIssueRequest struct {
 	CommentSelectors
 	ProjectID      int64  `path:"project_id" required:"true"`
@@ -1008,6 +1016,11 @@ type LinkChanges struct {
 	RelatedRemoved   []LinkPeer `json:"related_removed,omitempty"`
 }
 
+// BlockingCycle describes a loop of open issues through a newly added link.
+type BlockingCycle struct {
+	Path []IssueRef `json:"path" doc:"The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first."`
+}
+
 // EditIssueResponse extends MutationResponse with a Changes block describing
 // link mutations actually applied. Field-only edits leave Changes empty.
 //
@@ -1021,11 +1034,12 @@ type LinkChanges struct {
 type EditIssueResponse struct {
 	ProjectNameHeader
 	Body struct {
-		Issue   db.Issue     `json:"issue"`
-		Event   *db.Event    `json:"event"`
-		Events  []db.Event   `json:"events,omitempty"`
-		Changed bool         `json:"changed"`
-		Changes *LinkChanges `json:"changes,omitzero"`
+		Issue          db.Issue        `json:"issue"`
+		Event          *db.Event       `json:"event"`
+		Events         []db.Event      `json:"events,omitempty"`
+		Changed        bool            `json:"changed"`
+		Changes        *LinkChanges    `json:"changes,omitzero"`
+		BlockingCycles []BlockingCycle `json:"blocking_cycles,omitempty" doc:"Distinct cycles of open issues visible after commit, with at most one path per added blocking link."`
 	}
 }
 
@@ -1389,6 +1403,43 @@ type ClaimResponseBody struct {
 	PreviousOwner *string    `json:"previous_owner,omitempty"`
 }
 
+// NextClaimAPIVersion is the first daemon API with atomic ready claims.
+const NextClaimAPIVersion = "0.157.0"
+
+// ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
+type ClaimNextReadyIssueRequest struct {
+	ProjectID      int64  `path:"project_id" required:"true"`
+	Authorization  string `header:"Authorization"`
+	IdempotencyKey string `header:"Idempotency-Key" maxLength:"256"`
+	Body           ClaimNextReadyIssueRequestBody
+}
+
+// ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
+type ClaimNextReadyIssueRequestBody struct {
+	Actor         string   `json:"actor,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds" minimum:"60" maximum:"86400"`
+	Labels        []string `json:"labels,omitempty"`
+	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+}
+
+// ClaimNextReadyIssueResponse contains the selected issue or an empty result.
+type ClaimNextReadyIssueResponse struct {
+	Body ClaimNextReadyIssueResponseBody
+}
+
+// ClaimNextReadyIssueResponseBody reports the current assignment.
+type ClaimNextReadyIssueResponseBody struct {
+	Held    bool      `json:"held" doc:"True if the issue was open and its unexpired owner was the caller's actor name when the daemon answered, even if it was released or expired and claimed again under that name. Concurrent runs that need to tell their claims apart should use different actor names. Start work only when it is true. The issue can still be reassigned before the reply arrives."`
+	Issue   *IssueOut `json:"issue"`
+	Changed bool      `json:"changed"`
+}
+
+// TransformSchema preserves the required null value for an empty queue.
+func (ClaimNextReadyIssueResponseBody) TransformSchema(registry huma.Registry, schema *huma.Schema) *huma.Schema {
+	schema.Properties["issue"] = requiredNullableObjectSchema[IssueOut](registry)
+	return schema
+}
+
 // ReadyRequest is GET /api/v1/projects/{id}/ready.
 type ReadyRequest struct {
 	ProjectID     int64    `path:"project_id" required:"true"`
@@ -1580,20 +1631,31 @@ type SearchRequest struct {
 // backend-native lexical relevance (higher = better match), the RRF fusion score (hybrid), or
 // cosine similarity (semantic). MatchedIn lists the contributing sources: FTS
 // column names for the lexical leg plus "semantic" when the vector leg matched.
+// A lexical hit that needs a close message ranks last with score 0 and lists
+// "close_message" in matched_in.
 type SearchHit struct {
-	WebURL    string    `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
-	Issue     db.Issue  `json:"issue"`
-	Successor *IssueRef `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
-	Score     float64   `json:"score"`
-	MatchedIn []string  `json:"matched_in"`
+	WebURL         string         `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
+	Issue          db.Issue       `json:"issue"`
+	Successor      *IssueRef      `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
+	Blocked        bool           `json:"blocked,omitempty,omitzero" doc:"Whether this issue is actively blocked per the ready predicate."`
+	Score          float64        `json:"score"`
+	MatchedIn      []string       `json:"matched_in"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty" doc:"One matching comment for a local hit found only in comments."`
+}
+
+// SearchComment identifies one comment that contributed to a lexical hit.
+type SearchComment struct {
+	Handle  string `json:"handle" doc:"Comment handle as shown by kata show (c: followed by a unique suffix)."`
+	Excerpt string `json:"excerpt" doc:"Plain text around a matched term, limited to 160 characters."`
 }
 
 // SearchResponse mirrors spec §4.10. Mode is the effective mode actually run
-// (always present). Degraded is true either when an auto request fell back to
-// lexical because the vector leg could not run, or when an auto-resolved
-// hybrid search exhausted the label-filtered vector candidate ceiling and may
-// be incomplete. Explicit hybrid/semantic requests return 503 for either
-// condition instead. DegradedReason carries the underlying cause. Both
+// (always present). Degraded signals a lexical fallback or a candidate limit
+// that may have hidden semantic matches. Even explicit hybrid and semantic
+// searches can return degraded results when many matching comments on one
+// issue exhaust the limit without filters. If filters leave too few semantic
+// hits to fill the page at that limit, explicit searches return 503.
+// DegradedReason carries the underlying cause. Both
 // degraded fields are omitted on the baseline path so an unconfigured daemon's
 // response is byte-identical to its pre-semantic shape apart from the
 // always-present mode echo.
@@ -1610,6 +1672,36 @@ type SearchResponse struct {
 	}
 }
 
+// SearchAllRequest selects one creation-ordered page across active projects.
+type SearchAllRequest struct {
+	Query          string   `query:"q" required:"true"`
+	Mode           string   `query:"mode" required:"true" enum:"lexical"`
+	ProjectIDs     []int64  `query:"project_ids,explode" doc:"Restrict to these positive project IDs"`
+	Cursor         string   `query:"cursor,omitempty"`
+	Limit          int      `query:"limit,omitempty" doc:"Maximum results per page, default 20"`
+	Status         string   `query:"status,omitempty" enum:"open,closed"`
+	IncludeDeleted bool     `query:"include_deleted,omitempty"`
+	Labels         []string `query:"label,explode"`
+	ExcludeLabels  []string `query:"exclude_label,explode"`
+}
+
+// GlobalSearchHit includes the project identity for a search result.
+type GlobalSearchHit struct {
+	SearchHit
+	ProjectName string `json:"project_name"`
+	QualifiedID string `json:"qualified_id"`
+}
+
+// SearchAllResponse contains a page of global search results.
+type SearchAllResponse struct {
+	Body struct {
+		PageMetadata
+		Query   string            `json:"query"`
+		Mode    string            `json:"mode"`
+		Results []GlobalSearchHit `json:"results"`
+	}
+}
+
 // ImportRequest is POST /api/v1/projects/{project_id}/imports. It carries a
 // normalized external issue batch that the daemon passes to db.ImportBatch.
 type ImportRequest struct {
@@ -1623,6 +1715,8 @@ type ImportRequest struct {
 
 // ImportIssueInput is one normalized issue in an import request.
 type ImportIssueInput struct {
+	ScheduledOn  *string              `json:"scheduled_on,omitempty"`
+	DeadlineOn   *string              `json:"deadline_on,omitempty"`
 	ExternalID   string               `json:"external_id" required:"true"`
 	Title        string               `json:"title" required:"true"`
 	Body         string               `json:"body,omitempty"`
@@ -1659,6 +1753,9 @@ type ImportResponse struct {
 	Body db.ImportBatchResult
 }
 
+// AuditClosesFiltersAPIVersion is the first daemon API that filters closes by issue and session.
+const AuditClosesFiltersAPIVersion = "0.158.0"
+
 // AuditClosesRequest is GET /api/v1/audit/closes. The window defaults to
 // (zero, now). Filters compose via AND; all are optional. NoEvidence
 // narrows to closes whose `Flags` includes "no-evidence".
@@ -1666,7 +1763,9 @@ type AuditClosesRequest struct {
 	ProjectID  int64  `query:"project_id" required:"true"`
 	Since      string `query:"since,omitempty" doc:"RFC3339 timestamp (default: zero time)"`
 	Until      string `query:"until,omitempty" doc:"RFC3339 timestamp (default: now)"`
-	Actor      string `query:"actor,omitempty"`
+	Actor      string `query:"actor,omitempty" doc:"Filter by the actor who closed the issue"`
+	Issue      string `query:"issue,omitempty" doc:"Issue reference in the audited project"`
+	Session    string `query:"session,omitempty" doc:"Exact session_id recorded on the close"`
 	Parent     string `query:"parent,omitempty" doc:"filter to closes of children of parent <ref>"`
 	Reason     string `query:"reason,omitempty"`
 	NoEvidence bool   `query:"no_evidence,omitempty"`
@@ -1684,16 +1783,17 @@ type AuditClosesRequest struct {
 // the event recorded one, giving Parent's display ref immutable
 // provenance.
 type AuditCloseRow struct {
-	Time          string   `json:"time"`
-	Actor         string   `json:"actor"`
-	Issue         string   `json:"issue"`
-	Parent        string   `json:"parent,omitempty"`
-	ParentUID     string   `json:"parent_uid,omitempty"`
-	Reason        string   `json:"reason"`
-	EvidenceTypes []string `json:"evidence_types,omitempty"`
-	Flags         []string `json:"flags,omitempty"`
-	Message       string   `json:"message,omitempty"`
-	EventID       int64    `json:"event_id"`
+	Time          string                 `json:"time"`
+	Actor         string                 `json:"actor"`
+	Issue         string                 `json:"issue"`
+	Parent        string                 `json:"parent,omitempty"`
+	ParentUID     string                 `json:"parent_uid,omitempty"`
+	Reason        string                 `json:"reason"`
+	EvidenceTypes []string               `json:"evidence_types,omitempty"`
+	Flags         []string               `json:"flags,omitempty"`
+	Message       string                 `json:"message,omitempty"`
+	Transcript    *transcript.Transcript `json:"transcript,omitempty"`
+	EventID       int64                  `json:"event_id"`
 }
 
 // AuditClosesResponse wraps the AuditCloseRow list. Rows is never nil
@@ -1944,28 +2044,24 @@ const (
 
 // LocalEmbeddingsStatus reports daemon-wide search setup and its current work.
 type LocalEmbeddingsStatus struct {
-	Provider          string                   `json:"provider" enum:"none,ollama,built_in,other"`
-	Endpoint          string                   `json:"endpoint,omitempty"`
-	Model             string                   `json:"model,omitempty"`
-	Dimensions        int                      `json:"dimensions,omitempty"`
-	DownloadBytes     int64                    `json:"download_bytes"`
-	OllamaAvailable   bool                     `json:"ollama_available"`
-	CanChange         bool                     `json:"can_change"`
-	CanTurnOff        bool                     `json:"can_turn_off,omitempty"`
-	CanRestart        bool                     `json:"can_restart,omitempty"`
-	RestartInProgress bool                     `json:"restart_in_progress,omitempty"`
-	Job               *LocalEmbeddingsJob      `json:"job,omitempty"`
-	Indexing          *LocalEmbeddingsIndexing `json:"indexing,omitempty"`
+	Provider        string                   `json:"provider" enum:"none,ollama,built_in,other"`
+	Endpoint        string                   `json:"endpoint,omitempty"`
+	Model           string                   `json:"model,omitempty"`
+	Dimensions      int                      `json:"dimensions,omitempty"`
+	DownloadBytes   int64                    `json:"download_bytes"`
+	OllamaAvailable bool                     `json:"ollama_available"`
+	CanChange       bool                     `json:"can_change"`
+	CanTurnOff      bool                     `json:"can_turn_off,omitempty"`
+	Job             *LocalEmbeddingsJob      `json:"job,omitempty"`
+	Indexing        *LocalEmbeddingsIndexing `json:"indexing,omitempty"`
 }
 
-// LocalEmbeddingsJob reports the current installation or restart.
+// LocalEmbeddingsJob reports the current installation.
 type LocalEmbeddingsJob struct {
 	State      string `json:"state"`
 	Downloaded int64  `json:"downloaded"`
 	Total      int64  `json:"total"`
 	Error      string `json:"error,omitempty"`
-	// TurningOff marks a restart that applies a saved Turn off.
-	TurningOff bool `json:"turning_off,omitempty"`
 }
 
 // LocalEmbeddingsIndexing reports indexing progress.

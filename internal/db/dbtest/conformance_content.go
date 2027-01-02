@@ -15,26 +15,28 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-func createIssueFixture(
+// CreateIssueFixture creates a project with one issue.
+func CreateIssueFixture(
 	ctx context.Context,
 	store db.Storage,
 	projectName string,
 	title string,
 	author string,
 	owner *string,
-) (issueFixture, error) {
+) (IssueFixture, error) {
 	project, err := store.CreateProject(ctx, projectName)
 	if err != nil {
-		return issueFixture{}, fmt.Errorf("create fixture project: %w", err)
+		return IssueFixture{}, fmt.Errorf("create fixture project: %w", err)
 	}
-	issue, err := createFixtureIssue(ctx, store, project.ID, title, author, owner)
+	issue, err := CreateFixtureIssue(ctx, store, project.ID, title, author, owner)
 	if err != nil {
-		return issueFixture{}, err
+		return IssueFixture{}, err
 	}
-	return issueFixture{Project: project, Issue: issue}, nil
+	return IssueFixture{Project: project, Issue: issue}, nil
 }
 
-func createFixtureIssue(
+// CreateFixtureIssue creates one issue in an existing project.
+func CreateFixtureIssue(
 	ctx context.Context,
 	store db.Storage,
 	projectID int64,
@@ -130,6 +132,39 @@ func checkIssueRelationships(t *testing.T, store db.Storage) error {
 	assert.Equal(t, []int64{peer.ID}, subjectRel.Related)
 	assert.Equal(t, db.ChildCounts{Open: 1, Total: 1}, byID[parent.ID].Children)
 
+	// Children leave the batch when they are deleted or their project is
+	// archived, as in ChildCounts; the other linked issues stay readable.
+	deletedChild, err := newIssue(home.ID, "deleted child")
+	if err != nil {
+		return fmt.Errorf("create deleted child: %w", err)
+	}
+	for _, child := range []db.Issue{deletedChild, archivedBlocker} {
+		if _, linkErr := store.CreateLink(ctx, db.CreateLinkParams{
+			FromIssueID: child.ID, ToIssueID: parent.ID, Type: "parent", Author: "relationship-author",
+		}); linkErr != nil {
+			return fmt.Errorf("create child link: %w", linkErr)
+		}
+	}
+	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, deletedChild.ID, "relationship-author", ""); deleteErr != nil {
+		return fmt.Errorf("soft delete child: %w", deleteErr)
+	}
+	linkedSubject := db.LinkedIssue{
+		ID: subject.ID, UID: subject.UID, ProjectID: home.ID, ShortID: subject.ShortID, Status: "open",
+	}
+	children, err := store.LinkedChildrenByIssues(ctx, []int64{parent.ID, peer.ID})
+	if err != nil {
+		return fmt.Errorf("linked children: %w", err)
+	}
+	assert.Equal(t, map[int64][]db.LinkedIssue{parent.ID: {linkedSubject}}, children)
+	linked, err := store.LinkedIssuesByIDs(ctx, []int64{subject.ID, deletedChild.ID, archivedBlocker.ID, 1 << 40})
+	if err != nil {
+		return fmt.Errorf("linked issues: %w", err)
+	}
+	assert.Len(t, linked, 3, "only the unknown ID is omitted")
+	assert.Equal(t, linkedSubject, linked[subject.ID])
+	assert.Equal(t, away.ID, linked[archivedBlocker.ID].ProjectID)
+	assert.Equal(t, deletedChild.UID, linked[deletedChild.ID].UID)
+
 	// A soft-deleted parent is still a parent: the parent query deliberately
 	// has no deleted_at filter on the peer, unlike blocks and related.
 	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, parent.ID, "relationship-author", ""); deleteErr != nil {
@@ -154,6 +189,16 @@ func checkIssueRelationships(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("relationships for empty input: %w", err)
 	}
 	assert.Empty(t, empty)
+	linked, err = store.LinkedIssuesByIDs(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("linked issues for empty input: %w", err)
+	}
+	assert.Empty(t, linked)
+	children, err = store.LinkedChildrenByIssues(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("linked children for empty input: %w", err)
+	}
+	assert.Empty(t, children)
 	return nil
 }
 
@@ -161,7 +206,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	originalOwner := "original-author"
-	primary, err := createIssueFixture(
+	primary, err := CreateIssueFixture(
 		ctx, store, "comment-project", "comment behavior", "original-author", &originalOwner,
 	)
 	if err != nil {
@@ -283,7 +328,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 	})
 	assert.ErrorIs(t, err, db.ErrNotFound)
 
-	other, err := createIssueFixture(ctx, store, "other-comment-project", "scoped comment", "original-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "other-comment-project", "scoped comment", "original-author", nil)
 	if err != nil {
 		return err
 	}
@@ -371,11 +416,11 @@ func checkComments(t *testing.T, store db.Storage) error {
 func checkLabels(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "label-project", "first labeled issue", "label-author", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "label-project", "first labeled issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
-	second, err := createFixtureIssue(ctx, store, fixture.Project.ID, "second labeled issue", "label-author", nil)
+	second, err := CreateFixtureIssue(ctx, store, fixture.Project.ID, "second labeled issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
@@ -457,7 +502,7 @@ func checkLabels(t *testing.T, store db.Storage) error {
 	}
 	assert.Equal(t, []db.LabelCount{{Label: "bug", Count: 2}, {Label: "priority:high", Count: 1}}, counts)
 
-	other, err := createIssueFixture(ctx, store, "outside-label-project", "outside issue", "label-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "outside-label-project", "outside issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
@@ -654,44 +699,44 @@ func checkChangeLabels(t *testing.T, store db.Storage) error {
 func checkLinksAndRelationshipProjections(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	primary, err := createIssueFixture(ctx, store, "relationship-project", "open child", "link-author", nil)
+	primary, err := CreateIssueFixture(ctx, store, "relationship-project", "open child", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	closedChild, err := createFixtureIssue(ctx, store, primary.Project.ID, "closed child", "link-author", nil)
+	closedChild, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "closed child", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	blocker, err := createFixtureIssue(ctx, store, primary.Project.ID, "blocker", "link-author", nil)
+	blocker, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "blocker", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	relatedA, err := createFixtureIssue(ctx, store, primary.Project.ID, "related a", "link-author", nil)
+	relatedA, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "related a", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	eventSource, err := createFixtureIssue(ctx, store, primary.Project.ID, "event source", "link-author", nil)
+	eventSource, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "event source", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	alternateParent, err := createFixtureIssue(ctx, store, primary.Project.ID, "alternate parent", "link-author", nil)
+	alternateParent, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "alternate parent", "link-author", nil)
 	if err != nil {
 		return err
 	}
 
-	other, err := createIssueFixture(ctx, store, "peer-relationship-project", "cross-project parent", "link-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "peer-relationship-project", "cross-project parent", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	blocked, err := createFixtureIssue(ctx, store, other.Project.ID, "blocked issue", "link-author", nil)
+	blocked, err := CreateFixtureIssue(ctx, store, other.Project.ID, "blocked issue", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	relatedB, err := createFixtureIssue(ctx, store, other.Project.ID, "related b", "link-author", nil)
+	relatedB, err := CreateFixtureIssue(ctx, store, other.Project.ID, "related b", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	eventTarget, err := createFixtureIssue(ctx, store, other.Project.ID, "event target", "link-author", nil)
+	eventTarget, err := CreateFixtureIssue(ctx, store, other.Project.ID, "event target", "link-author", nil)
 	if err != nil {
 		return err
 	}
@@ -937,7 +982,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	alice := "alice"
-	primary, err := createIssueFixture(
+	primary, err := CreateIssueFixture(
 		ctx, store, "discovery-project", "login crash", "discovery-author", &alice,
 	)
 	if err != nil {
@@ -968,11 +1013,11 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("add discovery metadata: %w", err)
 	}
-	blocker, err := createFixtureIssue(ctx, store, primary.Project.ID, "open dependency", "discovery-author", nil)
+	blocker, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "open dependency", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	blocked, err := createFixtureIssue(ctx, store, primary.Project.ID, "login blocked", "discovery-author", nil)
+	blocked, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "login blocked", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -982,7 +1027,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create readiness blocker: %w", err)
 	}
-	closed, err := createFixtureIssue(ctx, store, primary.Project.ID, "login closed", "discovery-author", nil)
+	closed, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "login closed", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -990,7 +1035,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("close discovery issue: %w", err)
 	}
-	deleted, err := createFixtureIssue(ctx, store, primary.Project.ID, "deletedtoken", "discovery-author", nil)
+	deleted, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "deletedtoken", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -998,47 +1043,47 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("delete discovery issue: %w", err)
 	}
-	other, err := createIssueFixture(ctx, store, "other-discovery-project", "login elsewhere", "discovery-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "other-discovery-project", "login elsewhere", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	someday, err := createFixtureIssue(ctx, store, primary.Project.ID, "someday parked", "discovery-author", nil)
+	someday, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "someday parked", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	somedayFalse, err := createFixtureIssue(ctx, store, primary.Project.ID, "someday false", "discovery-author", nil)
+	somedayFalse, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "someday false", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	futureScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "future scheduled", "discovery-author", nil)
+	futureScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "future scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	todayScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "today scheduled", "discovery-author", nil)
+	todayScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "today scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	pastScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "past scheduled", "discovery-author", nil)
+	pastScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "past scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	westScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "west scheduled", "discovery-author", nil)
+	westScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "west scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	eastScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "east scheduled", "discovery-author", nil)
+	eastScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "east scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	pastInstant, err := createFixtureIssue(ctx, store, primary.Project.ID, "past instant", "discovery-author", nil)
+	pastInstant, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "past instant", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	futureInstant, err := createFixtureIssue(ctx, store, primary.Project.ID, "future instant", "discovery-author", nil)
+	futureInstant, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "future instant", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	legacyRecurrenceIssue, err := createFixtureIssue(
+	legacyRecurrenceIssue, err := CreateFixtureIssue(
 		ctx, store, primary.Project.ID, "legacy recurrence timezone", "discovery-author", nil,
 	)
 	if err != nil {
@@ -1294,7 +1339,11 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	}
 	require.Len(t, commentMatches, 1)
 	assert.Equal(t, []string{"comments"}, commentMatches[0].MatchedIn)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+	require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "watermelon"}, commentMatches))
+	require.NotNil(t, commentMatches[0].MatchedComment)
+	assert.Equal(t, comment.UID, commentMatches[0].MatchedComment.UID)
+	assert.Equal(t, "watermelon note", commentMatches[0].MatchedComment.Excerpt)
+	newer, _, err := store.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: primary.Issue.ID, Author: "discovery-author", Body: "safari timeout",
 	})
 	if err != nil {
@@ -1309,12 +1358,31 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	require.Len(t, splitMatches, 1)
 	assert.Equal(t, primary.Issue.ID, splitMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "comments"}, splitMatches[0].MatchedIn)
+	assert.Nil(t, splitMatches[0].MatchedComment)
+	bodyMatches, err := store.SearchFTS(ctx, db.SearchFTSParams{
+		ProjectID: primary.Project.ID, Query: "browser watermelon", Limit: 20,
+	})
+	require.NoError(t, err)
+	require.Len(t, bodyMatches, 1)
+	assert.Equal(t, []string{"body", "comments"}, bodyMatches[0].MatchedIn)
+	assert.Nil(t, bodyMatches[0].MatchedComment)
+	t.Run("split comment match", func(t *testing.T) {
+		for range 2 {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "safari watermelon"})
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "safari watermelon"}, hits))
+			require.NotNil(t, hits[0].MatchedComment)
+			assert.Equal(t, newer.UID, hits[0].MatchedComment.UID)
+			assert.Equal(t, "safari timeout", hits[0].MatchedComment.Excerpt)
+		}
+	})
 	var distinctTerms []string
 	for n := range 500 {
 		distinctTerms = append(distinctTerms, fmt.Sprintf("searchterm%d", n))
 	}
 	distinctQuery := strings.Join(distinctTerms, " ")
-	distinctIssue, err := createFixtureIssue(ctx, store, primary.Project.ID, distinctQuery, "discovery-author", nil)
+	distinctIssue, err := CreateFixtureIssue(ctx, store, primary.Project.ID, distinctQuery, "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1367,11 +1435,11 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	assert.Equal(t, original.ID, noiseMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "body"}, noiseMatches[0].MatchedIn)
 
-	sparse, err := createFixtureIssue(ctx, store, primary.Project.ID, "ranktoken once", "discovery-author", nil)
+	sparse, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "ranktoken once", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	dense, err := createFixtureIssue(ctx, store, primary.Project.ID,
+	dense, err := CreateFixtureIssue(ctx, store, primary.Project.ID,
 		"ranktoken ranktoken ranktoken", "discovery-author", nil)
 	if err != nil {
 		return err
@@ -1412,7 +1480,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	// Label filters narrow FTS candidates inside the SQL, before LIMIT is
 	// applied, with the same semantics as ListIssues: AND across Labels,
 	// exclusion for ExcludeLabels, case-insensitive on both.
-	alpha, err := createFixtureIssue(ctx, store, primary.Project.ID, "alpha payment gateway", "discovery-author", nil)
+	alpha, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "alpha payment gateway", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1422,7 +1490,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if _, err := store.AddLabel(ctx, alpha.ID, "urgent", "discovery-author"); err != nil {
 		return fmt.Errorf("label alpha urgent: %w", err)
 	}
-	beta, err := createFixtureIssue(ctx, store, primary.Project.ID, "beta payment gateway", "discovery-author", nil)
+	beta, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "beta payment gateway", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1432,7 +1500,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	// gamma's title is the bare query so it is the shortest matching document
 	// and therefore the top-ranked hit on both backends; the limit case below
 	// depends on the unlabeled issue ranking first.
-	gamma, err := createFixtureIssue(ctx, store, primary.Project.ID, "payment gateway", "discovery-author", nil)
+	gamma, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "payment gateway", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1560,6 +1628,47 @@ func checkSearchTokenizerWords(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, err)
 	plain, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "login", Author: "tester"})
 	require.NoError(t, err)
+	t.Run("comment excerpt", func(t *testing.T) {
+		body := strings.Repeat("context ", 60) + strings.Repeat("界", 210) + " (CAFÉ!)\nStraße " + strings.Repeat("tail ", 60)
+		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: body})
+		require.NoError(t, err)
+		query := "cafe"
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query}, hits))
+		match := hits[0].MatchedComment
+		require.NotNil(t, match)
+		assert.Equal(t, comment.UID, match.UID)
+		assert.Contains(t, match.SuffixPeerUIDs, comment.UID)
+		assert.Contains(t, match.Excerpt, "CAFÉ")
+		assert.NotContains(t, match.Excerpt, "<b>")
+		assert.False(t, strings.ContainsAny(match.Excerpt, "\n\r\t\x01\x02"))
+		assert.LessOrEqual(t, len([]rune(match.Excerpt)), 160)
+	})
+	for _, tc := range []struct{ name, body, query string }{
+		{"dotted setting", "set config.timeout to five", "timeout"},
+		{"email", "mail user@example.org", "user"},
+		{"filename", "open report.txt", "report"},
+		{"URL path", "visit https://example.org/docs/guide", "guide"},
+		{"version", "release 12.34.56", "34"},
+		{"ellipsis", strings.Repeat("……", 210) + "配送方式確認", "方式"},
+		{"sharp s", strings.Repeat("ß", 210) + "配送方式確認", "方式"},
+	} {
+		t.Run("comment excerpt "+tc.name, func(t *testing.T) {
+			comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: strings.Repeat("context ", 60) + tc.body})
+			require.NoError(t, err)
+			params := db.SearchFTSParams{ProjectID: project.ID, Query: tc.query}
+			hits, err := store.SearchFTS(ctx, params)
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.NoError(t, store.SearchComments(ctx, params, hits))
+			match := hits[0].MatchedComment
+			require.NotNil(t, match)
+			assert.Equal(t, comment.UID, match.UID)
+			assert.Contains(t, match.Excerpt, tc.query)
+		})
+	}
 	var emojiIDs []int64
 	mixedIDs := []int64{tagged.ID, plain.ID}
 	if backend.SearchIndexesEmoji {
@@ -1591,5 +1700,162 @@ func checkSearchTokenizerWords(t *testing.T, store db.Storage, backend Backend) 
 			}
 		})
 	}
+	return nil
+}
+
+func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	create := func(projectID int64, title, body string) int64 {
+		t.Helper()
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, Title: title, Body: body, Author: "tester"})
+		require.NoError(t, err)
+		return issue.ID
+	}
+	zh := create(project.ID, "修复登录页面崩溃问题", "사용자설정화면")
+	ja := create(project.ID, "ログイン画面がクラッシュする", "")
+	create(other.ID, "修复登录页面", "")
+	closed := create(project.ID, "修复登录页面", "")
+	_, _, _, err = store.CloseIssue(ctx, closed, "done", "tester", "", nil)
+	require.NoError(t, err)
+	check := func(query string, id int64, fields ...string) {
+		t.Helper()
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query, Status: "open"})
+		require.NoError(t, err, query)
+		if id == 0 {
+			assert.Empty(t, hits, query)
+			return
+		}
+		require.Len(t, hits, 1, query)
+		assert.Equal(t, id, hits[0].Issue.ID, query)
+		assert.Equal(t, fields, hits[0].MatchedIn, query)
+	}
+	th := create(project.ID, "แก้ไขข้อผิดพลาดในการเข้าสู่ระบบ", "")
+	check("แก้ไข", th, "title")
+	check("เข้าสู่ระบบ", th, "title")
+	check("แกไข", 0)
+	check("๒๕๖๗", create(project.ID, "ปีงบประมาณ๒๕๖๗", ""), "title")
+	check("ໄຂ", create(project.ID, "ແກ້ໄຂບັນຫາ", ""), "title")
+	km := create(project.ID, "ការស្វែងរក", "")
+	check("ស្វែង", km, "title")
+	check("។", 0)
+	check("။", 0)
+	check("ស្វែង ។", km, "title")
+	check("ស្វែង។", km, "title")
+	check("ချက်", create(project.ID, "အချက်အလက်ရှာဖွေခြင်း", ""), "title")
+	check("登录", zh, "title")
+	check("ログイン", ja, "title")
+	check("クラッシュ", ja, "title")
+	check("登录。", zh, "title")
+	check("登录……", zh, "title")
+	check("「登录」", zh, "title")
+	check("설정", zh, "body")
+	if backend.SearchIndexesEmoji {
+		check("登录🧪", 0)
+	}
+	mixed := create(project.ID, "接口API超时", "")
+	check("API超时", mixed, "title")
+	check("API", 0)
+	price := create(project.ID, "価格は㌔単位", "")
+	create(project.ID, "login", "")
+	check("login ㌔", 0)
+	upper := create(project.ID, "前É登录後", "")
+	check("É登录 é登录", upper, "title")
+	check("é登录 É登录", upper, "title")
+	check("㌔", price, "title")
+	create(project.ID, "API登录", "")
+	single, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "API登录"})
+	require.NoError(t, err)
+	require.Len(t, single, 1)
+	repeated, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "API登录 api登录"})
+	require.NoError(t, err)
+	require.Len(t, repeated, 1)
+	assert.Equal(t, single[0].Score, repeated[0].Score)
+	check("api，登录", 0)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: zh, Author: "tester", Body: "API 请求超时了"})
+	require.NoError(t, err)
+	check("请求", zh, "comments")
+	check("api 登录", zh, "title", "comments")
+	check("missing 登录", 0)
+	create(project.ID, "修复注册，apiculture", "")
+	check("注册，api", 0)
+	registration := create(project.ID, "修复注册流程 api", "")
+	check("注册,api", registration, "title")
+	check("注册，api", registration, "title")
+	create(project.ID, "learn C", "中 example")
+	create(project.ID, "C unrelated 中", "")
+	check("C#中", 0)
+	sharp := create(project.ID, "学习C#中文", "")
+	check("C#中", sharp, "title")
+	check("C#中 C++中", 0)
+	create(project.ID, "使用CSS布局", "")
+	check("用C#", 0)
+	create(project.ID, "Internet开发计划", "")
+	check(".NET开发", 0)
+	cost := create(project.ID, "价格是1,000元", "")
+	check("1,000元", cost, "title")
+	timeout := create(project.ID, "修复登录API timeout", "")
+	check("登录API,timeout", timeout, "title")
+	node := create(project.ID, "升级node.js版本", "")
+	check("node.js版", node, "title")
+	accented := create(project.ID, "accented", "前café登录後")
+	check("café登录", accented, "body")
+
+	create(project.ID, "body only", "页面刷新失败")
+	title := create(project.ID, "页面刷新失败", "")
+	newer := create(project.ID, "newer", "")
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: newer, Author: "tester", Body: "页面刷新失败"})
+	require.NoError(t, err)
+	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "刷新", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, title, hits[0].Issue.ID)
+	return nil
+}
+
+func checkSearchPaths(t *testing.T, store db.Storage) error {
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	create := func(title, body string) int64 {
+		t.Helper()
+		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: title, Body: body, Author: "tester"})
+		require.NoError(t, err)
+		return issue.ID
+	}
+	auth := create("Fix auth/session.go", "com.example.MenuService.save")
+	_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: auth, Author: "tester", Body: "web/src/App.svelte"})
+	require.NoError(t, err)
+	check := func(query string, id int64, field string) {
+		t.Helper()
+		hits, err := store.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err, query)
+		require.Len(t, hits, 1, query)
+		assert.Equal(t, id, hits[0].Issue.ID, query)
+		assert.Equal(t, []string{field}, hits[0].MatchedIn, query)
+	}
+	check("session_go", auth, "title")
+	api := create("GET /api/v1/users", "session-2.go")
+	create("auth/obsession.gopher", "go ... ends in session")
+	trace := create("session of the go", strings.Repeat("go ", 300)+"trace/frame.go")
+	create("ends in session", "go starts here")
+	check("session.go", auth, "title")
+	check("MenuService", auth, "body")
+	check("App.svelte", auth, "comments")
+	check("2.go", api, "body")
+	check("trace/frame.go", trace, "body")
+	hits, err := store.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: "session.go,MenuService,App.svelte"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, auth, hits[0].Issue.ID)
+	hits, err = store.SearchFTSAny(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: "session.go,absent"})
+	require.NoError(t, err)
+	ids := make([]int64, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.Issue.ID)
+	}
+	assert.Contains(t, ids, auth)
 	return nil
 }

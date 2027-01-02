@@ -8,11 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -22,7 +23,7 @@ func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -40,7 +41,7 @@ func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
 	index, err := vector.OpenPostgres(ctx, store.DB)
 	require.NoError(t, err)
 	embedder := daemontest.LeaseRecoveryEmbedder{}
-	reconciler := daemon.NewReconciler(store, index, embedder, daemon.ReconcilerConfig{
+	reconciler := search.NewReconciler(store, index, embedder, search.ReconcilerConfig{
 		BatchSize:  64,
 		SweepEvery: time.Hour,
 		MinBackoff: 50 * time.Millisecond,
@@ -59,12 +60,14 @@ func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
 	})
 
 	var currentPID int
+	//nolint:kennlint // sleeptest: the lease and the mirror are visible only in PostgreSQL, over real I/O.
 	require.Eventually(t, func() bool {
 		return store.QueryRowContext(ctx, `
 			SELECT pid FROM pg_catalog.pg_locks
 			WHERE `+vector.ReconcilerLockPredicateSQL+`
 			LIMIT 1`).Scan(&currentPID) == nil
 	}, 5*time.Second, 10*time.Millisecond, "reconciler did not acquire its initial lease")
+	//nolint:kennlint // sleeptest: the lease and the mirror are visible only in PostgreSQL, over real I/O.
 	require.Eventually(t, func() bool {
 		var mirrored int
 		return store.QueryRowContext(ctx, `SELECT count(*) FROM issue_vector_mirror`).Scan(&mirrored) == nil && mirrored == 1
@@ -85,6 +88,7 @@ func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
 		require.NoError(t, err)
 		reconciler.Wake()
 
+		//nolint:kennlint // sleeptest: the lease and the mirror are visible only in PostgreSQL, over real I/O.
 		require.Eventually(t, func() bool {
 			err := store.QueryRowContext(ctx, `
 				SELECT pid FROM pg_catalog.pg_locks
@@ -92,6 +96,7 @@ func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
 				LIMIT 1`).Scan(&currentPID)
 			return err == nil && currentPID != previousPID
 		}, 5*time.Second, 10*time.Millisecond, "cycle %d did not reacquire leadership", cycle)
+		//nolint:kennlint // sleeptest: the lease and the mirror are visible only in PostgreSQL, over real I/O.
 		require.Eventually(t, func() bool {
 			var mirrored int
 			return store.QueryRowContext(ctx, `SELECT count(*) FROM issue_vector_mirror`).Scan(&mirrored) == nil && mirrored == cycle+1

@@ -12,9 +12,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type separateRunnerLeaseStore struct {
@@ -36,10 +38,10 @@ func TestServicePostgresFederationLogsLeaseRefusal(t *testing.T) {
 	}
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
-	var logs testenv.SyncBuffer
+	var logs testfix.SyncBuffer
 	spoke, err := New(ctx, Config{
 		DSN: dsn, Postgres: PostgresConfig{Schema: "federation_retry", SchemaMode: PostgresSchemaBootstrap},
 		Auth:   AuthConfig{TrustCallerAuthentication: true},

@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"go.kenn.io/kata/internal/db"
 
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 )
 

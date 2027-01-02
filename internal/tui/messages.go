@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // initialFetchMsg is delivered after the first ListIssues call returns.
@@ -15,7 +16,7 @@ type initialFetchMsg struct {
 	epoch       uint64
 	epochSet    bool
 	dispatchKey cacheKey
-	issues      []Issue
+	issues      []tuiclient.Issue
 	err         error
 }
 
@@ -27,7 +28,7 @@ type refetchedMsg struct {
 	epoch       uint64
 	epochSet    bool
 	dispatchKey cacheKey
-	issues      []Issue
+	issues      []tuiclient.Issue
 	err         error
 }
 
@@ -42,9 +43,9 @@ type refetchedMsg struct {
 type detailFetchedMsg struct {
 	gen        int64
 	requestSeq uint64
-	issue      *Issue
-	parent     *IssueRef
-	children   []Issue
+	issue      *tuiclient.Issue
+	parent     *tuiclient.IssueRef
+	children   []tuiclient.Issue
 	// recurrence is the live recurrence of the issue; nil when it has none or
 	// the read failed, so a stale one never outlives its read.
 	recurrence    *recurrenceclient.View
@@ -58,21 +59,21 @@ type detailFetchedMsg struct {
 type commentsFetchedMsg struct {
 	gen        int64
 	requestSeq uint64
-	comments   []CommentEntry
+	comments   []tuiclient.CommentEntry
 	err        error
 }
 
 type eventsFetchedMsg struct {
 	gen        int64
 	requestSeq uint64
-	events     []EventLogEntry
+	events     []tuiclient.EventLogEntry
 	err        error
 }
 
 type linksFetchedMsg struct {
 	gen        int64
 	requestSeq uint64
-	links      []LinkEntry
+	links      []tuiclient.LinkEntry
 	err        error
 }
 
@@ -81,7 +82,7 @@ type linksFetchedMsg struct {
 // m.detail.issue, and dispatches the three concurrent tab fetches.
 type openDetailMsg struct {
 	connGen uint64
-	issue   Issue
+	issue   tuiclient.Issue
 }
 
 // popDetailMsg reverts the top-level Model from viewDetail back to
@@ -167,7 +168,7 @@ type mutationDoneMsg struct {
 	gen     int64
 	formGen int64
 	kind    string
-	resp    *MutationResp
+	resp    *tuiclient.MutationResp
 	err     error
 }
 
@@ -268,7 +269,7 @@ type labelsFetchedMsg struct {
 	connGen uint64
 	pid     int64
 	gen     int64
-	labels  []LabelCount
+	labels  []tuiclient.LabelCount
 	err     error
 }
 
@@ -290,7 +291,7 @@ type projectsLoadedMsg struct {
 	projects map[int64]string
 	uids     map[int64]string
 	idents   map[int64]string
-	stats    map[int64]ProjectStatsSummary
+	stats    map[int64]tuiclient.ProjectStatsSummary
 	err      error
 	gen      uint64
 }
@@ -298,8 +299,8 @@ type projectsLoadedMsg struct {
 type federationLoadedMsg struct {
 	connGen  uint64
 	gen      uint64
-	instance InstanceInfo
-	status   FederationStatusBody
+	instance tuiclient.InstanceInfo
+	status   tuiclient.FederationStatusBody
 	err      error
 }
 
@@ -307,8 +308,8 @@ type federationHubProjectsLoadedMsg struct {
 	connGen  uint64
 	gen      uint64
 	target   daemonTarget
-	instance InstanceInfo
-	projects []ProjectSummary
+	instance tuiclient.InstanceInfo
+	projects []tuiclient.ProjectSummary
 	err      error
 }
 

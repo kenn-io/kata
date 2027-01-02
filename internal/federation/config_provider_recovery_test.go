@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,8 +17,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -111,7 +115,7 @@ func newProviderRecoveryHarness(t *testing.T) *providerRecoveryHarness {
 	}
 	h.allowGrant.Store(true)
 	h.actor.Store("Example User")
-	hubDaemon := daemon.NewServer(daemon.ServerConfig{DB: hubDB, StartedAt: time.Now().UTC()})
+	hubDaemon := daemon.NewServer(httpd.Config{DB: hubDB, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = hubDaemon.Close() })
 	hubServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); token != "" {
@@ -126,16 +130,14 @@ func newProviderRecoveryHarness(t *testing.T) *providerRecoveryHarness {
 		hubDaemon.Handler().ServeHTTP(&shortPollWaitWriter{w}, r)
 	}))
 	t.Cleanup(hubServer.Close)
-	prevTransport := http.DefaultTransport
-	http.DefaultTransport = hubServer.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = prevTransport })
+	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hubServer.Certificate().Raw}))
 
 	control := httptest.NewServer(http.HandlerFunc(h.handleControl))
 	t.Cleanup(control.Close)
 	t.Setenv("KATA_TEST_PROVIDER_CONTROL_URL", control.URL)
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	h.catalog = config.CatalogDaemonConfig{Name: "team-hub", URL: hubServer.URL}
+	h.catalog = config.CatalogDaemonConfig{Name: "team-hub", URL: hubServer.URL, Certificate: &cert}
 	h.mapping = config.FederationProjectConfig{
 		Hub: h.catalog.Name, SpokeProject: "spoke-project", HubProject: hubProject.Name,
 		Intent: federationprovider.IntentCollaborate, CredentialProvider: []string{exe, "-test.run=^TestProviderRecoveryHelperProcess$"},
@@ -403,7 +405,7 @@ func TestProviderUnboundMetadataRefusalRecoversEndedRequest(t *testing.T) {
 	ctx := t.Context()
 	_, err := h.spokeDB.CreateProject(ctx, h.mapping.SpokeProject)
 	require.NoError(t, err)
-	first, err := daemon.AuthorizeFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping)
+	first, err := replica.AuthorizeFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping)
 	require.NoError(t, err)
 	h.revokeOnHub(t, first.Credential.Provider.RequestID)
 
@@ -435,8 +437,8 @@ func TestProviderEndedRotationRefusesDifferentActorAndUnblocksPeerPush(t *testin
 	require.NoError(t, err)
 	_, err = h.spokeDB.CreateProject(ctx, "peer-spoke")
 	require.NoError(t, err)
-	credB := config.FederationCredential{HubURL: h.catalog.URL, HubProjectID: hubB.ID, Token: grantB.Token, Actor: "Example User", Capabilities: "pull,push"}
-	_, err = daemon.EnsureFederationReplica(ctx, h.spokeDB, h.credentials, nil, daemon.EnsureFederationReplicaParams{
+	credB := config.FederationCredential{HubURL: h.catalog.URL, Certificate: h.catalog.CertificatePEM(), HubProjectID: hubB.ID, Token: grantB.Token, Actor: "Example User", Capabilities: "pull,push"}
+	_, err = replica.EnsureFederationReplica(ctx, h.spokeDB, h.credentials, nil, replica.EnsureFederationReplicaParams{
 		HubURL: h.catalog.URL, HubProjectID: hubB.ID, HubProjectUID: hubB.UID,
 		ProjectName: "peer-spoke", ReplayHorizonEventID: 1, Credential: credB, PushEnabled: true, AttachEmpty: true,
 	})
@@ -448,7 +450,7 @@ func TestProviderEndedRotationRefusesDifferentActorAndUnblocksPeerPush(t *testin
 	// Kata refuses to save it as ready, keeping A unapproved with no split-brain.
 	h.revokeOnHub(t, firstA.Credential.Provider.RequestID)
 	h.actor.Store("Other User")
-	ended, err := daemon.ConfirmEndedFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping, firstA.Credential.Provider.RequestID)
+	ended, err := replica.ConfirmEndedFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping, firstA.Credential.Provider.RequestID)
 	require.NoError(t, err)
 	require.True(t, ended)
 	err = federation.ReconcileMapping(ctx, h.spokeDB, h.credentials, nil, h.catalog, h.mapping, nil)

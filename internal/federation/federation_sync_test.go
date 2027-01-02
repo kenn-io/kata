@@ -527,6 +527,160 @@ func TestSyncFederationOnceHandlesResetRequired(t *testing.T) {
 	assert.Equal(t, int64(91), binding.ReplayHorizonEventID)
 }
 
+func TestFormerLeaderLeavesHubAnswerUnrecorded(t *testing.T) {
+	const events = "/api/v1/projects/42/federation/events"
+	type hubAnswer func(w http.ResponseWriter, r *http.Request, project db.Project, pending db.Event, loseLease func())
+	for _, tc := range []struct {
+		name string
+		push bool
+		hub  hubAnswer
+	}{
+		{name: "conflicting push", push: true, hub: func(w http.ResponseWriter, _ *http.Request, _ db.Project, _ db.Event, loseLease func()) {
+			loseLease()
+			http.Error(w, "refused", http.StatusConflict)
+		}},
+		{name: "push with every event refused", push: true, hub: func(w http.ResponseWriter, _ *http.Request, _ db.Project, pending db.Event, loseLease func()) {
+			loseLease()
+			assert.NoError(t, json.NewEncoder(w).Encode(api.FederationIngestEventsBody{
+				RefusedEvents: []api.FederationIngestRefusedEvent{{
+					EventID: pending.ID, EventUID: pending.UID, Code: db.FederationProjectNotEnrolledCode, Message: "not enrolled",
+				}},
+			}))
+		}},
+		{name: "failed pull", hub: func(w http.ResponseWriter, _ *http.Request, _ db.Project, _ db.Event, loseLease func()) {
+			loseLease()
+			http.Error(w, "refused", http.StatusBadRequest)
+		}},
+		{name: "pull after a reset", hub: func(w http.ResponseWriter, r *http.Request, project db.Project, _ db.Event, loseLease func()) {
+			switch {
+			case r.URL.Path != events:
+				assert.NoError(t, json.NewEncoder(w).Encode(api.ProjectFederationBody{
+					ProjectID: 42, ProjectUID: project.UID, ProjectName: project.Name,
+					ReplayHorizonEventID: 91, BaselineThroughEventID: 91,
+				}))
+			case r.URL.Query().Get("after_id") == "49":
+				assert.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{
+					ResetRequired: true, ResetAfterID: 90, Events: []api.EventEnvelope{}, NextAfterID: 90,
+				}))
+			default:
+				loseLease()
+				assert.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{Events: []api.EventEnvelope{}, NextAfterID: 90}))
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			spoke := testenv.New(t)
+			project, err := spoke.DB.CreateProject(ctx, "hub")
+			require.NoError(t, err)
+			binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+				ProjectID:            project.ID,
+				Role:                 db.FederationRoleSpoke,
+				HubURL:               "http://127.0.0.1:1",
+				HubProjectID:         42,
+				HubProjectUID:        project.UID,
+				ReplayHorizonEventID: 50,
+				PullCursorEventID:    49,
+				PushEnabled:          tc.push,
+				Actor:                "tester",
+				Enabled:              true,
+			})
+			require.NoError(t, err)
+			var pending db.Event
+			if tc.push {
+				_, pending, err = spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: project.ID, Title: "pending local", Author: "tester",
+				})
+				require.NoError(t, err)
+			}
+
+			var leaseLost atomic.Bool
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tc.hub(w, r, project, pending, func() { leaseLost.Store(true) })
+			}))
+			t.Cleanup(hub.Close)
+
+			_, _, err = syncFederationOnceWithFence(ctx, spoke.DB, binding, config.FederationCredential{
+				HubURL:       hub.URL,
+				HubProjectID: 42,
+				Token:        "token",
+			}, tc.push, clientOptsWithDefault(clientpkg.Opts{}), nil, func(context.Context) error {
+				if leaseLost.Load() {
+					return errTestFederationLeaseLost
+				}
+				return nil
+			})
+
+			assert.ErrorIs(t, err, errTestFederationLeaseLost)
+			_, err = spoke.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
+			assert.ErrorIs(t, err, db.ErrNotFound, "a former leader must not block its successor's pushes")
+			status, err := spoke.DB.FederationSyncStatusByProject(ctx, project.ID)
+			require.NoError(t, err)
+			assert.Nil(t, status.LastError, "a former leader must not overwrite its successor's status")
+			assert.Nil(t, status.LastResetAt, "a former leader must not move its successor's reset time")
+		})
+	}
+}
+
+func TestPullDoesNotResetProjectAfterLeaseLoss(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, err := spoke.DB.CreateProject(ctx, "hub")
+	require.NoError(t, err)
+	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID:            project.ID,
+		Role:                 db.FederationRoleSpoke,
+		HubURL:               "http://127.0.0.1:1",
+		HubProjectID:         42,
+		HubProjectUID:        project.UID,
+		ReplayHorizonEventID: 50,
+		PullCursorEventID:    49,
+		Enabled:              true,
+	})
+	require.NoError(t, err)
+
+	var leaseLost atomic.Bool
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/42/federation/events":
+			assert.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{
+				ResetRequired: true,
+				ResetAfterID:  90,
+				Events:        []api.EventEnvelope{},
+				NextAfterID:   90,
+			}))
+		case "/api/v1/projects/42/federation/metadata":
+			leaseLost.Store(true)
+			assert.NoError(t, json.NewEncoder(w).Encode(api.ProjectFederationBody{
+				ProjectID:              42,
+				ProjectUID:             project.UID,
+				ProjectName:            project.Name,
+				ReplayHorizonEventID:   91,
+				BaselineThroughEventID: 91,
+			}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+
+	_, _, err = syncFederationOnceWithFence(ctx, spoke.DB, binding, config.FederationCredential{
+		HubURL:       hub.URL,
+		HubProjectID: 42,
+	}, false, clientOptsWithDefault(clientpkg.Opts{}), nil, func(context.Context) error {
+		if leaseLost.Load() {
+			return errTestFederationLeaseLost
+		}
+		return nil
+	})
+
+	require.ErrorIs(t, err, errTestFederationLeaseLost)
+	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(49), binding.PullCursorEventID, "a former leader must leave the reset to its successor")
+	assert.Equal(t, int64(50), binding.ReplayHorizonEventID)
+}
+
 func TestSyncFederationOnceErrorsWhenResetStillRequiredAfterRefresh(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
@@ -1628,6 +1782,36 @@ func TestSyncFederationOncePushesAndAdvancesCursor(t *testing.T) {
 	assertStatusTimeSet(t, status.LastPullSuccessAt)
 	assert.Nil(t, status.LastErrorAt)
 	assert.Nil(t, status.LastError)
+}
+
+func TestSyncAdoptionCloseHistoryDoesNotDeliverHooks(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke := testenv.New(t), testenv.New(t)
+	target := createFederatedHubForPush(t, hub)
+	enrollment, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &target.ID, Capabilities: "pull,push", Actor: "tester", AllowAdoptionSnapshotAuthors: true})
+	require.NoError(t, err)
+	project, err := spoke.DB.CreateProject(ctx, "local")
+	require.NoError(t, err)
+	former, err := spoke.DB.CreateProject(ctx, "former")
+	require.NoError(t, err)
+	issue, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: former.ID, Title: "Completed", Author: "tester"})
+	require.NoError(t, err)
+	issue, closed, _, err := spoke.DB.CloseIssue(ctx, issue.ID, "done", "alice", "Verified", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+	_, err = spoke.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: issue.Revision, Actor: "tester"})
+	require.NoError(t, err)
+	adopted, err := spoke.DB.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: hub.URL, HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "tester"})
+	require.NoError(t, err)
+	err = SyncFederationOnceWithPulledEvents(ctx, spoke.DB, adopted.Binding, config.FederationCredential{HubURL: hub.URL, HubProjectID: target.ID, Token: enrollment.Token}, clientpkg.Opts{}, func(_ int64, events []db.Event) {
+		for _, event := range events {
+			assert.NotEqual(t, "issue.closed", event.Type)
+		}
+	})
+	require.NoError(t, err)
+	rows, err := spoke.DB.EventsByUIDs(ctx, former.ID, []string{closed.UID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "alice", rows[0].Actor)
 }
 
 func TestSyncFederationOncePushEchoDoesNotDeliverPulledLocalEvent(t *testing.T) {
@@ -3269,6 +3453,8 @@ func TestFederationRunnerRetriesWhenSpokeAdmissionReopens(t *testing.T) {
 	require.NoError(t, err)
 
 	reopened := make(chan struct{})
+	refused := make(chan struct{})
+	retried := make(chan struct{})
 	var attempts atomic.Int32
 	runner := &Runner{
 		DB:       spoke.DB,
@@ -3278,18 +3464,31 @@ func TestFederationRunnerRetriesWhenSpokeAdmissionReopens(t *testing.T) {
 			case 1, 3:
 				return activity.NewLease(func() {}, nil), true, nil // scans
 			case 2:
+				close(refused)
 				return nil, false, reopened // first spoke attempt
-			default:
+			case 4:
+				close(retried)
 				return nil, false, nil // prove retry without making a request
+			default:
+				return nil, false, nil
 			}
 		},
 	}
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(ctx) }()
-	require.Eventually(t, func() bool { return attempts.Load() == 2 }, time.Second, time.Millisecond)
-
+	waitFor := func(reached <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-reached:
+		case err := <-done:
+			t.Fatalf("runner ended before it %s: %v", what, err)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("runner never %s", what)
+		}
+	}
+	waitFor(refused, "attempted the spoke")
 	close(reopened)
-	require.Eventually(t, func() bool { return attempts.Load() == 4 }, time.Second, time.Millisecond)
+	waitFor(retried, "retried after admission reopened")
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
 }
@@ -3472,11 +3671,20 @@ func TestFederationRunnerRetriesAfterSyncError(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errCh := make(chan error, 1)
+	synced := make(chan struct{}, 1)
 	runner := &Runner{
 		DB:       spoke.DB,
 		Interval: time.Hour,
 		Wake:     wake,
 		Debounce: time.Millisecond,
+		OnSpokeResult: func(_ int64, err error) {
+			if err == nil {
+				select {
+				case synced <- struct{}{}:
+				default:
+				}
+			}
+		},
 	}
 	go func() {
 		errCh <- runner.Run(runCtx)
@@ -3497,10 +3705,13 @@ func TestFederationRunnerRetriesAfterSyncError(t *testing.T) {
 	require.NoError(t, err)
 	setFederationBindingHubURL(t, spoke.DB, binding, hub.URL)
 	wake.WakeAll()
-	require.Eventually(t, func() bool {
-		_, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-		return err == nil
-	}, time.Second, 10*time.Millisecond)
+	select {
+	case <-synced:
+	case <-time.After(10 * time.Second):
+		t.Fatal("runner did not sync after the hub came back")
+	}
+	_, err = hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 
 	cancel()
 	require.ErrorIs(t, <-errCh, context.Canceled)
@@ -3876,7 +4087,7 @@ func TestStaleClaimSweepWaitsForDrainAdmission(t *testing.T) {
 		}
 		return nil, false, retry
 	}}
-	wait, denied, _, err := runner.runOnce(ctx, nil, nil, nil)
+	wait, denied, _, err := runner.runOnce(ctx, nil, nil, nil, true)
 	require.NoError(t, err)
 	require.True(t, denied)
 	require.Equal(t, (<-chan struct{})(retry), wait)
@@ -3900,7 +4111,7 @@ func TestTargetedSweepOnlySelectedSpoke(t *testing.T) {
 		require.NoError(t, err)
 	}
 	runner := &Runner{DB: spoke.DB, Credentials: newMoveCredentialStore()}
-	_, _, _, err := runner.runOnce(ctx, nil, map[int64]bool{selected.ID: true}, nil)
+	_, _, _, err := runner.runOnce(ctx, nil, map[int64]bool{selected.ID: true}, nil, false)
 	require.Error(t, err)
 	selectedCount, err := spoke.DB.CountPendingClaims(ctx, selected.ID)
 	require.NoError(t, err)
@@ -4851,6 +5062,7 @@ func matrixAdoptProject(
 		HubProjectID:         project.hub.ID,
 		HubProjectUID:        project.hub.UID,
 		ReplayHorizonEventID: hubBinding.ReplayHorizonEventID,
+		HubEventFeatures:     db.SupportedEventFeatures,
 		Actor:                "tester",
 	})
 	require.NoError(t, err)

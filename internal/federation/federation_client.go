@@ -13,13 +13,18 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -51,15 +56,21 @@ func (e *HubStatusError) HTTPBody() string { return e.Body }
 func (e *HubStatusError) HTTPRetryAfter() time.Duration { return e.RetryAfter }
 
 func (e *HubStatusError) Error() string {
+	if e.StatusCode == http.StatusRequestEntityTooLarge {
+		if _, body, ok := api.ParsePrefixedErrorEnvelope(e.Body); !ok || body.Code == "" {
+			return fmt.Sprintf("hub %s returned 413: request body too large; a proxy or server refused the request size (raise its request body size limit, such as nginx client_max_body_size)", e.Path)
+		}
+	}
 	return fmt.Sprintf("hub %s returned %d: %s", e.Path, e.StatusCode, e.Body)
 }
 
 // Client is the outbound hub client used by pull replication.
 type Client struct {
-	baseURL string
-	client  *http.Client
-	// tokenDigest identifies the bearer without keeping another copy of it.
-	tokenDigest [sha256.Size]byte
+	baseURL     string
+	certificate string
+	client      *http.Client
+	// credentialDigest identifies the bearer and its TLS trust for held polls.
+	credentialDigest [sha256.Size]byte
 }
 
 // HTTPClient returns the transport used for hub requests.
@@ -71,7 +82,16 @@ func NewClient(ctx context.Context, baseURL string, token string, opts clientpkg
 	if err != nil {
 		return nil, err
 	}
-	c, err := clientpkg.NewHTTPClientWithBearer(ctx, canonicalBaseURL, token, opts)
+	var c *http.Client
+	if opts.FederationCertificate != "" {
+		transport, pinErr := config.CertificateTransport(canonicalBaseURL, opts.FederationCertificate)
+		if pinErr != nil {
+			return nil, pinErr
+		}
+		c, err = clientpkg.NewHTTPClientForTarget(ctx, canonicalBaseURL, clientpkg.TargetAuth{Transport: transport, Token: token}, opts)
+	} else {
+		c, err = clientpkg.NewHTTPClientWithBearer(ctx, canonicalBaseURL, token, opts)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -81,9 +101,10 @@ func NewClient(ctx context.Context, baseURL string, token string, opts clientpkg
 		}
 	}
 	return &Client{
-		baseURL:     canonicalBaseURL,
-		client:      c,
-		tokenDigest: sha256.Sum256([]byte(token)),
+		baseURL:          canonicalBaseURL,
+		certificate:      opts.FederationCertificate,
+		client:           c,
+		credentialDigest: sha256.Sum256([]byte(token + "\x00" + opts.FederationCertificate)),
 	}, nil
 }
 
@@ -466,9 +487,9 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096+utf8.UTFMax))
 		failure := &HubStatusError{
-			Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)),
+			Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(textcut.PrefixBytes(string(body), 4096)),
 			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
 		}
 		if resp.StatusCode == http.StatusConflict && federationHubErrorCode(string(body)) == "relay_cross_project_links" {

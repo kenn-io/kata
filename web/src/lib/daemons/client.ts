@@ -106,6 +106,7 @@ function proxyablePath(raw: string): boolean {
   if (
     path === '/api/v1/ui/daemons' ||
     path === '/api/v1/ui/telemetry' ||
+    path === '/api/v1/ui/promo' ||
     path === '/api/v1/ui/github-import' ||
     path.startsWith('/api/v1/ui/session')
   )
@@ -117,7 +118,8 @@ function proxyablePath(raw: string): boolean {
   if (/^\/api\/v1\/projects\/[^/]+\/access$/.test(path)) return false
   // Sync status belongs to the source project, including a selected local
   // catalog entry. The status view is withheld for remote workspaces.
-  if (/^\/api\/v1\/projects\/[^/]+\/federation\/status$/.test(path)) return false
+  if (/^\/api\/v1\/projects\/[^/]+\/(federation|issue-sync\/github)\/status$/.test(path))
+    return false
   return !path.startsWith(daemonProxyPrefix)
 }
 

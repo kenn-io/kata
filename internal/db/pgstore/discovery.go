@@ -74,12 +74,16 @@ func (s *Store) ReadyIssues(
 	limit int,
 	filter db.ReadyIssuesFilter,
 ) ([]db.Issue, error) {
+	return readyIssues(ctx, s, projectID, limit, filter)
+}
+
+func readyIssues(ctx context.Context, q exportQueryer, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
 	at := filter.At
 	if at.IsZero() {
 		at = time.Now()
 	}
 	query, args := buildReadyIssuesQuery(ctx, projectID, filter, at)
-	return readReadyBatches(ctx, s, query, args, limit, func(rows *sql.Rows) (*db.Issue, error) {
+	return readReadyBatches(ctx, q, query, args, limit, func(rows *sql.Rows) (*db.Issue, error) {
 		issue, recurrenceTimezone, err := scanScheduledIssue(ctx, rows)
 		if err != nil {
 			return nil, err
@@ -271,13 +275,13 @@ func (s *Store) ListIssueContent(ctx context.Context, afterID int64, limit int) 
 
 // Schedules are evaluated in Go. Grow the SQL prefix when parked rows fill
 // a batch, while keeping ordinary limited reads bounded on the wire.
-func readReadyBatches[T any](ctx context.Context, s *Store, query string, args []any, limit int, scan func(*sql.Rows) (*T, error)) ([]T, error) {
+func readReadyBatches[T any](ctx context.Context, q exportQueryer, query string, args []any, limit int, scan func(*sql.Rows) (*T, error)) ([]T, error) {
 	for batch := limit; ; batch *= 2 {
 		bounded := query
 		if batch > 0 {
 			bounded += fmt.Sprintf(" LIMIT %d", batch)
 		}
-		rows, err := s.QueryContext(ctx, bounded, args...)
+		rows, err := q.QueryContext(ctx, bounded, args...)
 		if err != nil {
 			return nil, fmt.Errorf("ready issues: %w", mapSQLError(err, nil))
 		}
@@ -306,4 +310,21 @@ func readReadyBatches[T any](ctx context.Context, s *Store, query string, args [
 			return issues, nil
 		}
 	}
+}
+
+// ListCommentContent returns live, non-spoke comments for the embedding mirror.
+func (s *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+	out, err := db.ListCommentContent(ctx, s, afterID, limit)
+	return out, mapSQLError(err, nil)
+}
+
+// CommentContentByUIDs rechecks live comments in authorized projects before dispatch.
+func (s *Store) CommentContentByUIDs(ctx context.Context, uids []string) ([]db.CommentContent, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	args := []any{uids}
+	scope := authorizedProjectPredicate(ctx, "p.uid", &args)
+	out, err := db.ReadCommentContent(ctx, s, `c.uid = ANY($1::text[]) AND `+scope, args...)
+	return out, mapSQLError(err, nil)
 }

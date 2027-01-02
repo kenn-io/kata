@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/transcript"
@@ -196,7 +198,16 @@ func (d *Store) HardDeleteProject(ctx context.Context, id int64) (int64, error) 
 
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
 func (d *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bool, error) {
-	return db.IsFederationRetainedProject(ctx, d, uid)
+	return feddb.IsFederationRetainedProject(ctx, d, uid)
+}
+
+// projectNameError names a taken project name in place of the raw constraint
+// error. projects.name is the only UNIQUE column a rename writes.
+func projectNameError(err error) error {
+	if isUniqueConstraint(err) {
+		return db.ErrProjectNameExists
+	}
+	return err
 }
 
 // RenameProject updates a project's canonical name without changing aliases or
@@ -235,7 +246,7 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE projects SET name = ? WHERE id = ?`, name, id)
 	if err != nil {
-		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", err)
+		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", projectNameError(err))
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -272,17 +283,23 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 // projects (deleted_at != NULL) are excluded; callers needing them too can
 // use ListProjectsIncludingArchived.
 func (d *Store) ListProjects(ctx context.Context) ([]db.Project, error) {
-	return d.listProjects(ctx, false)
+	return listProjects(ctx, d.QueryContext, false)
 }
 
 // ListProjectsIncludingArchived returns every project including archived
 // rows. Used by surfaces that want to render archived state explicitly
 // (e.g. operator inspection or restore tooling).
 func (d *Store) ListProjectsIncludingArchived(ctx context.Context) ([]db.Project, error) {
-	return d.listProjects(ctx, true)
+	return listProjects(ctx, d.QueryContext, true)
 }
 
-func (d *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Project, error) {
+// ListProjectsIncludingArchivedTx returns every project including archived
+// rows on the caller's transaction.
+func (d *Store) ListProjectsIncludingArchivedTx(ctx context.Context, tx db.Transaction) ([]db.Project, error) {
+	return listProjects(ctx, tx.QueryContext, true)
+}
+
+func listProjects(ctx context.Context, queryContext func(context.Context, string, ...any) (*sql.Rows, error), includeArchived bool) ([]db.Project, error) {
 	q := projectSelect
 	if !includeArchived {
 		q += ` WHERE deleted_at IS NULL AND name <> ?`
@@ -292,7 +309,7 @@ func (d *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Pr
 	args := []any{db.SystemProjectName}
 	q += " AND " + authorizedProjectPredicate(ctx, "uid", &args)
 	q += ` ORDER BY id ASC`
-	rows, err := d.QueryContext(ctx, q, args...)
+	rows, err := queryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
@@ -572,7 +589,7 @@ func (d *Store) createIssue(ctx context.Context, p db.CreateIssueParams) (db.Iss
 }
 
 func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (int64, db.Event, error) {
-	if err := db.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
 		return 0, db.Event{}, err
 	}
 	// Normalize: a non-nil pointer to "" is treated as no owner. The payload
@@ -1800,7 +1817,7 @@ func (d *Store) closeIssueGuarded(
 	} else if hasOpen {
 		return db.Issue{}, nil, false, db.ErrOpenChildren
 	}
-	if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence); err != nil {
+	if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence, p.EvidenceChain); err != nil {
 		return db.Issue{}, nil, false, err
 	}
 	evidence, err := db.ResolveAttachmentEvidence(issue, p.Evidence)
@@ -1908,14 +1925,10 @@ func (d *Store) closeIssueGuarded(
 		events = append(events, auditEvents...)
 		lastEventID = auditEvents[len(auditEvents)-1].ID
 	}
-	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
-		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
-			*issue.OccurrenceKey, p.Actor); err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
-		}
-		generated, err := eventsAfterTx(ctx, tx, lastEventID)
+	if p.Reason == "done" {
+		generated, err := d.advanceRecurrenceTx(ctx, tx, issue, p.Actor, lastEventID)
 		if err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("load recurrence materialization events: %w", err)
+			return db.Issue{}, nil, false, err
 		}
 		events = append(events, generated...)
 	}
@@ -2437,24 +2450,10 @@ func (d *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 }
 
 func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.ClaimResult, error) {
-	p.Actor = strings.TrimSpace(p.Actor)
 	if p.TTL < 0 {
 		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
 	}
-	now := p.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	now = now.UTC()
-	nowText := now.Format(sqliteTimeFormat)
-	var newExpiry *time.Time
-	var newExpiryText any
-	if p.TTL > 0 {
-		expiresOn := now.Add(p.TTL).UTC()
-		newExpiry = &expiresOn
-		newExpiryText = expiresOn.Format(sqliteTimeFormat)
-	}
-
+	p.Now = db.ClaimNow(p.Now)
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return db.ClaimResult{}, err
@@ -2465,6 +2464,33 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 	issue, projectName, err := lookupIssueForEvent(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.ClaimResult{}, err
+	}
+
+	result, err := d.claimOwnerTx(ctx, tx, p, issue, projectName)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return db.ClaimResult{}, err
+	}
+	return result, nil
+}
+
+// claimOwnerTx writes ownership and its event batch from the stored row.
+// The caller commits only after the entire batch succeeds.
+func (d *Store) claimOwnerTx(
+	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
+	issue db.Issue, projectName string,
+) (db.ClaimResult, error) {
+	p.Actor = strings.TrimSpace(p.Actor)
+	now := p.Now
+	nowText := now.Format(sqliteTimeFormat)
+	var newExpiry *time.Time
+	var newExpiryText any
+	if p.TTL > 0 {
+		expiresOn := now.Add(p.TTL).UTC()
+		newExpiry = &expiresOn
+		newExpiryText = expiresOn.Format(sqliteTimeFormat)
 	}
 
 	var previousOwner *string
@@ -2526,9 +2552,6 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		return db.ClaimResult{Issue: issue, CurrentOwner: issue.Owner}, db.ErrAlreadyAssigned
 	}
 	if issue.Owner != nil && *issue.Owner == p.Actor && p.TTL == 0 && !handedOff {
-		if err := tx.Commit(); err != nil {
-			return db.ClaimResult{}, err
-		}
 		return db.ClaimResult{Issue: issue}, nil
 	}
 	if issue.Owner != nil && *issue.Owner != p.Actor && !p.Force && !handedOff {
@@ -2537,6 +2560,10 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 
 	eventType := "issue.assigned"
 	payload := map[string]any{"owner": p.Actor, "updated_at": nowText}
+	if p.IdempotencyKey != "" {
+		payload["idempotency_key"] = p.IdempotencyKey
+		payload["idempotency_fingerprint"] = p.IdempotencyFingerprint
+	}
 	if newExpiry != nil {
 		payload["assignment_expires_on"] = newExpiry.UTC().Format(sqliteTimeFormat)
 	}
@@ -2572,10 +2599,6 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 	}
 	issue, _, err = lookupIssueForEvent(ctx, tx, p.IssueID)
 	if err != nil {
-		return db.ClaimResult{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
 		return db.ClaimResult{}, err
 	}
 
@@ -2648,12 +2671,16 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 // archived-project exclusion, so an active issue is not stranded behind hidden
 // archived work.
 func (d *Store) ReadyIssues(ctx context.Context, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
+	return readyIssues(ctx, d, projectID, limit, filter)
+}
+
+func readyIssues(ctx context.Context, q readQuerier, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
 	at := filter.At
 	if at.IsZero() {
 		at = time.Now()
 	}
 	query, args := buildReadyIssuesQuery(ctx, projectID, filter, at)
-	rows, err := d.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ready issues: %w", err)
 	}
@@ -2803,14 +2830,6 @@ func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
 }
 
 func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, in.Type, in.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		in.Payload = payload
-	}
 	eventUID := in.UID
 	var err error
 	if eventUID == "" {
@@ -2840,6 +2859,17 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	projectUID, projectName, err := eventProjectIdentityTx(ctx, tx, in.ProjectID, in.ProjectUID, in.ProjectName)
 	if err != nil {
 		return db.Event{}, err
+	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
+		in.Payload, err = db.StampEventTeammate(ctx, in.Type, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		in.Payload, err = db.StampEventTranscript(ctx, in.Type, projectName, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
 	}
 	issueUID, err := eventIssueUIDTx(ctx, tx, in.IssueID, in.IssueUID)
 	if err != nil {
@@ -2900,7 +2930,7 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	if err != nil {
 		return db.Event{}, fmt.Errorf("read event: %w", err)
 	}
-	if in.Type != db.ProjectScopeResetEventType {
+	if in.Type != db.ProjectScopeResetEventType && (!in.SkipRelay || in.Type != "issue.close_history") {
 		if in.ContentHash == "" {
 			if err := d.recordNativeRootAttributionTx(ctx, tx, e); err != nil {
 				return db.Event{}, err

@@ -110,8 +110,8 @@ func TestPortEnvBind_ServesAndShutsDownCleanly(t *testing.T) {
 			"daemon should exit cleanly on SIGTERM (stderr: %s)", stderr.String())
 	case <-time.After(shutdownWait):
 		_ = cmd.Process.Kill()
-		<-done
-		t.Fatalf("daemon did not exit within %s of SIGTERM (stderr: %s)", shutdownWait, stderr.String())
+		waitErr := <-done
+		t.Fatalf("daemon did not exit within %s of SIGTERM: %v (stderr: %s)", shutdownWait, waitErr, stderr.String())
 	}
 }
 
@@ -141,17 +141,12 @@ func TestPortEnvBind_AutostartMarkerSuppresses(t *testing.T) {
 	// finished startup. The Unix-socket path writes the file just like
 	// the TCP path; absence here would mean startup failed.
 	runtimeGlob := filepath.Join(home, "runtime", "*", "daemon.*.json")
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		matches, _ := filepath.Glob(runtimeGlob)
-		if len(matches) > 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	matches, _ := filepath.Glob(runtimeGlob)
-	require.NotEmptyf(t, matches,
-		"daemon never wrote a runtime file (stderr: %s)", stderr.String())
+	published := waitUntil(t, 3*time.Second, 50*time.Millisecond, func() bool {
+		matches, err := filepath.Glob(runtimeGlob)
+		require.NoError(t, err)
+		return len(matches) > 0
+	})
+	require.Truef(t, published, "daemon never wrote a runtime file (stderr: %s)", stderr.String())
 
 	// The key assertion: PORT must remain unbound. If suppression had
 	// failed, the daemon would be accepting on this address.

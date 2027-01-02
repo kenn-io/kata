@@ -14,6 +14,8 @@ func TestBriefReadingListShapes(t *testing.T) {
 	for _, key := range []string{"context.paths", "context.urls"} {
 		for _, value := range []any{"text", []any{"ok", 3}, []any{"ok", nil}, map[string]any{}} {
 			t.Run(fmt.Sprint(key, value), func(t *testing.T) {
+				metadata := map[string]any{"context.paths": []string{"README.md"}, "context.urls": []string{"https://example.com"}}
+				metadata[key] = value
 				client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/health":
@@ -21,17 +23,31 @@ func TestBriefReadingListShapes(t *testing.T) {
 					case "/api/v1/projects":
 						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
 					default:
-						writeJSON(w, map[string]any{"issue": map[string]any{"uid": "source", "project_id": 1, "metadata": map[string]any{key: value}}})
+						writeJSON(w, map[string]any{"issue": map[string]any{"uid": "source", "project_id": 1, "metadata": metadata}})
 					}
 				})
 				scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
 				require.NoError(t, err)
 				h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
-				_, _, err = h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
-				require.ErrorContains(t, err, key)
+				_, out, err := h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
+				require.NoError(t, err)
+				require.Len(t, out.Context.Warnings, 1)
+				require.Contains(t, out.Context.Warnings[0], key)
+				if key == "context.paths" {
+					require.Equal(t, []string{"https://example.com"}, out.Context.URLs)
+				} else {
+					require.Len(t, out.Context.Paths, 1)
+					require.Equal(t, "README.md", out.Context.Paths[0].Path)
+				}
 			})
 		}
 	}
+	var out BriefOutput
+	briefReadingList(&out.Context, map[string]any{"context.paths": "bad", "context.urls": "bad"})
+	require.Len(t, out.Context.Warnings, 2)
+	require.Contains(t, out.Context.Warnings[0], "context.paths")
+	require.Contains(t, out.Context.Warnings[1], "context.urls")
+
 	for _, value := range []any{nil, []any{}, []any{"one", "two"}} {
 		got, err := briefStrings("context.paths", value)
 		require.NoError(t, err)
@@ -48,44 +64,37 @@ func TestBriefOutputSchemaDescribesContext(t *testing.T) {
 	for _, key := range []string{"project", "issue", "context"} {
 		require.NotEmpty(t, schema.Properties[key].Properties, key)
 	}
-	for _, key := range []string{"issues", "findings", "paths", "urls", "guidance"} {
+	for _, key := range []string{"issues", "findings", "paths", "urls", "warnings", "guidance"} {
 		require.Contains(t, schema.Properties["context"].Properties, key)
 	}
 }
 
 func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	store, wrapped, session, source, target, excluded, issue := mcpFixedScopeFixture(t)
-	var peerUIDs []string
-	link := func(project db.Project, title, kind string, incoming bool) {
+	link := func(project db.Project, title, kind string, incoming bool) db.Issue {
 		t.Helper()
 		peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: title, Body: title + " body", Author: "worker"})
 		require.NoError(t, err)
-		peerUIDs = append(peerUIDs, peer.UID)
 		from, to := issue.ID, peer.ID
 		if incoming {
 			from, to = to, from
 		}
 		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: from, ToIssueID: to, Type: kind, Author: "worker"})
 		require.NoError(t, err)
+		return peer
 	}
 	link(target, "parent spec", "parent", false)
 	link(source, "blocking task", "blocks", true)
 	link(source, "downstream", "blocks", false)
 	link(excluded, "outside", "related", false)
+	deleted := link(source, "deleted peer", "related", false)
+	_, _, _, err := store.SoftDeleteIssue(t.Context(), deleted.ID, "worker", "")
+	require.NoError(t, err)
 	args := map[string]any{"ref": source.Name + "#" + issue.ShortID}
+	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, issue.UID)
+	takeRequests(wrapped)
 	packet := callWorkflowTool(t, session, "kata_brief", args)
-	wrapped.requestsMu.Lock()
-	requests := append([]string(nil), wrapped.requests...)
-	wrapped.requestsMu.Unlock()
-	for _, uid := range peerUIDs[:3] {
-		count := 0
-		for _, request := range requests {
-			if strings.Contains(request, uid) {
-				count++
-			}
-		}
-		require.Equal(t, 1, count, "peer should be resolved once: %s; requests: %v", uid, requests)
-	}
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
 	details := packet["context"].(map[string]any)
 	require.Len(t, details["issues"], 2)
 	raw := string(mustJSON(t, details))
@@ -93,10 +102,137 @@ func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	require.Contains(t, raw, "blocking task")
 	require.NotContains(t, raw, "blocking task body")
 	require.NotContains(t, raw, "downstream")
-	require.NotContains(t, string(mustJSON(t, packet)), "outside")
+	packetJSON := string(mustJSON(t, packet))
+	require.NotContains(t, packetJSON, "outside")
+	require.NotContains(t, packetJSON, deleted.ShortID)
 	require.Contains(t, details["guidance"], "kata_close")
 	delete(packet, "context")
-	require.Equal(t, callWorkflowTool(t, session, "kata_show", args), packet)
+	shown := callWorkflowTool(t, session, "kata_show", args)
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
+	require.Equal(t, shown, packet)
+}
+
+func TestBriefAllScopeUsesDirectAndGraphLookups(t *testing.T) {
+	store, wrapped, _, source, _, _, issue := mcpFixedScopeFixture(t)
+	link := func(title, kind string, incoming bool) db.Issue {
+		t.Helper()
+		peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: title, Author: "worker"})
+		require.NoError(t, err)
+		from, to := issue.ID, peer.ID
+		if incoming {
+			from, to = to, from
+		}
+		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: from, ToIssueID: to, Type: kind, Author: "worker"})
+		require.NoError(t, err)
+		return peer
+	}
+	link("subtask", "parent", true)
+	link("downstream task", "blocks", false)
+
+	session := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
+	args := map[string]any{"ref": source.Name + "#" + issue.ShortID}
+	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, issue.UID)
+
+	// Zero brief links: skip both /graph and direct per-issue lookups.
+	takeRequests(wrapped)
+	packet := callWorkflowTool(t, session, "kata_brief", args)
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 0)
+	require.Len(t, packet["issue"].(map[string]any)["links"], 2)
+	require.NotContains(t, packet["context"].(map[string]any), "issues")
+
+	// One brief link alongside non-brief links: fetch directly without /graph.
+	related := link("related spec", "related", false)
+	takeRequests(wrapped)
+	packet = callWorkflowTool(t, session, "kata_brief", args)
+	requests := takeRequests(wrapped)
+	wantDirect := "GET /api/v1/issues/" + related.UID
+	directCount := 0
+	for _, request := range requests {
+		path, _, _ := strings.Cut(request, "?")
+		require.False(t, strings.HasSuffix(path, "/graph"), "single-link unrestricted brief must not call /graph; requests: %v", requests)
+		if strings.Contains(request, "/api/v1/issues/") {
+			require.Equal(t, wantDirect, request, "unexpected direct issue lookup; requests: %v", requests)
+			directCount++
+		}
+	}
+	require.Equal(t, 1, directCount, "expected 1 direct issue lookup; requests: %v", requests)
+	require.Len(t, packet["issue"].(map[string]any)["links"], 3)
+	issues := packet["context"].(map[string]any)["issues"].([]any)
+	require.Len(t, issues, 1)
+	entry := issues[0].(map[string]any)
+	require.Equal(t, "related", entry["kind"])
+	require.Equal(t, source.Name+"#"+related.ShortID, entry["ref"])
+	require.Equal(t, "related spec", entry["title"])
+	require.Equal(t, "open", entry["status"])
+
+	// Two brief links (one soft-deleted): switch to one /graph request and mark deleted peer unavailable.
+	deleted := link("deleted peer", "related", false)
+	_, _, _, err := store.SoftDeleteIssue(t.Context(), deleted.ID, "worker", "")
+	require.NoError(t, err)
+	takeRequests(wrapped)
+	packet = callWorkflowTool(t, session, "kata_brief", args)
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
+	issues = packet["context"].(map[string]any)["issues"].([]any)
+	require.Len(t, issues, 2)
+	byRef := map[string]map[string]any{}
+	for _, item := range issues {
+		entry := item.(map[string]any)
+		byRef[entry["ref"].(string)] = entry
+	}
+	liveEntry := byRef[source.Name+"#"+related.ShortID]
+	require.Equal(t, "open", liveEntry["status"])
+	require.Equal(t, "related spec", liveEntry["title"])
+	deletedEntry := byRef[source.Name+"#"+deleted.ShortID]
+	require.Equal(t, "unavailable", deletedEntry["status"])
+	require.NotContains(t, deletedEntry, "title")
+
+	// Two brief links to the same peer UID: switch to one /graph request and return both entries.
+	samePeerIssue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "same peer host", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: related.ID, ToIssueID: samePeerIssue.ID, Type: "blocks", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: related.ID, ToIssueID: samePeerIssue.ID, Type: "related", Author: "worker"})
+	require.NoError(t, err)
+	samePeerGraphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, samePeerIssue.UID)
+	takeRequests(wrapped)
+	packet = callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + samePeerIssue.ShortID})
+	assertGraphRequests(t, takeRequests(wrapped), samePeerGraphPath, 1)
+	issues = packet["context"].(map[string]any)["issues"].([]any)
+	require.Len(t, issues, 2)
+	byKind := map[string]map[string]any{}
+	for _, item := range issues {
+		entry := item.(map[string]any)
+		byKind[entry["kind"].(string)] = entry
+	}
+	for _, kind := range []string{"blocked-by", "related"} {
+		entry := byKind[kind]
+		require.NotNil(t, entry, "missing %s entry in %v", kind, issues)
+		require.Equal(t, source.Name+"#"+related.ShortID, entry["ref"])
+		require.Equal(t, "related spec", entry["title"])
+		require.Equal(t, "open", entry["status"])
+	}
+}
+
+func takeRequests(wrapped *mcpMoveBeforeWriteStore) []string {
+	wrapped.requestsMu.Lock()
+	defer wrapped.requestsMu.Unlock()
+	out := append([]string(nil), wrapped.requests...)
+	wrapped.requests = nil
+	return out
+}
+
+func assertGraphRequests(t *testing.T, requests []string, graphPath string, wantCount int) {
+	t.Helper()
+	graphCount := 0
+	for _, request := range requests {
+		require.NotContains(t, request, "/api/v1/issues/", "must not fetch linked tasks one by one; requests: %v", requests)
+		path, _, _ := strings.Cut(request, "?")
+		if request == graphPath || strings.HasSuffix(path, "/graph") {
+			require.Equal(t, graphPath, request, "unexpected graph request; requests: %v", requests)
+			graphCount++
+		}
+	}
+	require.Equal(t, wantCount, graphCount, "unexpected graph request count; requests: %v", requests)
 }
 
 func TestBriefDoesNotTreatRedactedReplyAsRoot(t *testing.T) {

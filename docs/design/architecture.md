@@ -26,8 +26,7 @@ irreversible hard tier, each gated behind explicit confirmation.
 (`parent`, `blocks`, `related`, with `blocked_by` as the inverse of `blocks`),
 labels, owners, comments, and an optional priority. The surface stays small on
 purpose. kata has no `in_progress` status (use `owner` or a label), no severity
-field, no threaded comment replies, no reactions, and no
-markdown rendering. Priority is the one field that was added after v1: it is a
+field, and no reactions. Priority is the one field that was added after v1: it is a
 constrained integer `0`–`4` rather than an open taxonomy, so it earns its place
 without reopening the door to arbitrary custom fields.
 
@@ -64,10 +63,12 @@ The standalone daemon listens on a Unix socket by default on Unix platforms
 (parent directory `0700`, socket `0600`) and loopback TCP by default on Windows;
 TCP binds are validated as loopback unless an operator opts into a remote
 listener. Runtime state is namespaced per database: a `<dbhash>` derived from
-the absolute database path keeps two databases from colliding on sockets,
-runtime files, or logs. Clients discover a running daemon by computing the
-`<dbhash>`, scanning its runtime files, probing `/api/v1/ping`, and auto-starting
-a daemon only if none is live.
+the absolute database path, with links resolved, keeps two databases from
+colliding on sockets, runtime files, or logs. If following links changes a
+SQLite path's hash, the daemon also writes its runtime record, without the web
+UI keys, under the hash of the path as typed, where older apps look. Clients
+discover a running daemon by computing the `<dbhash>`, scanning its runtime
+files, probing `/api/v1/ping`, and auto-starting a daemon only if none is live.
 
 The embedded service is listener-free. Its host application owns the network
 listener, TLS, signal handling, and process shutdown, and must choose a kata
@@ -135,12 +136,17 @@ Metadata remains forbidden. Exact Host validation stays ahead of the exception
 as the DNS-rebinding boundary. All later data requests require both the HttpOnly
 instance cookie and tab-local session header; mutations also require its CSRF
 value and exact Origin. A static daemon token does not disable this path;
-identity authentication, proxy authentication, a proxy origin, or a non-loopback
-listener does. Other processes or users able to connect from the same host are
+identity authentication, proxy authentication, or a non-loopback public origin
+does, unless the operator lists that origin's hostname in `web.local_hostnames`. A non-loopback `listen` address never offers local sign-in itself. The
+daemon opens a second, loopback browser address that does, unless identity
+authentication, proxy authentication, any `web.public_origin`, or
+`--insecure-readonly` is set. The network address still requires its configured
+authentication. Other processes or users able to connect from the same host are
 inside this ordinary browser-UI boundary; local-web authority does not include
 token administration. On a shared host, any local user who can reach the browser
-listener can list and link paths as the daemon owner; use identity or proxy
-authentication to disable the local-web session mint.
+listener can use the web UI without the token, and can list and link paths as the
+daemon owner; use identity or proxy authentication to disable the local-web
+session mint.
 
 **Shared and remote modes** add a network boundary. They require a bearer token
 and an explicit trust opt-in before the daemon will put credentials on a
@@ -160,7 +166,8 @@ changes must preserve these boundaries:
 
 - **Direct local browser authority trusts the loopback host.** On Unix, the
   daemon normally keeps its API on the owner-only socket and binds a separate
-  ephemeral loopback browser listener. A direct tab on that listener creates a
+  loopback browser listener on an automatically chosen port that it saves and
+  reuses. A direct tab on that listener creates a
   local-web session only when the exact `Host` matches, the request arrives
   directly from loopback, no forwarding headers are present, and daemon
   identity/proxy authentication is unconfigured. A static daemon token does not
@@ -171,7 +178,30 @@ changes must preserve these boundaries:
   advertised by `kata daemon status` open this origin directly without a launch
   credential or CLI authorization ceremony. The local-session path grants
   ordinary UI authority, never token administration, and is disabled for
-  non-loopback, proxied, and identity-authenticated deployments.
+  proxied and identity-authenticated deployments.
+- **A local hostname is an operator declaration, never an inference.**
+  `web.local_hostnames` lets the exact `web.public_origin` hostname use local
+  sign-in and plain HTTP, for a loopback proxy or port redirect on the same
+  computer. It changes only how that origin is classified. Listener and peer
+  loopback checks stay literal, forwarding headers still refuse the mint, and the
+  exact `Host` and `Origin` checks still apply. The daemon refuses to start with a
+  non-loopback listener, `web.allowed_hosts`, proxy authentication, or tokenless
+  network writes. It cannot see who reaches the proxy, so keeping the proxy on
+  loopback is the operator's part of the boundary. Clients still reject a remote
+  daemon that advertises local sign-in on such a hostname, and an auto-started
+  daemon does not shut down when idle.
+- **A network listener keeps a separate local browser address.** When `listen`
+  is non-loopback, the daemon also binds `127.0.0.1` on an available port and
+  advertises that origin to local programs, so the person at that computer
+  doesn't need the token there. It doesn't bind `web.listen` with any TCP
+  `listen`, so a `web.listen` port already in use can't stop the daemon from
+  starting. The network address never mints a local-web session, even for a
+  loopback peer, and refuses one created at the loopback address. Anyone logged
+  in to the computer can use the loopback address without the token. Token identity, proxy authentication, or
+  any `web.public_origin` turns the address off, and `--insecure-readonly` doesn't
+  need it. Managing tokens still takes a token sign-in at the network address.
+  Both addresses share one session manager, so each response reports the origin
+  of the listener that received the request.
 - **Browser sessions use split authority.** Every browser data request requires
   both the HttpOnly instance cookie and `X-Kata-Web-Session`; neither is
   sufficient alone. The cookie is ambient and shared across tabs for one daemon
@@ -247,7 +277,8 @@ changes must preserve these boundaries:
   be opted into with `all_projects = true`; the mount never registers token,
   team, or storage tools. An unmounted `/mcp` is an ordinary browser route.
 - **Plain HTTP is local or explicit private-network trust.** Loopback browser
-  origins may use HTTP. A non-loopback HTTP public origin requires
+  origins may use HTTP, as may a hostname in `web.local_hostnames` outside
+  identity mode. Any other non-loopback HTTP public origin requires
   `[auth].trust_private_network = true` and is intended only for an
   operator-trusted overlay; otherwise terminate HTTPS. Configured-remote UI
   login applies the same bearer-target validation before opening a page that can
@@ -335,6 +366,10 @@ and cron events. They are deliberately constrained:
 - They are invoked with `exec.Command(cmd, args...)`: **no shell**, and no
   environment-variable expansion of arguments. Event data reaches a hook as JSON
   on stdin and a small set of `KATA_*` scalar environment variables.
+- The JSON describes the issue as it is when the hook runs, also for events
+  synced from another computer. It has no `issue` field if the issue was purged
+  or has since moved out of the event's project. `KATA_ISSUE_UID` is still set.
+  `KATA_PROJECT_NAME` is the project's current name on this computer.
 - This avoids the obvious shell-injection surface, but a hook is **not a
   sandbox**. It runs with the daemon's OS user and inherits no kata internals
   beyond the documented variables. Operators who need OS-level isolation should

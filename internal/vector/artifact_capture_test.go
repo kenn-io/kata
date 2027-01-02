@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -39,7 +40,7 @@ func TestEmbeddingArtifactCaptureBeforeBackendConversion(t *testing.T) {
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, idx.Close()) })
 				} else {
-					dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+					dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 					t.Cleanup(cleanup)
 					s, err := pgstore.Open(ctx, dsn)
 					require.NoError(t, err)
@@ -80,7 +81,7 @@ func TestEmbeddingArtifactCaptureBeforeBackendConversion(t *testing.T) {
 				embedder, err := embedding.New(embedding.Config{BaseURL: server.URL, Model: "example-model", Dims: 2})
 				require.NoError(t, err)
 				runCtx, cancel := context.WithCancel(ctx)
-				reconciler := daemon.NewReconciler(store, idx, embedder, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+				reconciler := search.NewReconciler(store, idx, embedder, search.ReconcilerConfig{SweepEvery: time.Hour})
 				done := make(chan error, 1)
 				go func() { done <- reconciler.Run(runCtx) }()
 				t.Cleanup(cancel)
@@ -88,7 +89,8 @@ func TestEmbeddingArtifactCaptureBeforeBackendConversion(t *testing.T) {
 				require.Eventually(t, func() bool { return reconciler.Health().LastSuccessAt != nil }, 10*time.Second, 10*time.Millisecond)
 				cancel()
 				select {
-				case <-done:
+				case err := <-done:
+					require.ErrorIs(t, err, context.Canceled)
 				case <-time.After(time.Second):
 					require.FailNow(t, "reconciler did not stop")
 				}
@@ -135,7 +137,7 @@ func TestArtifactCaptureBoundsPreserveLocalIndexing(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, idx.Close()) })
 			} else {
-				dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+				dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 				t.Cleanup(cleanup)
 				s, err := pgstore.Open(ctx, dsn)
 				require.NoError(t, err)
@@ -203,7 +205,7 @@ func TestArtifactCaptureRuneWindowBoundsPreserveLocalIndexing(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, idx.Close()) })
 			} else {
-				dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+				dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 				t.Cleanup(cleanup)
 				s, err := pgstore.Open(ctx, dsn)
 				require.NoError(t, err)

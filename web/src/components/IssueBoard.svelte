@@ -6,10 +6,12 @@
     Menu,
     MenuContent,
     MenuItem,
+    isComposingKey,
     showFlash,
     type MenuAnchorPoint,
   } from '@kenn-io/kit-ui'
   import CalendarIcon from '@lucide/svelte/icons/calendar'
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right'
   import CirclePauseIcon from '@lucide/svelte/icons/circle-pause'
   import HourglassIcon from '@lucide/svelte/icons/hourglass'
   import CornerDownRightIcon from '@lucide/svelte/icons/corner-down-right'
@@ -20,7 +22,7 @@
   import ListTreeIcon from '@lucide/svelte/icons/list-tree'
   import OctagonAlertIcon from '@lucide/svelte/icons/octagon-alert'
   import PlusIcon from '@lucide/svelte/icons/plus'
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 
   import {
@@ -44,15 +46,21 @@
     needsReviewLabel,
     type AttentionViewer,
   } from '../lib/kata/attention'
-  import { localDateString } from '../lib/kata/dates'
+  import { localDateString, shortDate } from '../lib/kata/dates'
   import { closedReasonLabel } from '../lib/kata/view'
   import type { KataTaskCloseRequest, KataTaskSummary } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
+  import type { UIIssueReference } from '../lib/api/generated'
+  import type { TaskDrafts } from '../lib/kata/taskDrafts'
   import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
   import Modal from './Modal.svelte'
 
   interface Props {
     issues: readonly KataTaskSummary[]
+    /** Keeps unsent notes, questions and card titles through a restart or sign-in renewal. */
+    drafts?: TaskDrafts | undefined
+    /** The project a new card's title is kept for. */
+    cardDraftUID?: string | undefined
     selectedIssueUID: string | null
     /** Show each card's project, for boards that span projects. */
     showProject: boolean
@@ -68,6 +76,9 @@
     /** Whose attention the board reads; see AttentionViewer. */
     viewer?: AttentionViewer | undefined
     onCompleteIssue: (issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>
+    searchReferences?:
+      | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+      | undefined
     /** Closed issues the server counted; set when Closed is paged on the server. */
     doneTotal?: number | undefined
     /** Asks the server for the next page of closed issues. */
@@ -76,8 +87,8 @@
     busy?: boolean | undefined
     /**
      * Rises when the app fences drafts, as after a lost session: open forms
-     * and menus close and drop what was typed, so nothing typed under the old
-     * authority is sent under the new one.
+     * and menus close, so text typed under the old authority is sent under the
+     * new one only after the user opens it again.
      */
     draftFenceGeneration?: number | undefined
     /**
@@ -111,6 +122,10 @@
     collapsedColumns?: readonly string[] | undefined
     /** Collapses or expands a column; collapse is offered for Closed and empty columns. */
     onToggleColumn?: ((columnID: BoardColumnID) => void) | undefined
+    foldedParents?: readonly string[] | undefined
+    onToggleParent?: ((uid: string) => void) | undefined
+    /** A filter or search is active: saved folds are ignored and arrows hidden. */
+    filtered?: boolean
     /** Creates an issue from the Open column. */
     onAddCard?:
       | ((title: string, forceNew?: boolean) => Promise<boolean | { candidates: MatchingTask[] }>)
@@ -134,6 +149,9 @@
     onOpenIssue,
     onMoveIssue,
     onCompleteIssue,
+    drafts = undefined,
+    cardDraftUID = '',
+    searchReferences = undefined,
     onAskIssue = undefined,
     viewer = undefined,
     doneTotal = undefined,
@@ -151,6 +169,9 @@
     onClearFilters = undefined,
     compact = false,
     collapsedColumns = [],
+    foldedParents = [],
+    onToggleParent = undefined,
+    filtered = false,
     onToggleColumn = undefined,
     onAddCard = undefined,
     highlightRemoteChanges = true,
@@ -280,14 +301,27 @@
 
   let canMove = $derived(moveBlockedReason === undefined)
   let serverPaged = $derived(doneTotal !== undefined && onShowMoreDone !== undefined)
+  let folded = $derived(new Set(foldedParents))
   let board = $derived(
     buildBoard(issues, {
       doneLimit,
+      ...(filtered ? {} : { folded }),
       pending,
       viewer,
       doneTotal: serverPaged ? doneTotal : undefined,
     }),
   )
+
+  function canFoldColumn(id: BoardColumnID): boolean {
+    return id !== 'done' && !filtered && onToggleParent !== undefined
+  }
+
+  export function foldableParents(): string[] {
+    return board.columns.flatMap((column) =>
+      canFoldColumn(column.id) ? [...column.descendants.keys()] : [],
+    )
+  }
+
   // Columns render a page of cards at a time so a project with thousands of
   // open issues does not build thousands of cards at once. Closed pages itself.
   const cardPageSize = 50
@@ -312,17 +346,23 @@
   let visibleColumns = $derived(
     board.columns.map((column) => {
       const limit = cardLimit(column.id)
-      if (column.id === 'done' || column.issues.length <= limit) return column
+      if (column.id === 'done' || column.issues.length <= limit) return { ...column, more: 0 }
       const page = column.issues.slice(0, limit)
       const moved = column.issues.findIndex((issue) => issue.uid === movedUID)
       if (moved >= limit) page.push(column.issues[moved]!)
-      return { ...column, issues: page }
+      return { ...column, issues: page, more: column.issues.length - page.length }
     }),
   )
   let collapsedSet = $derived(new Set(collapsedColumns))
   // Narrowing empty columns helps only when other columns have cards to show.
   let boardEmpty = $derived(board.columns.every((column) => column.total === 0))
   let issuesByUID = $derived(new Map(issues.map((issue) => [issue.uid, issue])))
+  // Someone else's close, not the one the form is sending.
+  const completingClosed = $derived(
+    completing !== null &&
+      !pending.has(completing.uid) &&
+      issuesByUID.get(completing.uid)?.status === 'closed',
+  )
 
   function columnTitle(id: BoardColumnID): string {
     return board.columns.find((column) => column.id === id)?.title ?? id
@@ -419,9 +459,11 @@
       pending.delete(issue.uid)
       releaseOwnChange(issue.uid)
     }
+    // A failed move may have saved an earlier step in a different column.
+    const saved = issuesByUID.get(issue.uid) ?? issue
+    const destination = moved ? target : currentColumn(saved)
+    if (destination !== currentColumn(issue)) unfoldAbove(saved, destination)
     if (!moved) {
-      // A move can take several kata actions, and an earlier one (such as the
-      // reopen) may have saved; the refreshed board shows where the card is.
       announcement = `Could not finish moving ${issue.title}.`
       return false
     }
@@ -437,6 +479,18 @@
       `Moved ${issue.title} to ${columnTitle(target)}${effects.length > 0 ? ` and ${effects.join(' and ')}` : ''}.`,
     )
     return true
+  }
+
+  // Any folded parent above the card in its column would keep it hidden.
+  // seen stops a parent cycle from looping forever.
+  function unfoldAbove(issue: KataTaskSummary, target: BoardColumnID): void {
+    const seen = new SvelteSet<string>()
+    let parent = issue.parent ? issuesByUID.get(issue.parent.uid) : undefined
+    while (parent && !seen.has(parent.uid) && currentColumn(parent) === target) {
+      seen.add(parent.uid)
+      if (folded.has(parent.uid)) onToggleParent?.(parent.uid)
+      parent = parent.parent ? issuesByUID.get(parent.parent.uid) : undefined
+    }
   }
 
   // The menu names what a move does beyond changing columns.
@@ -478,9 +532,6 @@
     lastDraftFence = generation
     menuOpen = false
     menuIssue = null
-    completing = null
-    completeError = null
-    completeUnavailable = false
     asking = null
     askMessage = ''
     addingTo = null
@@ -490,8 +541,24 @@
 
   function openAsk(issue: KataTaskSummary): void {
     asking = { issue, to: askRecipient(issue) }
-    askMessage = ''
+    askMessage = drafts?.form('ask', issue.uid)?.text ?? ''
     askRefused = false
+  }
+
+  $effect(() => {
+    if (!asking) return
+    const { uid } = asking.issue
+    const draft = askMessage ? { text: askMessage } : undefined
+    untrack(() => drafts?.keepForm('ask', uid, draft))
+  })
+
+  function closeAsk(): void {
+    if (!askSaving) asking = null
+  }
+
+  function discardAsk(): void {
+    drafts?.keepForm('ask', asking!.issue.uid, undefined)
+    asking = null
   }
 
   async function submitAsk(): Promise<void> {
@@ -502,6 +569,7 @@
     askRefused = false
     try {
       if (await onAskIssue(request.issue, request.to, message)) {
+        drafts?.saved('ask', request.issue.uid, message)
         asking = null
         showFlash(`Asked ${request.to} about ${request.issue.title}.`)
       } else {
@@ -548,22 +616,16 @@
     // close keeps the reason, note, and evidence for another try.
     // The app refreshed the board before reporting a refusal.
     const latest = closed ? undefined : issuesByUID.get(issue.uid)
-    if (latest?.status === 'closed') {
-      // The close saved with its response lost, or someone else closed it
-      // first. Either way there is nothing left to complete.
-      completing = null
-      completeError = null
-      completeUnavailable = false
-      announcement = ''
-      showFlash(`${issue.title} is closed.`)
-      if (completeFollows) void followCompleted(issue.uid)
-      return true
-    }
     completeUnavailable = !closed && !latest
     if (closed) completing = null
     else if (latest) completing = latest
     completeError = closed ? null : refusedCompletionMessage()
-    announcement = closed ? `Completed ${issue.title}.` : `Could not complete ${issue.title}.`
+    // A closed task stays in the form too, so the note is not lost.
+    announcement = closed
+      ? `Completed ${issue.title}.`
+      : latest?.status === 'closed'
+        ? `${issue.title} was already completed.`
+        : `Could not complete ${issue.title}.`
     if (closed && completeFollows) void followCompleted(issue.uid)
     return closed
   }
@@ -696,9 +758,24 @@
   // The last card added that the current filters hide.
   let hiddenAdd = $state<string | null>(null)
 
+  const cardDraftKey = $derived(`card:${cardDraftUID}`)
+  let addDraftKey = untrack(() => cardDraftKey)
+  // A title stays with the project it was typed for.
+  $effect(() => {
+    if (cardDraftKey !== addDraftKey) {
+      addDraftKey = cardDraftKey
+      addingTo = null
+      addDraft = ''
+      return
+    }
+    if (!addingTo) return
+    const draft = addDraft ? { text: addDraft } : undefined
+    untrack(() => drafts?.keepForm('task', cardDraftKey, draft))
+  })
+
   function openAddCard(column: BoardColumn<KataTaskSummary>): void {
     addingTo = column.id
-    addDraft = ''
+    addDraft = drafts?.form('task', cardDraftKey)?.text ?? ''
     queueMicrotask(() => addInput()?.focus())
   }
 
@@ -707,6 +784,7 @@
   }
 
   function closeAddCard(column: BoardColumn<KataTaskSummary>): void {
+    if (addSaving) return
     addingTo = null
     addDraft = ''
     addMatches = undefined
@@ -716,9 +794,15 @@
     )
   }
 
+  function discardCard(column: BoardColumn<KataTaskSummary>): void {
+    drafts?.keepForm('task', cardDraftKey, undefined)
+    closeAddCard(column)
+  }
+
   async function submitAddCard(column: BoardColumn<KataTaskSummary>): Promise<void> {
     const title = addDraft.trim()
     if (!title || addSaving || busy || !onAddCard) return
+    const draftKey = cardDraftKey
     addSaving = true
     // The new card arrives in a refresh before its ID is known, so match its title.
     // That refresh lands before the request returns, so the title is claimed first.
@@ -729,13 +813,14 @@
       const result =
         addMatches?.title === title ? await onAddCard(title, true) : await onAddCard(title)
       if (typeof result === 'object') {
-        addMatches = { title, tasks: result.candidates }
+        if (draftKey === cardDraftKey) addMatches = { title, tasks: result.candidates }
         // The warning's own status role announces the match.
         announcement = ''
       } else if (result === true) {
         created = true
+        drafts?.saved('task', draftKey, title)
         // Stay open so several cards can be added in a row.
-        addDraft = ''
+        if (draftKey === cardDraftKey) addDraft = ''
         addMatches = undefined
         hiddenAdd = newCardHidden?.(title) ? title : null
         // The new card can sort past the cards shown on a large board, so
@@ -755,6 +840,7 @@
   }
 
   function handleAddKeydown(event: KeyboardEvent, column: BoardColumn<KataTaskSummary>): void {
+    if (isComposingKey(event)) return
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       void submitAddCard(column)
@@ -782,10 +868,7 @@
     return (issue.deadline_on_date ?? issue.metadata.deadline_on)?.slice(0, 10)
   }
 
-  function shortDate(value: string): string {
-    const date = new Date(`${value}T00:00:00`)
-    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  }
+  const nowDate = $derived(new Date(`${today}T00:00:00`))
 </script>
 
 <section
@@ -907,6 +990,9 @@
                     (reasons.length > 1 ||
                       reasons.some((reason) => reason.text !== attentionGroupTitles[reason.kind]))}
                   {@const deadline = deadlineOf(issue)}
+                  {@const below = column.descendants.get(issue.uid)}
+                  {@const foldable = canFoldColumn(column.id) && below !== undefined}
+                  {@const isFolded = foldable && folded.has(issue.uid)}
                   <li
                     class="card"
                     class:selected={issue.uid === selectedIssueUID}
@@ -917,6 +1003,7 @@
                     class:just-moved={justMoved.has(issue.uid)}
                     class:remote-change={remoteChanged.has(issue.uid)}
                     class:compact
+                    class:foldable
                     data-depth={depth}
                     style:--depth={Math.min(depth, 3)}
                     draggable={canMove ? 'true' : 'false'}
@@ -978,6 +1065,9 @@
                       {#if isEpic(issue)}
                         <span class="card-epic">Epic</span>
                       {/if}
+                      {#if isFolded}
+                        <span class="card-hidden">{below} hidden</span>
+                      {/if}
                     </div>
                     <!-- The badges and compact cards leave these out of the button's
                      name, so the description always names the ID, priority, and project. -->
@@ -1027,7 +1117,7 @@
                             <CirclePauseIcon size={11} strokeWidth={2} aria-hidden="true" />
                             {markers.parked.kind === 'someday'
                               ? 'Someday'
-                              : `Starts ${shortDate(markers.parked.date)}`}
+                              : `Starts ${shortDate(markers.parked.date, nowDate)}`}
                           </span>
                         {/if}
                         {#if issue.child_counts && issue.child_counts.total > 0}
@@ -1042,7 +1132,7 @@
                           <span class="meta" class:overdue={deadline < today} title="Deadline">
                             <CalendarIcon size={11} strokeWidth={2} aria-hidden="true" />
                             <span class="kit-sr-only">Due</span>
-                            {shortDate(deadline)}
+                            {shortDate(deadline, nowDate)}
                           </span>
                         {/if}
                         {#each extraLabels as label (label)}
@@ -1079,13 +1169,28 @@
                         <EllipsisIcon size={14} strokeWidth={2} aria-hidden="true" />
                       </button>
                     {/if}
+                    {#if foldable}
+                      {@const foldLabel = isFolded
+                        ? `Show ${below} ${below === 1 ? 'subtask' : 'subtasks'} of ${issue.title}`
+                        : `Hide subtasks of ${issue.title}`}
+                      <button
+                        type="button"
+                        class="column-toggle card-fold"
+                        aria-label={foldLabel}
+                        aria-expanded={!isFolded}
+                        title={foldLabel}
+                        onclick={() => onToggleParent?.(issue.uid)}
+                      >
+                        <ChevronRightIcon size={14} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    {/if}
                   </li>
                 {/each}
               </ul>
             {/if}
-            {#if column.id !== 'done' && column.total > column.issues.length}
+            {#if column.more > 0}
               <button type="button" class="column-more" onclick={() => showMoreCards(column.id)}
-                >Show {Math.min(cardPageSize, column.total - column.issues.length)} more</button
+                >Show {Math.min(cardPageSize, column.more)} more</button
               >
             {/if}
             {#if column.id === 'done' && serverPaged && column.issues.length >= maxDoneLimit && column.total > column.issues.length}
@@ -1136,7 +1241,20 @@
                   disabled={addSaving || busy || !addDraft.trim()}
                   onclick={() => void submitAddCard(column)}
                 />
-                <Button size="sm" label="Cancel" onclick={() => closeAddCard(column)} />
+                {#if addDraft}
+                  <Button
+                    size="sm"
+                    label="Discard"
+                    disabled={addSaving}
+                    onclick={() => discardCard(column)}
+                  />
+                {/if}
+                <Button
+                  size="sm"
+                  label="Cancel"
+                  disabled={addSaving}
+                  onclick={() => closeAddCard(column)}
+                />
               </div>
             </div>
             {#if hiddenAdd}
@@ -1199,9 +1317,7 @@
   open={asking !== null}
   title={asking ? `Ask ${asking.to}` : 'Ask'}
   width={440}
-  onClose={() => {
-    if (!askSaving) asking = null
-  }}
+  onClose={closeAsk}
 >
   <div class="ask-dialog">
     <p class="ask-context">{asking?.issue.title ?? ''}</p>
@@ -1211,7 +1327,7 @@
         bind:value={askMessage}
         disabled={askSaving}
         onkeydown={(event) => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !isComposingKey(event)) {
             event.preventDefault()
             void submitAsk()
           }
@@ -1230,14 +1346,10 @@
     <p class="ask-hint">Stays in {asking?.to}'s inbox until they clear it.</p>
   </div>
   {#snippet footer()}
-    <Button
-      size="sm"
-      label="Cancel"
-      disabled={askSaving}
-      onclick={() => {
-        asking = null
-      }}
-    />
+    {#if askMessage}
+      <Button size="sm" label="Discard" disabled={askSaving} onclick={discardAsk} />
+    {/if}
+    <Button size="sm" label="Cancel" disabled={askSaving} onclick={closeAsk} />
     <Button
       size="sm"
       tone="info"
@@ -1252,11 +1364,16 @@
 
 <CompleteIssueDialog
   open={completing !== null}
+  {drafts}
+  taskUid={completing?.uid}
   title={completing?.title ?? ''}
   qualifiedId={completing?.qualified_id ?? ''}
+  projectUid={completing?.project_uid ?? ''}
+  {searchReferences}
   blockedPreview={completing ? (openDependents?.(completing.uid) ?? 0) : 0}
   error={completeError ?? undefined}
   disabled={completeUnavailable}
+  alreadyClosed={completingClosed}
   {evidenceOptional}
   onComplete={complete}
   onCancel={() => {
@@ -1512,10 +1629,31 @@
     padding-inline-end: 22px;
   }
 
+  /* The arrow sits beside the menu, so it never moves the card's text.
+     As tall as a badge, the row centers the arrow with or without one. */
+  .card.foldable .card-top {
+    min-height: 16px;
+    padding-inline-end: 40px;
+  }
+
+  /* The count sits with the badges, clear of the ID. */
+  .card-hidden {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    color: var(--text-muted);
+    font-size: var(--font-size-2xs);
+    white-space: nowrap;
+  }
+
   .card-id {
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: var(--font-size-2xs);
+  }
+
+  /* The count belongs to the arrow, so the badge before it stands further off. */
+  :is(.card-attention, .card-epic):has(+ .card-hidden) {
+    margin-inline-end: var(--space-4);
   }
 
   /* Why a card is in Needs attention: a badge in the top row and, on
@@ -1551,7 +1689,9 @@
     margin-inline-start: auto;
   }
 
-  .card-attention + .card-epic {
+  .card-attention + .card-epic,
+  .card-top .card-attention ~ .card-hidden,
+  .card-epic ~ .card-hidden {
     margin-inline-start: 0;
   }
 
@@ -1639,6 +1779,15 @@
 
   .card.compact .card-epic {
     margin-inline-start: 0;
+  }
+
+  /* A parent's arrow takes room, so on a narrow card its badges wrap. */
+  .card.foldable .card-top {
+    flex-wrap: wrap;
+  }
+
+  .card.foldable .card-title.card-title--inline {
+    flex-basis: 4em;
   }
 
   .card-title {
@@ -1737,13 +1886,33 @@
     color: var(--text-primary);
   }
 
+  /* Centered on the ID row, or on a compact card's only row; always visible. */
+  .card-fold {
+    position: absolute;
+    right: 26px;
+  }
+
+  .card.foldable :is(.card-fold, .card-menu) {
+    top: calc(var(--space-3) - 3px);
+  }
+
+  .card.foldable.compact :is(.card-fold, .card-menu) {
+    top: 0;
+    bottom: 0;
+    margin-block: auto;
+  }
+
+  .card-fold[aria-expanded='true'] :global(svg) {
+    transform: rotate(90deg);
+  }
+
   @media (hover: none) {
     .card-menu {
       opacity: 1;
     }
   }
 
-  /* Touch: a 44×44 target for the card's move menu. */
+  /* Touch: 44×44 targets for the card's move menu and fold arrow. */
   @media (max-width: 640px), (pointer: coarse) {
     .card-menu {
       top: 0;
@@ -1754,6 +1923,31 @@
 
     .card-top {
       padding-inline-end: 36px;
+    }
+
+    /* The arrow's glyph sits by the menu's, and apart from the badges. */
+    .card-fold {
+      justify-content: flex-end;
+      right: 44px;
+      width: 44px;
+      height: 44px;
+    }
+
+    .card.foldable :is(.card-fold, .card-menu) {
+      top: 0;
+    }
+
+    /* The ID row and title stop short of both targets, so badges stay clear
+       of them and a tap on the title opens the card. */
+    .card.foldable .card-top,
+    .card.foldable:not(.compact) .card-title {
+      padding-inline-end: calc(88px - var(--space-4));
+    }
+
+    /* The glyphs sit on the ID row inside their larger targets. */
+    .card:not(.compact) :is(.card-fold, .card-menu) {
+      align-items: flex-start;
+      padding-block-start: calc(var(--space-3) + 2px);
     }
 
     .card.compact {

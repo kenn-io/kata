@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -87,7 +89,7 @@ func newFederationPollScopeFixture(t *testing.T, store db.Storage) federationPol
 	})
 	require.NoError(t, err)
 	scope := &federationPollScopeStore{Storage: store}
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        scope,
 		StartedAt: time.Now().UTC(),
 		Auth:      config.AuthConfig{Token: "hub-admin-token", TrustPrivateNetwork: true},

@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/notification"
@@ -49,7 +51,7 @@ func TestNotifyFollowUpRelayDelivery(t *testing.T) {
 			require.Equal(t, 200, response.StatusCode, string(raw))
 			now := time.Date(2099, 11, 10, 0, 0, 0, 0, time.UTC)
 			// Enabled spokes leave reminder generation to the root.
-			sweeper := daemon.NewDueNotificationSweeper(leaf.Store, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), nil), "UTC")
+			sweeper := sweep.NewDueNotificationSweeper(leaf.Store, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), nil), "UTC")
 			require.NoError(t, sweeper.RunOnce(t.Context(), now))
 			local, err = leaf.Store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
@@ -78,7 +80,7 @@ func TestNotifyFollowUpRelayDelivery(t *testing.T) {
 				projection := db.FoldEvents(foldEvents)
 				require.JSONEq(t, string(saved.Metadata), string(projection.IssueMetadata[issue.UID]))
 			}
-			rootSweeper := daemon.NewDueNotificationSweeper(root.Store, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), nil), "UTC")
+			rootSweeper := sweep.NewDueNotificationSweeper(root.Store, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), nil), "UTC")
 			require.NoError(t, rootSweeper.RunOnce(t.Context(), now))
 			saved, err := root.Store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)

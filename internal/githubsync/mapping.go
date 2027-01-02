@@ -24,6 +24,7 @@ func BuildImportBatch(sourceKey string, issues []Issue, comments map[int][]Comme
 func BuildImportBatchWithConfig(sourceKey string, config Config, issues []Issue, comments map[int][]Comment, parentData ParentData, syncStartedAt time.Time) db.ImportBatchParams {
 	batch := db.ImportBatchParams{
 		Source:                      sourceKey,
+		SourceOwnsContent:           true,
 		ReconcileLabelsForUnchanged: map[string][]string{},
 		Actor:                       actorGitHubSync,
 		Items:                       make([]db.ImportItem, 0, len(issues)),
@@ -38,6 +39,8 @@ func BuildImportBatchWithConfig(sourceKey string, config Config, issues []Issue,
 			ExternalID:        issueExternalID(issue),
 			LegacyExternalIDs: issueLegacyExternalIDs(issue),
 			Title:             issueTitle(issue, titlePrefix),
+			TitlePrefix:       issueTitlePrefix(issue),
+			SourceTitle:       new(strings.TrimSpace(issue.Title)),
 			Body:              issueBody(issue),
 			Author:            userLogin(issue.User),
 			Owner:             firstAssignee(issue.Assignees),
@@ -115,13 +118,17 @@ func issueLegacyExternalIDs(issue Issue) []string {
 	return nil
 }
 
+func issueTitlePrefix(issue Issue) string {
+	return fmt.Sprintf("[GitHub #%d] ", issue.Number)
+}
+
 func issueTitle(issue Issue, titlePrefix bool) string {
 	title := strings.TrimSpace(issue.Title)
 	if titlePrefix {
 		if title == "" {
 			title = "(untitled)"
 		}
-		return fmt.Sprintf("[GitHub #%d] %s", issue.Number, title)
+		return issueTitlePrefix(issue) + title
 	}
 	if title == "" {
 		return fmt.Sprintf("(untitled GitHub issue #%d)", issue.Number)
@@ -198,8 +205,11 @@ func issueStatus(issue Issue) string {
 }
 
 func issueClosedReason(issue Issue) string {
-	if issue.StateReason != nil && strings.ToLower(strings.TrimSpace(*issue.StateReason)) == "not_planned" {
-		return "wontfix"
+	if issue.StateReason != nil {
+		switch strings.ToLower(strings.TrimSpace(*issue.StateReason)) {
+		case "not_planned", "duplicate":
+			return "wontfix"
+		}
 	}
 	return "done"
 }

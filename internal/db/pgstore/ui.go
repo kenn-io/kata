@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 var _ db.UIStore = (*Store)(nil)
@@ -82,7 +83,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		}
 	}
 	if query.SelectedIssueUID != "" {
-		selected, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
+		selected, recurrenceTimezone, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
 		if err != nil {
 			if !errors.Is(err, db.ErrNotFound) {
 				return db.UISnapshotData{}, err
@@ -96,7 +97,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 				}
 			}
 		} else {
-			if err := db.ProjectUIPlanningDates(&selected, query); err != nil {
+			if err := db.ProjectUIPlanningDates(&selected, query, scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone)); err != nil {
 				return db.UISnapshotData{}, fmt.Errorf(
 					"read UI selected issue %s dates: %w", selected.UID, err,
 				)
@@ -541,6 +542,7 @@ func readUIProjectNames(ctx context.Context, tx *sql.Tx) (map[int64]string, erro
 func readUIProjectStats(ctx context.Context, tx *sql.Tx) (map[int64]db.ProjectStats, error) {
 	args := []any{db.SystemProjectName}
 	predicate := authorizedProjectPredicate(ctx, "p.uid", &args)
+	// #nosec G202 -- The predicate has only fixed SQL and generated placeholders; every identity is a bound value.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT p.id,
 			COUNT(i.id) FILTER (WHERE i.status = 'open'),
@@ -585,7 +587,7 @@ func readUIProjectStats(ctx context.Context, tx *sql.Tx) (map[int64]db.ProjectSt
 func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	projectNames map[int64]string,
 ) ([]db.UIIssue, *int, error) {
-	statement := scheduledIssueSelect + ` WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
+	statement := scheduledIssueSelect + ` LEFT JOIN issues_search s ON s.issue_id = i.id WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
 	if query.ProjectUID != "" {
@@ -673,14 +675,29 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	}
 	labels := uiFilterValues(query.Labels, query.Label)
 	if len(labels) > 0 {
+		lowerLabels := make([]string, len(labels))
+		for i, label := range labels {
+			lowerLabels[i] = strings.ToLower(label)
+		}
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
-			uiPostgresArgs(&args, labels) + `))`
+			uiPostgresArgs(&args, lowerLabels) + `))`
 	}
-	if query.Text != "" {
-		needle := "%" + strings.ToLower(query.Text) + "%"
-		args = append(args, needle, needle, needle)
-		predicate := fmt.Sprintf(`LOWER(i.title) LIKE $%d OR LOWER(i.body) LIKE $%d OR LOWER(i.short_id) LIKE $%d`,
-			len(args)-2, len(args)-1, len(args))
+	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
+		args = append(args, words, textmatch.Fold(query.Text))
+		predicate := fmt.Sprintf(`NOT EXISTS (
+			SELECT 1 FROM unnest($%d::text[]) AS word
+			WHERE strpos(s.title_fold, word) = 0
+				AND strpos(s.body_fold, word) = 0
+				AND strpos(LOWER(i.short_id), word) = 0
+				AND NOT (strpos(word, '#' || LOWER(i.short_id)) > 0
+					AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) > 0)
+				AND NOT (strpos($%d, kata_fold(p.name) || '#' || LOWER(i.short_id)) > 0
+					AND strpos(' ' || kata_fold(p.name) || ' ', ' ' || word || ' ') > 0)
+				AND NOT EXISTS (
+					SELECT 1 FROM comments c
+					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0
+				)
+		)`, len(args)-1, len(args))
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)
 			predicate += fmt.Sprintf(` OR i.id = ANY($%d::bigint[])`, len(args))
@@ -926,19 +943,19 @@ func uiPostgresArgs(args *[]any, values []string) string {
 
 func readUIIssueByUID(ctx context.Context, tx *sql.Tx, issueUID string,
 	projectNames map[int64]string, allowedIssueIDs []int64,
-) (db.UIIssue, error) {
-	statement := issueSelect + ` WHERE i.uid = $1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $2`
+) (db.UIIssue, string, error) {
+	statement := scheduledIssueSelect + ` WHERE i.uid = $1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $2`
 	statement, args := appendUIReferenceIssueScopePostgres(statement, []any{issueUID, db.SystemProjectName}, allowedIssueIDs)
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
+	issue, recurrenceTimezone, err := scanScheduledIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
 	labels, err := readUILabelStrings(ctx, tx, issue.ID)
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
-	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), nil
+	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), recurrenceTimezone, nil
 }
 
 func readUISelectedState(ctx context.Context, tx *sql.Tx, issueUID string) (string, error) {
@@ -993,35 +1010,35 @@ func readUIIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.Iss
 
 func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowedIssueIDs []int64) ([]db.UILink, error) {
 	args := []any{issueID}
-	statement := linkSelect +
-		` WHERE (from_issue_id = $1 OR to_issue_id = $1)
-		AND from_issue_id IN (SELECT endpoint.id FROM issues endpoint JOIN projects endpoint_project ON endpoint_project.id = endpoint.project_id WHERE endpoint.deleted_at IS NULL AND endpoint_project.deleted_at IS NULL)
-		AND to_issue_id IN (SELECT endpoint.id FROM issues endpoint JOIN projects endpoint_project ON endpoint_project.id = endpoint.project_id WHERE endpoint.deleted_at IS NULL AND endpoint_project.deleted_at IS NULL)`
-	if allow := uiPostgresIssueAllowlist(&args, `from_issue_id`, allowedIssueIDs); allow != "" {
+	// Read the issue's links before joining. Until PostgreSQL has gathered
+	// statistics it expects few live issues, and joins every pair of them
+	// before it looks at a link.
+	statement := `WITH links AS MATERIALIZED (` + linkSelect + ` WHERE from_issue_id = $1 OR to_issue_id = $1)
+		` + uiLinkSelect + `
+		WHERE fi.deleted_at IS NULL AND fp.deleted_at IS NULL
+		AND ti.deleted_at IS NULL AND tp.deleted_at IS NULL`
+	if allow := uiPostgresIssueAllowlist(&args, `l.from_issue_id`, allowedIssueIDs); allow != "" {
 		statement += ` AND ` + allow
 	}
-	if allow := uiPostgresIssueAllowlist(&args, `to_issue_id`, allowedIssueIDs); allow != "" {
+	if allow := uiPostgresIssueAllowlist(&args, `l.to_issue_id`, allowedIssueIDs); allow != "" {
 		statement += ` AND ` + allow // #nosec G202 -- the predicate contains only a fixed column name and a generated $N placeholder; values stay bound.
 	}
 	// #nosec G202 -- Authorization predicates use fixed SQL identifiers and generated placeholders; all identities remain bound values.
-	statement += " AND " + authorizedLinkPredicate(ctx, "", &args)
-	statement += ` ORDER BY id`
+	statement += " AND " + authorizedLinkPredicate(ctx, "l.", &args)
+	statement += ` ORDER BY l.id`
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read selected UI links: %w", mapSQLError(err, nil))
 	}
-	links, err := collectUILinks(rows)
+	links, err := collectUIDetailedLinks(rows)
 	if err != nil {
 		return nil, err
 	}
-	enriched, err := enrichUILinks(ctx, tx, links)
-	if err != nil {
+	if err := addUILinkTitles(ctx, tx, links); err != nil {
 		return nil, err
 	}
-	if err := addUILinkTitles(ctx, tx, enriched); err != nil {
-		return nil, err
-	}
-	return enriched, nil
+	db.RecordExposedUILinks(ctx, links)
+	return links, nil
 }
 
 // addUILinkTitles names both ends of links the caller is already authorized to
@@ -1071,29 +1088,8 @@ func collectUILinks(rows *sql.Rows) ([]db.Link, error) {
 	return links, nil
 }
 
-func enrichUILinks(ctx context.Context, tx *sql.Tx, links []db.Link) ([]db.UILink, error) {
-	enriched := make([]db.UILink, 0, len(links))
-	for _, link := range links {
-		var fromProject, fromShort, fromStatus, toProject, toShort, toStatus string
-		if err := tx.QueryRowContext(ctx, `
-			SELECT fp.name, fi.short_id, fi.status, tp.name, ti.short_id, ti.status
-			FROM issues fi JOIN projects fp ON fp.id = fi.project_id
-			JOIN issues ti ON ti.id = $1 JOIN projects tp ON tp.id = ti.project_id
-			WHERE fi.id = $2`, link.ToIssueID, link.FromIssueID).Scan(
-			&fromProject, &fromShort, &fromStatus, &toProject, &toShort, &toStatus); err != nil {
-			return nil, fmt.Errorf("enrich UI link: %w", mapSQLError(err, nil))
-		}
-		enriched = append(enriched, db.UILink{
-			Link: link, FromQualifiedID: fromProject + "#" + fromShort, FromStatus: fromStatus,
-			ToQualifiedID: toProject + "#" + toShort, ToStatus: toStatus,
-		})
-	}
-	db.RecordExposedUILinks(ctx, enriched)
-	return enriched, nil
-}
-
 func readUIRecurrences(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.Recurrence, error) {
-	statement := recurrenceSelect + ` JOIN projects p ON p.id = r.project_id
+	statement := recurrenceListSelect + ` JOIN projects p ON p.id = r.project_id
 		WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
@@ -1165,17 +1161,18 @@ func readUIGraphLinks(ctx context.Context, tx *sql.Tx, issues []db.UIIssue) ([]d
 		ids = append(ids, issue.ID)
 	}
 	args := make([]any, 0, 2)
-	fromSet := uiPostgresIssueAllowlist(&args, "from_issue_id", ids)
-	toSet := uiPostgresIssueAllowlist(&args, "to_issue_id", ids)
-	rows, err := tx.QueryContext(ctx, linkSelect+` WHERE `+fromSet+` AND `+toSet+` ORDER BY id`, args...)
+	fromSet := uiPostgresIssueAllowlist(&args, "l.from_issue_id", ids)
+	toSet := uiPostgresIssueAllowlist(&args, "l.to_issue_id", ids)
+	rows, err := tx.QueryContext(ctx, uiLinkSelect+` WHERE `+fromSet+` AND `+toSet+` ORDER BY l.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI graph links: %w", mapSQLError(err, nil))
 	}
-	links, err := collectUILinks(rows)
+	links, err := collectUIDetailedLinks(rows)
 	if err != nil {
 		return nil, err
 	}
-	return enrichUILinks(ctx, tx, links)
+	db.RecordExposedUILinks(ctx, links)
+	return links, nil
 }
 
 func readUIGraphUnresolved(
@@ -1204,6 +1201,18 @@ func readUIGraphUnresolved(
 	if err != nil {
 		return nil, nil, err
 	}
+	outside := []int64{}
+	for _, link := range links {
+		for _, id := range []int64{link.FromIssueID, link.ToIssueID} {
+			if _, ok := visible[id]; !ok {
+				outside = append(outside, id)
+			}
+		}
+	}
+	existing, err := readUIExistingIssueIDs(ctx, tx, outside)
+	if err != nil {
+		return nil, nil, err
+	}
 	edges := []db.UIGraphEdge{}
 	refs := []db.UIGraphUnresolvedRef{}
 	for _, link := range links {
@@ -1222,11 +1231,8 @@ func readUIGraphUnresolved(
 		if fromVisible {
 			missingID, missingUID, side, otherUID = toID, toUID, "to", fromUID
 		}
-		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM issues WHERE id = $1`, missingID).Scan(&exists); err == nil {
+		if _, ok := existing[missingID]; ok {
 			continue
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, fmt.Errorf("check unresolved UI graph endpoint: %w", mapSQLError(err, nil))
 		}
 		edges = append(edges, db.UIGraphEdge{
 			FromUID: fromUID, ToUID: toUID, Kind: link.Type, Layout: true,
@@ -1236,6 +1242,29 @@ func readUIGraphUnresolved(
 		})
 	}
 	return edges, refs, nil
+}
+
+// readUIExistingIssueIDs returns which of issueIDs still have an issue row,
+// deleted or not.
+func readUIExistingIssueIDs(ctx context.Context, tx *sql.Tx, issueIDs []int64) (map[int64]struct{}, error) {
+	existing := make(map[int64]struct{}, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return existing, nil
+	}
+	args := make([]any, 0, 1)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM issues WHERE `+uiPostgresIssueAllowlist(&args, "id", issueIDs), args...) // #nosec G202 -- the predicate contains only a fixed column name and a generated placeholder; values stay bound.
+	if err != nil {
+		return nil, fmt.Errorf("check unresolved UI graph endpoints: %w", mapSQLError(err, nil))
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan unresolved UI graph endpoint: %w", mapSQLError(err, nil))
+		}
+		existing[id] = struct{}{}
+	}
+	return existing, mapSQLError(rows.Err(), nil)
 }
 
 func readUICollectionLinks(
@@ -1379,13 +1408,17 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 	limit int,
 ) ([]db.UIIssueReference, error) {
 	statement := `SELECT i.id, i.project_id, i.uid, p.uid, p.name, i.short_id, i.title, i.status
-		FROM issues i JOIN projects p ON p.id = i.project_id
+		FROM issues i JOIN projects p ON p.id = i.project_id LEFT JOIN issues_search s ON s.issue_id = i.id
 		WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
 	if query.ProjectUID != "" {
 		args = append(args, query.ProjectUID)
 		statement += fmt.Sprintf(` AND p.uid = $%d`, len(args))
+	}
+	if query.Status != "" {
+		args = append(args, query.Status)
+		statement += fmt.Sprintf(` AND i.status = $%d`, len(args))
 	}
 	if query.AllowedIssueIDs != nil {
 		if len(query.AllowedIssueIDs) == 0 {
@@ -1403,14 +1436,22 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		}
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
-	if query.Query != "" {
-		needle := "%" + strings.ToLower(query.Query) + "%"
-		args = append(args, needle, needle, needle, needle)
-		statement += fmt.Sprintf(` AND (LOWER(i.title) LIKE $%d OR LOWER(i.short_id) LIKE $%d OR LOWER(p.name) LIKE $%d OR LOWER(p.name || '#' || i.short_id) LIKE $%d)`,
-			len(args)-3, len(args)-2, len(args)-1, len(args))
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
+	if len(words) > 0 {
+		args = append(args, words, phrase)
+		statement += fmt.Sprintf(` AND (NOT EXISTS (
+			SELECT 1 FROM unnest($%d::text[]) AS word
+			WHERE strpos(COALESCE(s.title_fold, ''), word) = 0
+		) OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%d) > 0)`, len(args)-1, len(args))
+	}
+	statement += " ORDER BY "
+	if len(words) > 0 && phrase != words[0] {
+		args = append(args, strings.Join(strings.Fields(phrase), " "))
+		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%[1]d) > 0 OR strpos(COALESCE(s.title_fold, ''), $%[2]d) > 0
+			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[2]d) > 0) DESC, `, len(args), len(args)-1)
 	}
 	args = append(args, limit)
-	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
+	statement += fmt.Sprintf(`p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI issue references: %w", mapSQLError(err, nil))

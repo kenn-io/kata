@@ -129,15 +129,19 @@ func (e *LocalDaemonUnreachableError) RecoveryAdvice() string {
 	}
 	switch {
 	case e.Profile != "" && e.ProfileAutostart:
-		if goruntime.GOOS == "windows" {
-			return message + "Then run in PowerShell kata --daemon '" + strings.ReplaceAll(e.Profile, "'", "''") + "' daemon recover"
-		}
-		return message + "Then run kata --daemon " + shellquote.Quote(e.Profile) + " daemon recover"
+		return message + "Then " + profileCommandAdvice(e.Profile, "recover")
 	case e.autoStarted:
 		return message + "Then rerun the original command or any command that autostarts the daemon. daemon status, daemon diagnose, and health only inspect"
 	default:
 		return message + "Then start it again the way you originally started it (same options and environment)"
 	}
+}
+
+func profileCommandAdvice(profile, command string) string {
+	if goruntime.GOOS == "windows" {
+		return "run in PowerShell kata --daemon '" + strings.ReplaceAll(profile, "'", "''") + "' daemon " + command
+	}
+	return "run kata --daemon " + shellquote.Quote(profile) + " daemon " + command
 }
 
 func (e *LocalDaemonUnreachableError) profilingAdvice() string {
@@ -199,7 +203,7 @@ func liveDaemonsUsing(ctx context.Context, dataDir string, readRecords runtimeRe
 			return
 		}
 		for _, r := range recs {
-			if !daemonruntime.RuntimeRecordWorthProbing(r) {
+			if daemonruntime.IsTypedPathCopy(r) || !daemonruntime.RuntimeRecordWorthProbing(r) {
 				continue
 			}
 			ep := r.Endpoint()
@@ -368,6 +372,7 @@ const SSEHandshakeTimeout = 10 * time.Second
 // is non-zero only for SSE clients.
 type Opts struct {
 	FederationSigning     *signingpolicy.Source
+	FederationCertificate string
 	Timeout               time.Duration
 	ResponseHeaderTimeout time.Duration
 	AllowInsecure         bool
@@ -387,6 +392,7 @@ type Opts struct {
 // process and therefore cannot rely on the package-global auth resolution
 // path.
 type TargetAuth struct {
+	Transport           config.CatalogTransport
 	Token               string
 	AllowInsecure       bool
 	TrustPrivateNetwork bool
@@ -408,21 +414,15 @@ func NewHTTPClient(ctx context.Context, baseURL string, opts Opts) (*http.Client
 				target.Name, target.BaseURL, strings.TrimRight(baseURL, "/"))
 		}
 		if !target.Local {
-			auth := resolveAuthConfig()
 			if token := authTokenEnvOverride(); token != "" {
-				return NewHTTPClientForTarget(ctx, baseURL,
-					TargetAuth{
-						Token:               token,
-						AllowInsecure:       target.AllowInsecure,
-						TrustPrivateNetwork: auth.TrustPrivateNetwork,
-					}, opts)
+				target.Token = token
 			}
-			return NewHTTPClientForTarget(ctx, baseURL,
-				TargetAuth{
-					Token:               target.Token,
-					AllowInsecure:       target.AllowInsecure,
-					TrustPrivateNetwork: auth.TrustPrivateNetwork,
-				}, opts)
+			return NewHTTPClientForTarget(ctx, baseURL, TargetAuth{
+				Transport:           target.Transport,
+				Token:               target.Token,
+				AllowInsecure:       target.AllowInsecure,
+				TrustPrivateNetwork: resolveAuthConfig().TrustPrivateNetwork,
+			}, opts)
 		}
 		if target.Token != "" {
 			return NewHTTPClientWithBearer(ctx, baseURL, target.Token, opts)
@@ -461,12 +461,18 @@ func NewHTTPClientForTarget(ctx context.Context, baseURL string, auth TargetAuth
 	if err != nil {
 		return nil, err
 	}
-	rt, err := authBearerTransport(c.Transport, auth.Token, baseURL,
-		auth.TrustPrivateNetwork, auth.AllowInsecure)
-	if err != nil {
+	return configureTarget(c, baseURL, auth)
+}
+
+func configureTarget(c *http.Client, baseURL string, auth TargetAuth) (*http.Client, error) {
+	policy := bearerPolicyFor(auth.TrustPrivateNetwork, auth.AllowInsecure)
+	policy.CatalogTransport = auth.Transport
+	if err := policy.ConfigureClient(c, baseURL, auth.Token); err != nil {
 		return nil, err
 	}
-	c.Transport = rt
+	if err := ConfigureOriginPinnedRedirects(c, baseURL); err != nil {
+		return nil, err
+	}
 	return c, nil
 }
 
@@ -481,8 +487,9 @@ func NewHTTPClientForResolved(ctx context.Context, d ResolvedDaemon, opts Opts) 
 	if d.BaseURL == "" {
 		return nil, errors.New("resolved daemon has no base URL")
 	}
+	auth := TargetAuth{Transport: d.Transport, Token: d.Token, AllowInsecure: d.AllowInsecure, TrustPrivateNetwork: d.TrustPrivateNetwork}
 	if d.UnixSocket != "" {
-		c, err := newUnixHTTPClient(d.UnixSocket, d.Token, d.BaseURL, d.TrustPrivateNetwork, d.AllowInsecure, opts)
+		c, err := configureTarget(unixClient(d.UnixSocket, opts), d.BaseURL, auth)
 		if err == nil && d.LocalProfile != nil {
 			c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		}
@@ -502,11 +509,7 @@ func NewHTTPClientForResolved(ctx context.Context, d ResolvedDaemon, opts Opts) 
 		}
 		return &http.Client{Transport: rt, Timeout: opts.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 	}
-	return NewHTTPClientForTarget(ctx, d.BaseURL, TargetAuth{
-		Token:               d.Token,
-		AllowInsecure:       d.AllowInsecure,
-		TrustPrivateNetwork: d.TrustPrivateNetwork,
-	}, opts)
+	return NewHTTPClientForTarget(ctx, d.BaseURL, auth, opts)
 }
 
 func newHTTPClientWithAuth(ctx context.Context, baseURL string, auth config.AuthConfig, opts Opts) (*http.Client, error) {

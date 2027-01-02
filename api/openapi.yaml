@@ -274,6 +274,8 @@ components:
           type: string
         time:
           type: string
+        transcript:
+          $ref: "#/components/schemas/TranscriptResponse"
       required:
         - time
         - actor
@@ -368,6 +370,17 @@ components:
       required:
         - connector
         - external
+      type: object
+    BlockingCycle:
+      additionalProperties: true
+      properties:
+        path:
+          description: The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first.
+          items:
+            $ref: "#/components/schemas/IssueRef"
+          type: array
+      required:
+        - path
       type: object
     CaptureTelemetryEventRequestBody:
       additionalProperties: false
@@ -486,6 +499,171 @@ components:
       required:
         - granted
         - holder
+      type: object
+    ClaimNextReadyIssueRequestBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        exclude_labels:
+          items:
+            type: string
+          type: array
+        labels:
+          items:
+            type: string
+          type: array
+        ttl_seconds:
+          format: int64
+          maximum: 86400
+          minimum: 60
+          type: integer
+      required:
+        - ttl_seconds
+      type: object
+    ClaimNextReadyIssueResponseBody:
+      additionalProperties: true
+      properties:
+        changed:
+          type: boolean
+        held:
+          description: True if the issue was open and its unexpired owner was the caller's actor name when the daemon answered, even if it was released or expired and claimed again under that name. Concurrent runs that need to tell their claims apart should use different actor names. Start work only when it is true. The issue can still be reassigned before the reply arrives.
+          type: boolean
+        issue:
+          additionalProperties: true
+          properties:
+            accountable_actor:
+              type: string
+            assignment_expires_on:
+              format: date-time
+              type: string
+            author:
+              type: string
+            authority_uid:
+              type: string
+            blocked:
+              type: boolean
+            blocked_by:
+              items:
+                $ref: "#/components/schemas/LinkPeer"
+              type: array
+            blocks:
+              items:
+                $ref: "#/components/schemas/LinkPeer"
+              type: array
+            body:
+              type: string
+            child_counts:
+              $ref: "#/components/schemas/ChildCounts"
+            closed_at:
+              format: date-time
+              type: string
+            closed_reason:
+              type: string
+            content_revision:
+              format: int64
+              type: integer
+            created_at:
+              format: date-time
+              type: string
+            deadline_on_date:
+              description: deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable.
+              type: string
+            deleted_at:
+              format: date-time
+              type: string
+            id:
+              format: int64
+              type: integer
+            labels:
+              items:
+                type: string
+              type: array
+            metadata:
+              additionalProperties: true
+              type: object
+            occurrence_key:
+              type: string
+            oversized:
+              description: Set on a compact row too large to send whole; the row then carries only the issue's identity and status.
+              type: boolean
+            owner:
+              type: string
+            parent:
+              $ref: "#/components/schemas/LinkPeer"
+            priority:
+              format: int64
+              type: integer
+            project_id:
+              format: int64
+              type: integer
+            project_uid:
+              type: string
+            qualified_id:
+              type: string
+            recurrence_id:
+              format: int64
+              type: integer
+            related:
+              items:
+                $ref: "#/components/schemas/LinkPeer"
+              type: array
+            revision:
+              format: int64
+              type: integer
+            scheduled_on_date:
+              description: scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable.
+              type: string
+            short_id:
+              type: string
+            source_actor:
+              type: string
+            status:
+              type: string
+            successor:
+              $ref: "#/components/schemas/IssueRef"
+              description: "For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."
+            teammate:
+              type: string
+            title:
+              type: string
+            uid:
+              type: string
+            updated_at:
+              format: date-time
+              type: string
+            verification:
+              enum:
+                - verified
+                - pending
+                - legacy
+              type: string
+            web_url:
+              description: Browser URL for this issue in the owning daemon.
+              type: string
+          required:
+            - qualified_id
+            - id
+            - uid
+            - project_id
+            - short_id
+            - title
+            - body
+            - status
+            - author
+            - metadata
+            - revision
+            - content_revision
+            - created_at
+            - updated_at
+          type:
+            - object
+            - "null"
+          x-omitempty: false
+      required:
+        - held
+        - issue
+        - changed
       type: object
     ClaimPrincipalOut:
       additionalProperties: true
@@ -1018,6 +1196,9 @@ components:
           type: integer
         capabilities:
           type: string
+        certificate:
+          description: PEM certificates to trust instead of system roots for this HTTPS hub.
+          type: string
         hub_project_id:
           format: int64
           type: integer
@@ -1057,6 +1238,11 @@ components:
           type: integer
         binding:
           $ref: "#/components/schemas/FederationBindingOut"
+        moved_issues:
+          description: Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+          items:
+            $ref: "#/components/schemas/FederationMovedIssueOut"
+          type: array
         project:
           $ref: "#/components/schemas/ProjectOut"
       required:
@@ -2664,6 +2850,9 @@ components:
         configured:
           description: Whether a Docbank integration is configured for this daemon.
           type: boolean
+        local_home:
+          description: Resolved local Docbank vault directory when state is local.
+          type: string
         state:
           description: Docbank configuration mode, independent of reachability.
           enum:
@@ -2736,6 +2925,9 @@ components:
     DoctorAgentsView:
       additionalProperties: true
       properties:
+        api_version:
+          format: int64
+          type: integer
         state:
           enum:
             - "off"
@@ -2743,6 +2935,7 @@ components:
             - unreachable
             - unauthorized
             - not_agentsview
+            - unsupported_version
           type: string
       required:
         - state
@@ -2822,6 +3015,11 @@ components:
     EditIssueResponseBody:
       additionalProperties: true
       properties:
+        blocking_cycles:
+          description: Distinct cycles of open issues visible after commit, with at most one path per added blocking link.
+          items:
+            $ref: "#/components/schemas/BlockingCycle"
+          type: array
         changed:
           type: boolean
         changes:
@@ -3472,6 +3670,11 @@ components:
           type: string
         local_account:
           type: string
+        moved_issues:
+          description: Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+          items:
+            $ref: "#/components/schemas/FederationMovedIssueOut"
+          type: array
         project_id:
           format: int64
           type: integer
@@ -3869,6 +4072,24 @@ components:
         - allow_insecure
         - join_command
       type: object
+    FederationMovedIssueOut:
+      additionalProperties: true
+      properties:
+        project_name:
+          description: Local project that holds the issue now.
+          type: string
+        short_id:
+          type: string
+        title:
+          type: string
+        uid:
+          type: string
+      required:
+        - uid
+        - short_id
+        - title
+        - project_name
+      type: object
     FederationProjectStatus:
       additionalProperties: true
       properties:
@@ -3900,6 +4121,13 @@ components:
         has_sync_error:
           description: True when a sync error was recorded and omit_errors removed its text.
           type: boolean
+        history_starts_at:
+          description: When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
+          format: date-time
+          type: string
+        hub_catalog:
+          description: Name of the hub in this daemon's catalog, recorded when the project joined or was last rebound to a new hub address. Returned only to daemon owners, and only while the stored credential matches the bound hub and hub project.
+          type: string
         hub_project_id:
           format: int64
           type: integer
@@ -4179,11 +4407,11 @@ components:
           format: int64
           type: integer
         next_attempt_at:
-          description: Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
+          description: When the current wait ends. The next attempt is on the runner's first pass at or after this time, except that after a refused or reset connection, or a 502 without Retry-After, the next scheduled pass tries even if it comes earlier. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
           format: date-time
           type: string
         reason:
-          description: "refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links."
+          description: "refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after a refused or reset connection or a 502. After anything else, including a timeout or a 504, the wait grows up to 5 minutes. Either wait is longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links."
           enum:
             - refused
             - unavailable
@@ -4366,6 +4594,41 @@ components:
           $ref: "#/components/schemas/IssueMetadataOut"
       required:
         - issue
+      type: object
+    GlobalSearchHit:
+      additionalProperties: true
+      properties:
+        blocked:
+          description: Whether this issue is actively blocked per the ready predicate.
+          type: boolean
+        issue:
+          $ref: "#/components/schemas/Issue"
+        matched_comment:
+          $ref: "#/components/schemas/SearchComment"
+          description: One matching comment for a local hit found only in comments.
+        matched_in:
+          items:
+            type: string
+          type: array
+        project_name:
+          type: string
+        qualified_id:
+          type: string
+        score:
+          format: double
+          type: number
+        successor:
+          $ref: "#/components/schemas/IssueRef"
+          description: "For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."
+        web_url:
+          description: Browser URL for this issue in the owning daemon.
+          type: string
+      required:
+        - project_name
+        - qualified_id
+        - issue
+        - score
+        - matched_in
       type: object
     HLC:
       additionalProperties: true
@@ -4599,6 +4862,8 @@ components:
         created_at:
           format: date-time
           type: string
+        deadline_on:
+          type: string
         external_id:
           type: string
         labels:
@@ -4614,6 +4879,8 @@ components:
         priority:
           format: int64
           type: integer
+        scheduled_on:
+          type: string
         status:
           enum:
             - open
@@ -5893,8 +6160,6 @@ components:
         total:
           format: int64
           type: integer
-        turning_off:
-          type: boolean
       required:
         - state
         - downloaded
@@ -5904,8 +6169,6 @@ components:
       additionalProperties: true
       properties:
         can_change:
-          type: boolean
-        can_restart:
           type: boolean
         can_turn_off:
           type: boolean
@@ -5932,8 +6195,6 @@ components:
             - built_in
             - other
           type: string
-        restart_in_progress:
-          type: boolean
       required:
         - provider
         - download_bytes
@@ -6345,6 +6606,14 @@ components:
           description: Open parent with no open children after this close; set only by close.
         reused:
           type: boolean
+        successor:
+          $ref: "#/components/schemas/IssueRef"
+          description: Open issue that replaces the closed one; set only by a close or close preview that also returns unblocked.
+        unblocked:
+          description: Other open issues this close leaves with no open blocker; set only by a close or close preview.
+          items:
+            $ref: "#/components/schemas/IssueRef"
+          type: array
       required:
         - issue
         - event
@@ -6790,6 +7059,9 @@ components:
         baseline_through_event_id:
           format: int64
           type: integer
+        claim_next_ready:
+          description: Supports claiming the next ready issue from a spoke.
+          type: boolean
         native_cron_writes:
           description: Supports native recurring job writes using direct project-scoped push enrollments.
           type: boolean
@@ -8740,11 +9012,57 @@ components:
         - from
         - next
       type: object
+    SearchAllResponseBody:
+      additionalProperties: true
+      properties:
+        complete:
+          type: boolean
+        mode:
+          type: string
+        next_cursor:
+          type: string
+        query:
+          type: string
+        results:
+          items:
+            $ref: "#/components/schemas/GlobalSearchHit"
+          type: array
+        total:
+          format: int64
+          type: integer
+        truncated:
+          type: boolean
+      required:
+        - query
+        - mode
+        - results
+        - complete
+        - truncated
+      type: object
+    SearchComment:
+      additionalProperties: true
+      properties:
+        excerpt:
+          description: Plain text around a matched term, limited to 160 characters.
+          type: string
+        handle:
+          description: "Comment handle as shown by kata show (c: followed by a unique suffix)."
+          type: string
+      required:
+        - handle
+        - excerpt
+      type: object
     SearchHit:
       additionalProperties: true
       properties:
+        blocked:
+          description: Whether this issue is actively blocked per the ready predicate.
+          type: boolean
         issue:
           $ref: "#/components/schemas/Issue"
+        matched_comment:
+          $ref: "#/components/schemas/SearchComment"
+          description: One matching comment for a local hit found only in comments.
         matched_in:
           items:
             type: string
@@ -9476,6 +9794,23 @@ components:
         - agent
         - session_id
       type: object
+    TranscriptResponse:
+      additionalProperties: true
+      properties:
+        agent:
+          maxLength: 32
+          pattern: ^[a-z0-9][a-z0-9-]*$
+          type: string
+        session_id:
+          maxLength: 128
+          pattern: ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$
+          type: string
+        url:
+          type: string
+      required:
+        - agent
+        - session_id
+      type: object
     TranscriptSelection:
       additionalProperties: false
       properties:
@@ -10076,6 +10411,12 @@ components:
           description: Present only when include_descendants is true.
         graph:
           $ref: "#/components/schemas/UIGraph"
+        list_reused:
+          description: When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list.
+          type: boolean
+        list_version:
+          description: Opaque validator for this list across issue selections.
+          type: string
         origin:
           type: string
         origin_stable:
@@ -10195,7 +10536,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.153.0
+  version: 0.160.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -10223,10 +10564,26 @@ paths:
           schema:
             description: "RFC3339 timestamp (default: now)"
             type: string
-        - explode: false
+        - description: Filter by the actor who closed the issue
+          explode: false
           in: query
           name: actor
           schema:
+            description: Filter by the actor who closed the issue
+            type: string
+        - description: Issue reference in the audited project
+          explode: false
+          in: query
+          name: issue
+          schema:
+            description: Issue reference in the audited project
+            type: string
+        - description: Exact session_id recorded on the close
+          explode: false
+          in: query
+          name: session
+          schema:
+            description: Exact session_id recorded on the close
             type: string
         - description: filter to closes of children of parent <ref>
           explode: false
@@ -10791,40 +11148,28 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Internal Server Error
-  /api/v1/embeddings/local/restart:
-    post:
-      operationId: restartLocalEmbeddings
-      responses:
-        "202":
-          description: Accepted
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Internal Server Error
   /api/v1/events:
     get:
       operationId: pollEvents
       parameters:
+        - description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+          explode: true
+          in: query
+          name: type
+          schema:
+            description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+            items:
+              type: string
+            type: array
+        - description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+          explode: true
+          in: query
+          name: exclude_type
+          schema:
+            description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+            items:
+              type: string
+            type: array
         - explode: false
           in: query
           name: after_id
@@ -10884,6 +11229,24 @@ paths:
           schema:
             format: int64
             type: integer
+        - description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+          explode: true
+          in: query
+          name: type
+          schema:
+            description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+            items:
+              type: string
+            type: array
+        - description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+          explode: true
+          in: query
+          name: exclude_type
+          schema:
+            description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+            items:
+              type: string
+            type: array
       responses:
         "200":
           content:
@@ -11336,6 +11699,13 @@ paths:
           name: compact
           schema:
             description: Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
+            type: boolean
+        - description: Leave out issue bodies while keeping metadata whole
+          explode: false
+          in: query
+          name: omit_body
+          schema:
+            description: Leave out issue bodies while keeping metadata whole
             type: boolean
         - explode: false
           in: query
@@ -13314,6 +13684,24 @@ paths:
     get:
       operationId: pollProjectEvents
       parameters:
+        - description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+          explode: true
+          in: query
+          name: type
+          schema:
+            description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+            items:
+              type: string
+            type: array
+        - description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+          explode: true
+          in: query
+          name: exclude_type
+          schema:
+            description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+            items:
+              type: string
+            type: array
         - in: path
           name: project_id
           required: true
@@ -14520,6 +14908,13 @@ paths:
           name: compact
           schema:
             description: Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
+            type: boolean
+        - description: Leave out issue bodies while keeping metadata whole
+          explode: false
+          in: query
+          name: omit_body
+          schema:
+            description: Leave out issue bodies while keeping metadata whole
             type: boolean
         - in: path
           name: project_id
@@ -16567,6 +16962,44 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
+  /api/v1/projects/{project_id}/ready/actions/claim:
+    post:
+      operationId: claimNextReadyIssue
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: header
+          name: Authorization
+          schema:
+            type: string
+        - in: header
+          name: Idempotency-Key
+          schema:
+            maxLength: 256
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimNextReadyIssueRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimNextReadyIssueResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
   /api/v1/projects/{project_id}/recurrences:
     get:
       operationId: listRecurrences
@@ -16755,7 +17188,7 @@ paths:
           description: Error
   /api/v1/projects/{project_id}/search:
     get:
-      description: Explicit semantic/hybrid modes return a validation error (400) when a configured embedding credential source is unusable or the provider rejects authentication or access. Default search returns lexical results with degraded_reason instead. Transient vector failures return unavailable (503) in explicit modes.
+      description: Semantic search fails when search by meaning cannot run. Hybrid search returns keyword matches with degraded_reason unless local provider credentials fail, search by meaning is off, the hub is busy, the index is unavailable, credentials restrict issue access, or filters exhaust the candidate limit. A shared project's hub can return keyword matches with its provider's credential error as the reason.
       operationId: searchIssues
       parameters:
         - description: Continuation for explicit lexical search with sort=oldest
@@ -16943,6 +17376,118 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadyGlobalResponseBody"
           description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/search:
+    get:
+      description: Search active projects visible to the caller, oldest issues first. Only lexical search is supported.
+      operationId: searchAllIssues
+      parameters:
+        - explode: false
+          in: query
+          name: q
+          required: true
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: mode
+          required: true
+          schema:
+            enum:
+              - lexical
+            type: string
+        - description: Restrict to these positive project IDs
+          explode: true
+          in: query
+          name: project_ids
+          schema:
+            description: Restrict to these positive project IDs
+            items:
+              format: int64
+              type: integer
+            type: array
+        - explode: false
+          in: query
+          name: cursor
+          schema:
+            type: string
+        - description: Maximum results per page, default 20
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum results per page, default 20
+            format: int64
+            type: integer
+        - explode: false
+          in: query
+          name: status
+          schema:
+            enum:
+              - open
+              - closed
+            type: string
+        - explode: false
+          in: query
+          name: include_deleted
+          schema:
+            type: boolean
+        - explode: true
+          in: query
+          name: label
+          schema:
+            items:
+              type: string
+            type: array
+        - explode: true
+          in: query
+          name: exclude_label
+          schema:
+            items:
+              type: string
+            type: array
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchAllResponseBody"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Forbidden
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Internal Server Error
         default:
           content:
             application/json:
@@ -17259,6 +17804,16 @@ paths:
           name: q
           schema:
             type: string
+        - description: Issue status; omit to search open and closed issues
+          explode: false
+          in: query
+          name: status
+          schema:
+            description: Issue status; omit to search open and closed issues
+            enum:
+              - open
+              - closed
+            type: string
         - explode: false
           in: query
           name: project_uid
@@ -17296,6 +17851,13 @@ paths:
       description: Returns 304 without projection reads when If-None-Match matches the current durable cursor, normalized intent, and effective capabilities.
       operationId: readUISnapshot
       parameters:
+        - description: Version of the list held by the browser when selecting an issue.
+          explode: false
+          in: query
+          name: list_version
+          schema:
+            description: Version of the list held by the browser when selecting an issue.
+            type: string
         - in: header
           name: If-None-Match
           schema:

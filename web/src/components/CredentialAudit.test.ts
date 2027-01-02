@@ -66,7 +66,6 @@ describe('CredentialAudit', () => {
       return true
     }
     const onRefresh = vi.fn()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const onIssued = vi.fn()
     const onDismissIssued = vi.fn()
     const view = render(CredentialAudit, {
@@ -100,10 +99,13 @@ describe('CredentialAudit', () => {
     )
     await view.rerender({ error: undefined })
     await fireEvent.click(screen.getByRole('button', { name: 'Revoke Build worker' }))
-    expect(confirm).toHaveBeenCalledWith('Revoke Build worker?')
+    const question = screen.getByRole('dialog', { name: 'Revoke Build worker?' })
+    await fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    expect(calls).toEqual(['/api/v1/tokens'])
+    await fireEvent.click(screen.getByRole('button', { name: 'Revoke Build worker' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Revoke token' }))
     expect(calls).toEqual(['/api/v1/tokens', '/api/v1/tokens/7/actions/revoke'])
     await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2))
-    confirm.mockRestore()
   })
 
   it('explains the switch and sends nothing on Cancel', async () => {
@@ -191,6 +193,23 @@ describe('CredentialAudit', () => {
       await fireEvent.click(screen.getByRole('button', { name: 'Switch to per-person tokens' }))
       await fireEvent.click(screen.getByRole('button', { name: 'Switch and restart' }))
       expect(requests).toHaveLength(2)
+    })
+
+    it('keeps the reason for a refusal under Details', async () => {
+      const message = "Couldn't switch to per-person tokens. Nothing changed."
+      const details = 'storage is read-only; inspect /srv/kata/daemon.log'
+      await confirmSwitch(async () =>
+        Response.json(
+          { status: 422, error: { code: 'validation', message, data: { details } } },
+          { status: 400 },
+        ),
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByRole('alert').textContent).toContain(message)
+      expect(screen.getByRole('alert').textContent).not.toContain(details)
+      const disclosure = screen.getByText('Details').closest('details')
+      expect(disclosure?.open).toBe(false)
+      expect(disclosure?.textContent).toContain(details)
     })
 
     it('says the switch may already be saved when Kata does not come back in two minutes', async () => {

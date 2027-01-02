@@ -12,7 +12,18 @@ export type AuditClosesParams = {
    * RFC3339 timestamp (default: now)
    */
   until?: string
+  /**
+   * Filter by the actor who closed the issue
+   */
   actor?: string
+  /**
+   * Issue reference in the audited project
+   */
+  issue?: string
+  /**
+   * Exact session_id recorded on the close
+   */
+  session?: string
   /**
    * filter to closes of children of parent <ref>
    */

@@ -14,8 +14,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -31,7 +32,7 @@ type ProjectAccessFixture struct {
 	Issue, Visible  db.Issue
 	Team            db.Team
 	TokenSuffix     string
-	Broadcaster     *daemon.EventBroadcaster
+	Broadcaster     *httpd.EventBroadcaster
 	Handler         http.Handler
 	API             huma.API
 }
@@ -72,8 +73,8 @@ func NewProjectAccessFixture(t *testing.T, store db.Storage, suffix ...string) P
 		_, _, err = store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: plaintext, Actor: actor, AdminActor: "admin"})
 		require.NoError(t, err)
 	}
-	broadcaster := daemon.NewEventBroadcaster()
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, Broadcaster: broadcaster, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	broadcaster := httpd.NewEventBroadcaster()
+	server := testenv.NewServer(httpd.Config{DB: store, Broadcaster: broadcaster, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	httpServer := httptest.NewServer(handler)
@@ -124,12 +125,12 @@ type CommentProjectHostAccess struct {
 // Authorize denies requests that touch the denied project.
 func (a CommentProjectHostAccess) Authorize(
 	_ context.Context,
-	request daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
+	request httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
 	if slices.Contains(request.Operation.ProjectIDs, a.DeniedProjectID) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }

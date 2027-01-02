@@ -12,13 +12,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+	kitvec "go.kenn.io/kit/vector"
+
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
@@ -26,7 +28,7 @@ func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -52,18 +54,20 @@ func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
 		return []float32{0, 1}
 	})
 	reconcileCtx, cancel := context.WithCancel(ctx)
-	reconciler := daemon.NewReconciler(store, idx, embedder, daemon.ReconcilerConfig{
+	reconciler := search.NewReconciler(store, idx, embedder, search.ReconcilerConfig{
 		BatchSize: 64, SweepEvery: time.Hour,
 	})
 	done := make(chan error, 1)
 	go func() { done <- reconciler.Run(reconcileCtx) }()
+	//nolint:kennlint // sleeptest: the worker reports progress only through its health and the database, over real I/O.
 	require.Eventually(t, func() bool {
 		health := reconciler.Health()
 		return health.LastSuccessAt != nil && health.Backlog == 0 && health.Embedded == 2
 	}, 5*time.Second, 10*time.Millisecond, "PostgreSQL reconciler did not finish pgvector backfill")
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
 		require.FailNow(t, "PostgreSQL reconciler did not stop")
 	}
@@ -92,7 +96,7 @@ func TestPostgresSemanticSearchReportsUnavailableWithoutPgvector(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPlainPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPlainPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -124,7 +128,7 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -143,16 +147,17 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 	var firstCalls, secondCalls atomic.Int64
 	firstEmbedder := countedEmbedder(t, "leader-model", &firstCalls)
 	secondEmbedder := countedEmbedder(t, "standby-model", &secondCalls)
-	first := daemon.NewReconciler(store, firstIndex, firstEmbedder, daemon.ReconcilerConfig{
+	first := search.NewReconciler(store, firstIndex, firstEmbedder, search.ReconcilerConfig{
 		BatchSize: 64, SweepEvery: time.Hour,
 	})
-	second := daemon.NewReconciler(store, secondIndex, secondEmbedder, daemon.ReconcilerConfig{
+	second := search.NewReconciler(store, secondIndex, secondEmbedder, search.ReconcilerConfig{
 		BatchSize: 64, SweepEvery: time.Hour,
 	})
 
 	firstCtx, cancelFirst := context.WithCancel(ctx)
 	firstDone := make(chan error, 1)
 	go func() { firstDone <- first.Run(firstCtx) }()
+	//nolint:kennlint // sleeptest: the worker reports progress only through its health and the database, over real I/O.
 	require.Eventually(t, func() bool {
 		return first.Health().LastSuccessAt != nil && firstCalls.Load() > 0
 	}, 5*time.Second, 10*time.Millisecond)
@@ -160,21 +165,25 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 	secondCtx, cancelSecond := context.WithCancel(ctx)
 	secondDone := make(chan error, 1)
 	go func() { secondDone <- second.Run(secondCtx) }()
+	//nolint:kennlint // sleeptest: absence window; the standby must not embed, so nothing can signal.
 	assert.Never(t, func() bool { return secondCalls.Load() != 0 },
 		300*time.Millisecond, 10*time.Millisecond, "standby reconciler submitted embedding work")
 
 	cancelFirst()
 	select {
-	case <-firstDone:
+	case err := <-firstDone:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
 		require.FailNow(t, "leader reconciler did not stop")
 	}
+	//nolint:kennlint // sleeptest: the worker reports progress only through its health and the database, over real I/O.
 	require.Eventually(t, func() bool {
 		return second.Health().LastSuccessAt != nil && secondCalls.Load() > 0
 	}, 5*time.Second, 10*time.Millisecond, "standby did not take over after leader stopped")
 	cancelSecond()
 	select {
-	case <-secondDone:
+	case err := <-secondDone:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
 		require.FailNow(t, "successor reconciler did not stop")
 	}

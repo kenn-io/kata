@@ -251,10 +251,12 @@ func TestLocalProfileEnvironmentPassesThroughTelemetrySettings(t *testing.T) {
 		{"KATA_TELEMETRY_ENABLED", "0"},
 		{"TELEMETRY_ENABLED", "0"},
 		{"DO_NOT_TRACK", "1"},
+		{"KENN_NO_PROMO", "1"},
+		{"XDG_CONFIG_HOME", "/example/config"},
 		{"CI", ""},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
-			for _, key := range []string{"KATA_TELEMETRY_ENABLED", "TELEMETRY_ENABLED", "DO_NOT_TRACK", "CI"} {
+			for _, key := range []string{"KATA_TELEMETRY_ENABLED", "TELEMETRY_ENABLED", "DO_NOT_TRACK", "KENN_NO_PROMO", "XDG_CONFIG_HOME", "CI"} {
 				t.Setenv(key, "")
 				require.NoError(t, os.Unsetenv(key))
 			}
@@ -669,4 +671,14 @@ func TestLocalProfileEnvironmentIncludesAgentsViewTokenEnv(t *testing.T) {
 		_, err = config.LocalProfileEnvironment(reserved, true)
 		require.ErrorContains(t, err, "names a reserved environment key")
 	}
+}
+
+func TestResolveLocalProfileExpandsHome(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	require.NoError(t, os.WriteFile(filepath.Join(work, "config.toml"), []byte("[storage]\ndsn = '~/work.db'\n"), 0o600))
+	profile, err := config.ResolveLocalProfile(config.CatalogDaemonConfig{Name: "work", Local: true, Home: work, InstanceUID: "01HZZZZZZZZZZZZZZZZZZZZZ01"})
+	require.NoError(t, err)
+	assert.Equal(t, home+"/work.db", profile.DSN)
 }

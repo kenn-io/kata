@@ -59,8 +59,9 @@ visible-state convergence.
 - **Lease**: an optional reservation coordinated by the root. A live lease
   blocks other holders' non-comment mutations; ordinary editing does not
   require acquiring one. Storage and audit events use the name `claim`.
-- **Quarantine**: a local operator stop marker for a poisoned federation batch.
-  It prevents hot-looping and requires an explicit operator decision.
+- **Quarantine**: a local marker for changes the other side refused. It prevents
+  hot-looping and requires an explicit operator decision. On a direct spoke it
+  holds one task, or one group of tied tasks. On a relay it stops the project.
 - **Root receipt**: a root-signed record of event acceptance and accountable
   attribution, separate from an immediate-hop acknowledgement.
 - **Checkpoint**: a root-signed snapshot, proofs and manifests used for reset.
@@ -151,8 +152,9 @@ An account token cannot mint a legacy enrollment that would outlive its authorit
 [the direct-spoke setup](../operations/federation.md#hub-setup).
 
 Adopting an existing project is a current-state cutover, not a history merge. It preserves
-current issues, comments, labels and links through fresh snapshot events and replaces the
-pre-adoption event timeline. A direct-spoke enrollment's historical-author permission spans the
+current issues, comments, labels and links through fresh snapshot events that replace the
+pre-adoption event timeline, except for closing records. Those stay on the spoke and are sent
+to the hub on sync. A direct-spoke enrollment's historical-author permission spans the
 entire initial baseline, including retries, and is consumed only after its terminal chunk
 commits. Negotiated relay adoption accepts links within the same group and root authority. Export the old timeline before
 adoption when it is needed for audit. The
@@ -414,14 +416,16 @@ materialized inside one compatible federation group. Hub projects on one daemon 
 Spoke projects form a group when they are enabled and their stored hub URLs have the same
 scheme, lowercase hostname, and effective port.
 
-Link folding and reconciliation run across the complete group whenever any
-member project materializes. The event log therefore acts as durable pending
-state: whichever endpoint arrives second causes the edge to appear. An
-unfederated peer, a peer on a different hub origin, or a peer that never arrives
-stays absent without blocking later events. Clients must enroll both endpoint
-projects through the same hub to project the edge locally. Different DNS names
-and IP aliases are deliberately different spoke groups even if they route to
-the same daemon.
+Link folding and reconciliation evaluate the binding group's event log while
+keeping ordinary issue-scoped batches proportional to the touched issues and
+their directly affected links. The event log remains the sole durable pending
+state: whichever endpoint arrives second resolves its indexed link events and
+causes the edge to appear, while full project rebuilds and binding transitions
+still reconcile the complete group. An unfederated peer, a peer on a different
+hub origin, or a peer that never arrives stays absent without blocking later
+events. Clients must enroll both endpoint projects through the same hub to
+project the edge locally. Different DNS names and IP aliases are deliberately
+different spoke groups even if they route to the same daemon.
 
 ### Relay receipt recovery
 
@@ -452,16 +456,35 @@ recovery must use the API or CLI rather than editing database rows or cursors.
 
 ## Quarantine
 
-Permanent validation failures retain the rejected batch. Direct spokes quarantine push;
+Permanent validation failures retain the rejected changes. Direct spokes quarantine push;
 negotiated relays can quarantine either push or pull, and an active relay quarantine stops
-automatic sync for that project. Retry resolves the stop marker without advancing a cursor or
+automatic sync for that project.
+
+A hub accepts or refuses a whole request, so a direct spoke finds the refused task itself and
+works with hubs of any version. It sends the normal batch first. When the hub refuses what an event
+says, the spoke divides the batch by task and sends the parts, halving each refused part until one
+group remains. It never divides a group, because part of a task can mean something else to the hub: a
+close without its reopen creates the next occurrence of a repeating task. A group is every event
+about one task, joined with other tasks by link changes and by replies across tasks. Cron events,
+cron controls, and the recurring tasks Kata creates form one group. Links inside a creation do not join
+tasks, because a hub accepts a link whose other end is missing. Refusals about the whole project, and
+adoption baselines, are never divided.
+
+A hub answers a move with 404 until it has the changes the move builds on. That answer changes by
+itself, so the spoke keeps no quarantine for it: the task waits for the rest of the pass, other tasks
+go out, and the pull still runs. The pass reports the 404, so once the old project has pushed, the
+same recovery as for any early move tries again.
+
+The spoke acknowledges accepted events one by one, and the push cursor passes only the resolved
+prefix. Every guard that protects unsent work therefore still sees the held events.
+ Retry resolves the stop marker without advancing a cursor or
 changing the source identities, so the same data is offered again after the cause is fixed.
 Transient schema skew is retried after the upstream is upgraded. Retry supports legacy push
 quarantines and negotiated relay quarantines. A legacy pull retry returns
 `federation_quarantine_retry_unsupported`.
 
-Only legacy push quarantine supports an intentional skip. It advances past the
-batch without delivering that work. Negotiated relays reject skip because a
+Only direct-spoke push quarantine supports an intentional skip. It resolves exactly the listed
+events without delivering them. Negotiated relays reject skip because a
 legacy cursor change cannot satisfy their acknowledgement and root-acceptance
 rules. See [Quarantine](../operations/federation.md#quarantine) for commands,
 confirmation phrases and recovery choices.
@@ -478,10 +501,16 @@ gate as other issue mutations.
 
 When a hub purge removes replay history, it records a reset boundary in
 `purge_log` and writes a fresh federation baseline for the remaining project
-state. A spoke whose pull cursor is below that boundary receives
-`reset_required` and re-bootstrap from the current federation horizon. A
-push-enabled spoke refuses to reset while it has unaccepted local-origin events
-or an active quarantine. `kata federation status` reports these reset blockers.
+state. Each `issue.snapshot` in it takes the HLC of the issue's newest change, so
+older edits fold under it and newer offline edits fold over it. A snapshot stays
+one unit: it replaces every scalar field and the metadata of edits it is newer
+than. It carries the hub's origin, which breaks ties between equal HLCs. When
+another spoke with a higher origin made the newest change, the snapshot is dated
+one counter later, so the hub and its spokes still resolve such ties alike. A
+spoke whose pull cursor is below that boundary receives `reset_required` and re-bootstrap
+from the current federation horizon. A push-enabled spoke refuses to reset while
+it has unaccepted local-origin events or an active quarantine.
+`kata federation status` reports these reset blockers.
 
 ## Cron Replay And Compatibility
 
@@ -591,10 +620,9 @@ scheduler or process launcher.
 
 ## Recurrences, Merge, And Other Boundaries
 
-Recurrences remain hub-owned for federated projects. Spoke recurrence mutation
-is blocked rather than partially synchronized. Project merge refuses projects
-with federation bindings because local integer identities, remote UIDs, and
-federation cursors would otherwise become ambiguous.
+[Recurrence rules stay local](../operations/federation.md). Project merge refuses
+projects with federation bindings because local integer identities, remote UIDs,
+and federation cursors would otherwise become ambiguous.
 
 Federation does not add a global user registry. Actor strings remain audit
 metadata. Origin instance UIDs disambiguate daemon identity.
@@ -681,9 +709,17 @@ JSON-pointer paths and resolves each leaf as an LWW register. Deletion keys off
 **structural absence, never off JSON `null`**: a path present in `from` but
 absent in `to` is a tombstone (covering the whole subtree if it was an object),
 while a leaf whose value is `null` in `to` is a real null value and is preserved.
-Arrays are atomic leaves, with no element-level array CRDT, so a checklist is
-replaced wholesale. The only place `null` acts as a marker is the top-level
-"clear this key" convention, which surfaces as structural absence anyway.
+Arrays are atomic leaves, except an issue's `checklist`, which merges by item ID:
+concurrent additions are kept, edits to one item merge by field, and a stale edit
+cannot restore a removed item. A reorder is kept only when nothing else changed
+the list first. A checklist with missing or duplicate item IDs is replaced
+wholesale. A change merges this way only when its diff entry says
+`"merge":"item_id"`. Changes recorded before upgrading carry no mark and still
+replace the whole list. Older builds ignore the mark and replace every checklist
+wholesale, so copies on mixed versions can disagree until the older one is
+upgraded and then receives a later change to that task. The only place `null`
+acts as a marker is the top-level "clear this key" convention, which surfaces as
+structural absence anyway.
 
 ### Why Leases Are Optional Coordination, Not An Edit Gate
 
@@ -715,9 +751,9 @@ exclusivity, never as proof that exclusivity still holds.
 
 Hard purge of federated history is hub-admin-only and establishes a reset
 boundary rather than being routine, because deleting replay history fights
-event-truth. Recurrence materialization stays hub-only: running the scheduler on
-multiple spokes would each materialize duplicate occurrences, since the
-occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
+event-truth. Only the daemon holding a recurrence rule materializes its
+occurrences: running one rule on several daemons would create duplicates, since
+the occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
 Cross-project issue moves are supported within one active hub federation group.
 Spokes join both projects and use their existing project credentials to prove
 push authority at both endpoints. Fresh events authored under a former project
@@ -730,9 +766,9 @@ authority. Moves across different hubs, paused bindings, and mixed
 local/federated projects remain unsupported. Source leave and archive refuse
 known pending moves until the destination acknowledges them, retaining the
 source credential needed for delivery. Deferred work includes
-element-level array CRDTs for metadata,
+element-level merging of metadata arrays other than `checklist`,
 HLC skew-guard thresholds, a snapshot fast-path for very large projects, and
-federated authoring of recurrences from spokes.
+starting or changing recurrences from spokes.
 
 ## Consistency Limitations
 
@@ -825,7 +861,7 @@ When triaging security findings against this boundary:
   For example, a hub "forging" a project UID it already knows is not a defended
   attack—UIDs are unguessable ULIDs, so UID equality means the same project.
   Document the boundary inline where reviews re-flag it (see the rejoin note in
-  `internal/daemon/federation_replica_service.go`).
+  `internal/daemon/replica/federation_replica_service.go`).
 - **In scope (fix these): credential misrouting and partial/stranded state.**
   A bearer token must reach only the origin it was configured for: the local
   daemon's global token must never go to a hub, and a catalog entry's admin

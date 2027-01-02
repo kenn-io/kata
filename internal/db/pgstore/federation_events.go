@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 var federationPushEventTypeList = "(" + db.FederationPushEventTypesSQL() + ")"
@@ -149,7 +151,7 @@ func (s *Store) InsertRemoteEvents(ctx context.Context, projectID int64, events 
 	// Each retried attempt overwrites every entry.
 	inserted := make([]bool, len(events))
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		validator := db.NewCronReplayValidator(tx, true)
+		validator := crondb.NewCronReplayValidator(tx, true)
 		for i, remote := range events {
 			var err error
 			inserted[i], err = s.insertRemoteEventTx(ctx, tx, projectID, remote, payloads[i], createdAts[i], validator)
@@ -172,7 +174,7 @@ func (s *Store) insertRemoteEventTx(
 	remote db.RemoteEvent,
 	payload jsontext.Value,
 	createdAt string,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) (bool, error) {
 	var err error
 	projectID, err = db.RemoteIssueEventProject(ctx, tx, projectID, remote)
@@ -181,7 +183,7 @@ func (s *Store) insertRemoteEventTx(
 	}
 
 	if strings.HasPrefix(remote.Type, "cron.") {
-		if err := db.ValidateAcceptedCronEvent(remote); err != nil {
+		if err := crondb.ValidateAcceptedCronEvent(remote); err != nil {
 			return false, err
 		}
 		var targetUID string
@@ -196,10 +198,14 @@ func (s *Store) insertRemoteEventTx(
 		}
 	}
 	var existingHash string
+	replacedRetainedClose, err := db.ReplaceRetainedClose(ctx, tx, remote)
+	if err != nil {
+		return false, mapSQLError(err, nil)
+	}
 	err = tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE uid=$1 FOR UPDATE`,
 		remote.EventUID).Scan(&existingHash)
 	if err == nil {
-		if existingHash == remote.ContentHash {
+		if existingHash == remote.ContentHash || db.IsImportedClose(remote.Type, remote.HLCPhysicalMS) {
 			return false, nil
 		}
 		return false, fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, remote.EventUID)
@@ -208,17 +214,22 @@ func (s *Store) insertRemoteEventTx(
 		return false, mapSQLError(err, nil)
 	}
 	clock := db.EventHLCTimestamp{PhysicalMS: remote.HLCPhysicalMS, Counter: remote.HLCCounter}
-	_, err = s.insertEventTx(ctx, tx, eventInsert{
+	insert := eventInsert{
 		ProjectID: projectID, ProjectUID: remote.ProjectUID, ProjectName: remote.ProjectName,
 		IssueUID: remote.IssueUID, RelatedIssueUID: remote.RelatedIssueUID,
 		Type: remote.Type, Actor: remote.Actor, Payload: string(payload),
 		UID: remote.EventUID, OriginInstanceUID: remote.OriginInstanceUID,
 		HLC: &clock, CreatedAt: createdAt, ContentHash: remote.ContentHash,
-	})
-	if err != nil {
-		return false, err
 	}
-	return true, nil
+	if _, err := s.insertEventTx(ctx, tx, insert); err != nil {
+		return false, nulEventError(err, remote, insert)
+	}
+	if (replacedRetainedClose || db.FederationHubPulled(ctx)) && remote.OriginInstanceUID == s.InstanceUID() && !db.IsImportedClose(remote.Type, remote.HLCPhysicalMS) {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{remote.EventUID}); err != nil {
+			return false, mapSQLError(err, nil)
+		}
+	}
+	return !replacedRetainedClose, nil
 }
 
 // ReconcileLocalFederationEcho validates a pulled event that may already exist locally.
@@ -246,16 +257,25 @@ func (s *Store) ReconcileLocalFederationEcho(
 		if existing.ContentHash == remote.ContentHash {
 			return nil
 		}
-		matches, err := db.LocalEchoMatchesCanonicalSnapshot(existing, remote)
+		matches, err := feddb.LocalEchoMatchesCanonicalSnapshot(existing, remote)
 		if err != nil {
 			return err
 		}
-		if !matches {
+		retainedClose := db.IsRetainedCloseEcho(existing, remote)
+		if !matches && !retainedClose {
 			return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, remote.EventUID)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE events SET payload=$1,content_hash=$2 WHERE id=$3`,
-			string(payload), remote.ContentHash, existing.ID)
-		return mapSQLError(err, nil)
+		_, err = tx.ExecContext(ctx, `UPDATE events SET payload=$1,content_hash=$2,hlc_physical_ms=$3 WHERE id=$4`,
+			string(payload), remote.ContentHash, remote.HLCPhysicalMS, existing.ID)
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		if retainedClose {
+			if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{remote.EventUID}); err != nil {
+				return mapSQLError(err, nil)
+			}
+		}
+		return nil
 	})
 	return found, err
 }

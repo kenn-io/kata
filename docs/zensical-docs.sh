@@ -104,6 +104,9 @@ tmp_archive="$(mktemp)"
     -cf "$tmp_archive" .
 )
 tar -xf "$tmp_archive" -C "$tmp_docs"
+mkdir -p "$tmp_docs/assets/images"
+cp "$docs_root/website/favicon.svg" "$tmp_docs/assets/images/favicon.svg"
+cp "$docs_root/../assets/icons/favicon.ico" "$tmp_docs/assets/images/favicon.ico"
 rm -f "$tmp_archive"
 tmp_archive=""
 # The docs tier renders under /docs/; the hand-written website tier owns the
@@ -132,6 +135,10 @@ assemble_site_root() {
     fi
     cp -R "$docs_root/website/$entry" "$docs_root/$site_dir/$entry"
   done
+
+  cp "$docs_root/website/favicon.svg" "$docs_root/$site_dir/icon.svg"
+  cp "$docs_root/../assets/icons/favicon.ico" "$docs_root/$site_dir/favicon.ico"
+  cp "$docs_root/../assets/icons/apple-touch-icon.png" "$docs_root/$site_dir/apple-touch-icon.png"
 
   if [[ ! -s "$docs_root/llms.txt" ]]; then
     printf 'missing docs/llms.txt\n' >&2

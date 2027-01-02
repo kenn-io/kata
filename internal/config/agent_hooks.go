@@ -38,6 +38,7 @@ var knownAgentHookHarnesses = []string{
 	"kimi",
 	"kimi-code",
 	"muse",
+	"omp",
 	"openclaw",
 	"opencode",
 	"pi",

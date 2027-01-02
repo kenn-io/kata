@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const (
@@ -84,10 +85,10 @@ func TestCronFormPolicySwitchDropsOffsets(t *testing.T) {
 
 func TestCronFormExecuteDateTriggerCreatesOnTheDaemon(t *testing.T) {
 	env := testenv.New(t)
-	c := NewClient(env.URL, env.HTTP)
+	c := tuiclient.NewClient(env.URL, env.HTTP)
 	project, err := c.EnsureProject(t.Context(), "cron-date-example", "alice")
 	require.NoError(t, err)
-	created, err := c.CreateIssue(t.Context(), project.ID, CreateIssueBody{Title: "Dated", Actor: "alice"})
+	created, err := c.CreateIssue(t.Context(), project.ID, tuiclient.CreateIssueBody{Title: "Dated", Actor: "alice"})
 	require.NoError(t, err)
 	issue := created.Issue.UID
 

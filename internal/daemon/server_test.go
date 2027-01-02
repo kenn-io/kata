@@ -5,23 +5,26 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 )
 
 func TestServer_PingReturnsOK(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
-	resp, body := getStatusBody(t, ts, "/api/v1/ping")
+	resp, body := daemontest.GetStatusBody(t, ts, "/api/v1/ping")
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, string(body), `"ok":true`)
 }
 
 func TestServer_ExposesStandardPprofHandlers(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	for _, tc := range []struct {
 		path               string
@@ -89,16 +92,16 @@ func TestServer_ExposesStandardPprofHandlers(t *testing.T) {
 }
 
 func TestServer_RejectsNonEmptyOrigin(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
-	resp, _ := doReq(t, ts, http.MethodGet, "/api/v1/ping", nil, map[string]string{
+	resp, _ := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/ping", nil, map[string]string{
 		"Origin": "https://attacker.example.com",
 	})
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 }
 
 func TestServer_MutationRequiresJSON(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/api/v1/projects/resolve", strings.NewReader(`{"start_path":"/x"}`))
 	require.NoError(t, reqErr)
@@ -116,12 +119,24 @@ func TestAttributedWriteDoesNotApplyFederationTokenActorPolicy(t *testing.T) {
 
 func createIssueWithActor(t *testing.T, actor string) *http.Response {
 	t.Helper()
-	ts, handle := startDefaultTestServer(t)
-	project, err := handle.db.CreateProject(t.Context(), "spoke-project")
+	ts, handle := daemontest.StartDefaultTestServer(t)
+	project, err := handle.Db.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	resp, _ := doReq(t, ts, http.MethodPost, issuesURL(project.ID), map[string]any{
+	resp, _ := daemontest.DoReq(t, ts, http.MethodPost, daemontest.IssuesURL(project.ID), map[string]any{
 		"actor": actor,
 		"title": "example issue",
 	}, nil)
 	return resp
+}
+
+// TestResetCounterEndpointReturns404 pins that the /reset-counter endpoint
+// is gone after the short_id cutover (spec §9.5). With next_issue_number
+// dropped from the schema there is no counter to reset.
+func TestResetCounterEndpointReturns404(t *testing.T) {
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
+	pidStr := strconv.FormatInt(pid, 10)
+	resp, _ := daemontest.PostJSON(t, ts, "/api/v1/projects/"+pidStr+"/reset-counter",
+		map[string]any{"to": 1})
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }

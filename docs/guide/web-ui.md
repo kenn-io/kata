@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-22
+last_edited: 2026-12-30
 ---
 
 # Web UI
@@ -53,6 +53,11 @@ Show, list, ready, and search results also include browser links when the
 daemon serves a web UI. CLI JSON exposes `web_url`, and MCP includes the link
 in issue summaries. Daemons without a browser UI omit it.
 
+A hidden tab pauses live updates, so its title can be out of date until you show
+it again. Over plain HTTP (HTTP/1.1), browsers commonly allow six connections per
+address, and each visible Kata window holds one. In Chromium, with six windows
+visible, a seventh can't load until you hide or close one.
+
 Release binaries contain the browser assets. A binary installed with
 `go install` does not, because that path skips the browser build; use a
 [release or `make install`](../get-started/install.md) when you need `kata ui`.
@@ -67,42 +72,54 @@ while the standalone `kata ui` command keeps its existing route.
 
 ![Kata Web UI showing a synthetic project and issue hierarchy](/docs/assets/screenshots/web-ui/workspace.png)
 
+When you open **Inbox** or **All open** in list layout with the default sort and no filters,
+you can read recently updated tasks while the rest load. The task count,
+subtasks, and editing become available when the list finishes loading.
+
 The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
 
 - **Inbox** shows open tasks from every project. A task with a future
-  `scheduled_on` stays out of Inbox until that day; a deadline never hides it.
-  Narrow Inbox to one project with the **Project** filter, and sort it
-  from the column headers. Choose a project in the **New task** dialog; each
-  task uses the choice you make there. On a project page, that project is the
-  initial choice. Elsewhere, the designated
-  [Inbox project](../reference/metadata.md#project-inbox-designation) is the
-  initial choice. If you have one project and no designated Inbox, **New task**
-  picks that project automatically. With no projects, **New task** opens the
-  Inbox with its task field focused. On an empty Inbox, type a
-  task and press Enter to save it in an Inbox project, or choose **Show me
-  around** to add a Getting started project. Until Kata has any tasks, an empty
-  Inbox served by the daemon on this machine explains what Kata does and offers
-  three starting paths—adding a task, linking a Git repository, or copying a
-  setup prompt for your coding agent—along with documentation links; the setup
-  panel clears once the workspace has a task. A direct local session links a
-  repository with **Add repository**, which opens the folder picker; other
-  local pages show `kata init` to run in the repository's folder.
-  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
-  This is separate from `kata inbox`,
-  which reads
+  `scheduled_on` stays out of Inbox until that day, while a deadline never hides
+  it. Narrow Inbox to one project with the **Project** filter, and sort it from
+  the column headers. This view is separate from `kata inbox`, which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
+
+    Choose a project in the **New task** dialog; each task uses the choice you
+    make there. The initial choice is the current project on a project page, or
+    the designated
+    [Inbox project](../reference/metadata.md#project-inbox-designation) elsewhere.
+    If you have one project and no designated Inbox, **New task** picks that
+    project automatically. With no projects, **New task** opens the Inbox with its
+    task field focused.
+
+    On an empty Inbox, type a task and press **Enter** to save it in an Inbox
+    project, or choose **Show me around** to add a Getting started project. Until
+    Kata has any tasks, an empty Inbox served by the daemon on this machine
+    explains what Kata does, provides documentation links, and offers three
+    starting paths: adding a task, linking a Git repository, or copying a setup
+    prompt for your coding agent. The setup panel clears once the workspace has a
+    task. In a direct local session, you can link a repository with **Add
+    repository**, which opens the folder picker; other local pages show
+    `kata init` to run in the repository's folder.
+
+    To import open GitHub issues and keep them in sync, choose **Bring in GitHub
+    issues** and enter `owner/repo`. Kata uses a GitHub credential available to
+    the daemon. If GitHub sync fails, the selected project's header shows
+    **GitHub sync failed** until a sync succeeds; choose it to see the error and
+    when the last successful sync ran.
+
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
-- **All open** and **Logbook** are bookmarkable views for
-  active and completed work. Logbook starts with the 100 most recently closed
-  tasks. Choose **Show more** to load another 100 at a time. After 1,000,
-  choose **Load all** to reach the rest of the matching history.
-  Open an older child directly from its parent's **Child** links in the detail
-  panel. To expand it inline, use **Show more** or **Load all** until both rows
-  are loaded in the same group.
+- **All open** and **Logbook** are bookmarkable views for active and completed
+  work. Logbook starts with the 100 most recently closed tasks, always listing
+  the last one closed first under a heading for each day, and can't be
+  re-sorted. Choose **Show more** to load another 100 at a time; after 1,000,
+  choose **Load all** to reach the rest of the matching history. A loaded
+  subtask has its own row in Logbook, and you can open an older child directly
+  from its parent's **Child** links in the detail panel.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
@@ -162,16 +179,21 @@ Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
 
+Search lists tasks that have every word you type in the title, description,
+short ID, or comments, in any order. It ignores
+[letter case and most accents](../reference/cli.md#case-and-accents).
+
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
 up to 20 from each project on this computer. Typing there widens the list to all
 projects (the All open view).
 
 Each task appears on one compact line with its title, project, due date,
-updated time, priority, owner, and labels. The short ID appears on hover with a
-copy button; focus a row and press `C` to copy it. Select **Due** to sort by
-deadline, and drag a column edge to adjust and save its width. Parent and child
-issues can be expanded inline.
+updated time, priority, owner, and labels. With a mouse, the short ID appears on
+hover with a copy button; on a touch screen, open the task to see its ID. Focus a
+row and press `C` to copy it. Select **Due** to sort by deadline, and drag a
+column edge to adjust and save its width. Parent and child issues can be expanded
+inline.
 In Today and Scheduled, select **Date** to sort each group by deadline.
 
 The optional **Blocked by** column is off by default. Turn it on in **Display**
@@ -183,10 +205,13 @@ left out, and the column hides at narrow list widths.
 
 At narrow window widths the task list stays primary: at 760px and below the menu button opens the sidebar
 in a drawer, and filter controls wrap to fit the list pane, including
-side-by-side detail layouts. On wider windows, drag the sidebar edge to resize
-it between 180px and 600px, or use the collapse button beside **New task** to
-fold it into a thin strip. Kata saves the width and collapsed state with your
-other browser preferences.
+side-by-side detail layouts. When a task list is 440px wide or less, on a phone
+or in a narrow side pane, it shows each task's project as its color without the
+name, hides the ID and owner columns, and keeps the other columns at fixed
+widths, so the title takes the remaining space.
+On wider windows, drag the sidebar edge to resize it between 180px and 600px, or
+use the collapse button beside **New task** to fold it into a thin strip. Kata
+saves the width and collapsed state with your other browser preferences.
 
 ## Work on a board
 
@@ -269,6 +294,15 @@ subtasks in the same column are listed directly under it, indented one step per
 level. A subtask whose epic sits in another column shows that epic's ID beside
 its own. Subtasks still move on their own.
 
+Use the arrow at the top right of an epic's card to hide or show its subtasks in
+that column. Use **Collapse all** or **Expand all** beside the layout switch to
+fold or unfold every parent outside **Closed**. The count on each folded card,
+such as **3 hidden**, includes nested subtasks. Your
+browser remembers which cards you folded. A filter or search shows every match
+until you clear it. Moving a subtask into its parent's column unfolds the parents
+the board is showing above it in that column. Cards in **Closed** always show
+their subtasks.
+
 Move a card by dragging it, from its actions menu (**…**, the next **Tab** stop
 after the card), or by focusing it and pressing **Alt+←** or **Alt+→**, which
 skip Needs attention. Arrow keys move
@@ -280,7 +314,8 @@ back gesture closes it.
 
 On a project board, **Add card** at the foot of Open creates an issue in that
 project. Press **Enter** to add and keep typing the next card, or **Esc** to
-close the form. A new card is open and has no owner, labels, or links, so a
+close the form and keep the unsent title for next time. **Discard** throws it
+away. A new card is open and has no owner, labels, or links, so a
 **Closed** status filter or an owner, label, or relationship filter hides it,
 as does a search its title does not match. The board then says the card was
 added but is hidden, and offers **Clear filters**, which returns the board to
@@ -297,9 +332,12 @@ these choices.
 
 ## Manage an issue
 
-Select an issue to open its detail panel. Select its title or a property to
-edit it. The description and comments render Markdown. Parent, child, and
-linked issue references open the referenced issue. The panel also supports:
+Select an issue to open its detail panel, then select its title or a property to
+edit it. While editing the title or description, press **Esc** to close the
+editor and keep your text as a draft, which returns when you open the editor
+again; choose **Discard** to throw the draft away. The description and comments
+render Markdown, and parent, child, and linked issue references open the
+referenced issue. The panel also supports:
 
 - starting or renewing a temporary assignment from the **Assignment** control;
   the owner row shows its expiry;
@@ -310,8 +348,18 @@ linked issue references open the referenced issue. The panel also supports:
 - completing, reopening, and moving issues; and
 - making an issue repeat. A repeated task shows its rule in **Repeats**.
 
+If an issue's **Scheduled** or **Due** date has a time, the panel shows it
+after the day, such as **Dec 28, 09:00 America/New_York**. Picking another day
+keeps that time and any named timezone. Clearing the field removes the date,
+time, and timezone.
+
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
+
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**.
 
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),
@@ -457,7 +505,7 @@ A shared-token server signs everyone in with one token and can't create per-pers
 
 After the switch, agents, command lines, and browsers using the shared token can still read and manage tokens, but can't change tasks. MCP clients need their own token too. Servers already joined through [federation](../operations/federation.md) keep syncing. To join a new one with the shared token, name a hub account that has its own token with `kata federation enroll --actor`, or use a [project relay](project-relays.md). A per-person token can't create or revoke tokens, so sign in with the shared token to do either.
 
-Before it restarts, Kata checks that it can start with the new setting. If that check fails, Kata refuses the switch, tries to restore the old setting, and the server log has the reason. The restarted server can still fail after the check, for example when its database is unreachable. Kata may then leave `require_token_identity = true` in `config.toml`, so the next start uses per-person tokens. If Kata hasn't come back after two minutes, check the server log. Fix the cause and start the server, or set `require_token_identity = false` first to stay on the shared token.
+Before it restarts, Kata checks that it can start with the new setting. If that check fails, Kata refuses the switch, tries to restore the old setting, and shows the reason, with the path of the server log if there is one. The restarted server can still fail after the check, for example when its database is unreachable. Kata may then leave `require_token_identity = true` in `config.toml`, so the next start uses per-person tokens. If Kata hasn't come back after two minutes, check the server log. Fix the cause and start the server, or set `require_token_identity = false` first to stay on the shared token.
 
 If other servers share the same `config.toml`, only the one you're on restarts. The others switch the next time they restart.
 
@@ -478,13 +526,33 @@ combine the resulting tab-local credential with an HttpOnly instance cookie,
 and later mutations also require exact-origin CSRF validation. Restarting the
 daemon invalidates its browser sessions.
 
-On a shared host, any local user who can reach the browser listener can list
-and link paths as the daemon owner. Use identity or proxy authentication to
-disable the local-web session mint.
+When you set `listen` to a network address, such as `100.64.0.5:7777`, Kata also
+opens a loopback browser address on that computer. `kata ui` and
+`kata daemon status` use it, and it signs you in without the token. Other
+computers use the network address and its configured sign-in. Issue links in CLI,
+API, and MCP results keep the network address so they work on every computer. If
+Kata has a token, those links ask for it even on this one. Setting `require_token_identity`, proxy
+sign-in, or `[web].public_origin` turns the extra address off.
 
-Non-loopback, identity-authenticated, and proxied deployments do not receive
-local-web authority automatically. They require the configured login mechanism
-and an exact public origin. A static daemon token does not disable the direct
+Kata picks a free port for the loopback address the first time it starts with a
+new data folder, and uses that port again each time it starts. If another program
+has taken the port, Kata picks a free one and keeps that instead. When the port
+changes, bookmarks to the old address stop working and your browser preferences
+reset. Run `kata ui` to open the current address.
+
+Local sign-in works only at the loopback address or a
+[local hostname](#use-a-local-hostname). You can't use that session to
+manage tokens, teams, or project access, or to view the token audit log. If Kata
+uses a shared token, open the network address and sign in with that token to
+perform those tasks.
+
+On a shared host, any local user who can reach the loopback browser address can
+use Kata without the token, and can list and link paths as the daemon owner. Use
+identity or proxy authentication to disable local sign-in.
+
+Network addresses and identity-authenticated or proxied deployments do not
+receive local-web authority automatically. They require the configured login
+mechanism, and a proxied deployment also needs an exact public origin. A static daemon token does not disable the direct
 loopback session, so `kata ui` remains local and passwordless when API clients
 also use that token. Plain HTTP outside loopback is limited to an explicitly
 trusted private network; otherwise, terminate HTTPS at the same origin.
@@ -502,3 +570,75 @@ administrators, token, team, and project access management. It does not expose
 federation, integration, purge, or owner-filesystem administration. For the full
 boundary and reverse-proxy requirements, see [Remote daemon](../operations/remote-daemon.md) and the
 [HTTP API browser-session reference](../reference/http-api.md#browser-ui-endpoints).
+
+### Use a local hostname
+
+You can open Kata at a name such as `http://kata.localhost` on the computer it
+runs on, without a port number or a token. Use a name that ends in `.localhost`,
+or a name you control. If a name can belong to someone else, their site could
+reach Kata when your `/etc/hosts` entry is missing.
+
+1. Name the address in `config.toml`, and give the browser listener a fixed port:
+
+    ```toml
+    [web]
+    listen = "127.0.0.1:7788"
+    public_origin = "http://kata.localhost"
+    local_hostnames = ["kata.localhost"]
+    ```
+
+    If you set a TCP `listen` at the top level, the browser uses that address
+    instead of `[web].listen`. It must be a loopback address too.
+
+2. Make the name resolve to your computer. Add it to `/etc/hosts`:
+
+    ```text
+    127.0.0.1 kata.localhost
+    ```
+
+3. Send port 80 to Kata. With nginx, listen only on loopback, pass the browser's
+   `Host` through, and refuse other names:
+
+    ```nginx
+    server {
+        listen 127.0.0.1:80 default_server;
+        return 444;
+    }
+
+    server {
+        listen 127.0.0.1:80;
+        server_name kata.localhost;
+
+        location / {
+            proxy_pass http://127.0.0.1:7788;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_buffering off;
+            proxy_read_timeout 1h;
+            client_max_body_size 0;
+        }
+    }
+    ```
+
+4. Run `kata daemon restart`, then `kata ui`. Kata opens at the new address and
+   signs you in.
+
+If Kata asks for a token, check that the proxy does not add `Via`, `Forwarded`,
+`X-Forwarded-*`, `X-Real-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`,
+`True-Client-IP`, or `Tailscale-User-*`. Kata refuses local sign-in when one of
+them is present. nginx adds none by default. A port redirect, such as a macOS
+`pf` rule, also works.
+
+!!! warning
+
+    Kata cannot see who connects to your proxy. If the proxy listens on a network
+    address, other computers can use Kata without a token. Keep it on loopback.
+
+Kata does not start if you combine `local_hostnames` with a non-loopback listen
+address, `[web].allowed_hosts`, `[auth.proxy]`, or
+`[auth].allow_unauthenticated_private_network_writes`. With
+`require_token_identity`, the name still works but each person signs in with
+their own token.
+
+The old `http://127.0.0.1:<port>` address stops signing you in, as with any
+`public_origin`.

@@ -1,7 +1,7 @@
 ---
 title: GitLab sync
 description: Mirror GitLab issues, notes, and task parents into Kata, with optional two-way close and reopen, host-scoped credentials, and recovery.
-last_edited: 2026-12-09
+last_edited: 2026-12-24
 ---
 
 # GitLab sync
@@ -188,12 +188,24 @@ It does not import:
 
 Only the first assignee maps to the Kata owner.
 
+Labels with non-English letters get a short code, as described in
+[Todoist sync](todoist-sync.md#field-ownership-and-completion).
+
 ## Ownership and hierarchy
 
 GitLab owns the title, description, labels, owner, imported notes, and
-GitLab-sourced parent links. Local edits to those fields stay local, and a newer
-GitLab update can overwrite them. A GitLab parent never overwrites a local
-parent you set outside sync.
+GitLab-sourced parent links. Local edits to those fields stay local. A GitLab
+parent never overwrites a local parent you set outside sync.
+
+If a GitLab parent would form a cycle with parents already in Kata, sync skips
+that link and imports everything else. The daemon log names the issue and the
+skipped parent, and so does `kata sync gitlab once` when its run reads that
+parent. After you remove the conflicting parent in Kata, the next parent rescan
+adds the GitLab one.
+
+Kata compares the title, description, labels, first assignee, and one-way status with the last values it saw in GitLab. A field you changed only in Kata keeps your value. A local comment or label doesn't block a GitLab edit or close. If both sides change the same field, GitLab wins, except that a reopen in Kata made after GitLab closed the issue keeps the issue open. GitLab sync sends no priority, so a priority you set in Kata stays.
+
+After upgrading to schema 67, one sync that finds an issue unchanged saves GitLab's current values, so the next GitLab update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, description, labels, first assignee, and one-way status, and can replace local edits to them. The rescan that runs every 24 hours covers issues that haven't changed recently.
 
 Kata reads parents through GraphQL `workItems(iids:)` and its hierarchy widget,
 in batches of at most 100 issues. GitLab does not advance a child's

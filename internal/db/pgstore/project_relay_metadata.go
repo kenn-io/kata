@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // deleteProjectRelayMetadataTx removes every meta row keyed by the project
@@ -21,6 +22,7 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 	bootstrapPrefix := db.RelayResetBootstrapMetadataPrefix + projectUID + "."
 	identityDependencyPrefix := db.FederationProjectIdentityDependencyPrefix + projectUID + "."
 	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
+	recurrencePrefix := db.FederationRecurrenceMetadataPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta
 		WHERE key = $1
@@ -33,12 +35,13 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 		   OR left(key, length($8)) = $8
 		   OR left(key, length($9)) = $9
 		   OR left(key, length($10)) = $10
-		   OR left(key, length($11)) = $11`,
-		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix)
+		   OR left(key, length($11)) = $11
+		   OR left(key, length($12)) = $12`,
+		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix, recurrencePrefix)
 	if err != nil {
 		return mapSQLError(err, nil)
 	}
-	return db.ClearDisplacedRelayReceipts(ctx, tx, projectUID)
+	return feddb.ClearDisplacedRelayReceipts(ctx, tx, projectUID)
 }
 
 func retireProjectFederationUIDStateTx(ctx context.Context, tx *sql.Tx, projectUID string) error {

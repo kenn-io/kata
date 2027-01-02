@@ -9,11 +9,16 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
   return { ...original, normalizeKataUISnapshot: vi.fn(original.normalizeKataUISnapshot) }
 })
 
+// The notice posts once on load. These tests count the requests of the app itself.
+const promoNotice = vi.hoisted(() => vi.fn())
+vi.mock('./components/PromoNotice.svelte', () => ({ default: promoNotice }))
+
 import App from './App.svelte'
 import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
+import { reference } from './test/reference'
 
 // The app sidebar's footer is also a navigation named Settings; the categories are the one `SettingsLayout` renders.
 function settingsCategories() {
@@ -33,14 +38,570 @@ describe('App', () => {
     localStorage.clear()
     document.documentElement.classList.remove('dark')
     history.replaceState(null, '', '/kata')
+    // Browsers omit randomUUID on plain HTTP origins other than loopback.
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
   })
 
   afterEach(() => {
     cleanup()
+    Reflect.deleteProperty(crypto, 'randomUUID')
     document.documentElement.classList.remove('dark')
     vi.unstubAllGlobals()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  function openingLists() {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const page = Promise.withResolvers<Response>()
+    const full = Promise.withResolvers<Response>()
+    const pageAborted = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      if (url.searchParams.get('limit') !== '200') return full.promise
+      request.signal.addEventListener('abort', pageAborted)
+      return page.promise
+    })
+    render(App)
+    return { page, full, pageAborted }
+  }
+
+  it('keeps editing disabled while the newest tasks are loading', async () => {
+    const { page, full } = openingLists()
+    page.resolve(Response.json(snapshot()))
+    await screen.findByText('Loading…')
+    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
+    full.resolve(Response.json(snapshot()))
+    await screen.findByText('1 task')
+  })
+
+  it('offers Retry when the full list fails after the newest tasks appear', async () => {
+    const { page, full } = openingLists()
+    page.resolve(Response.json(snapshot()))
+    await screen.findByText('Example issue')
+    full.resolve(new Response('', { status: 400 }))
+    await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load workspace")
+    expect(screen.queryByText('Example issue')).toBeNull()
+  })
+
+  it('cancels the opening page and ignores a late response after the full list arrives', async () => {
+    const { page, full, pageAborted } = openingLists()
+    full.resolve(Response.json(snapshot()))
+    await screen.findByText('1 task')
+    expect(pageAborted).toHaveBeenCalledOnce()
+    page.resolve(Response.json(snapshot()))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.getByText('1 task')).toBeTruthy()
+  })
+
+  it.each([
+    'scope=01J00000000000000000000002',
+    'issue=01J00000000000000000000001',
+    'owner=user-a',
+    'text=example',
+    'layout=board',
+    'view=scheduled',
+    'a saved title sort',
+  ])('loads the entire list directly for %s', async (query) => {
+    if (query === 'a saved title sort') {
+      localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
+    } else {
+      history.replaceState(null, '', '/kata?' + query)
+    }
+    const requests = stubShortLink(shortLinkResolved)
+    render(App)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.searchParams.has('limit')).toBe(false)
+  })
+
+  it.each(['project', 'task', 'history'])('handles early %s navigation', async (target) => {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const data = snapshot()
+    if (target === 'task') data.capabilities.updates = 'sse'
+    const project = data.catalog[0]!
+    data.catalog.push({
+      ...project,
+      project: {
+        ...project.project,
+        id: 8,
+        uid: '01J00000000000000000000003',
+        name: 'other-project',
+      },
+    })
+    const requests: Request[] = []
+    const full = Promise.withResolvers<Response>()
+    const stream = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (url.pathname.endsWith('/events/stream')) stream()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      requests.push(request)
+      if (url.searchParams.get('limit') === '200') return Response.json(data)
+      return full.promise
+    })
+    render(App)
+    const row = await screen.findByRole('button', { name: /Example issue/ })
+    if (target === 'history') {
+      history.replaceState(null, '', '/kata?view=all-open')
+      await fireEvent(window, new PopStateEvent('popstate'))
+    } else {
+      await fireEvent.click(
+        target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
+      )
+    }
+    expect(screen.queryByText('0 tasks')).toBeNull()
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(row.isConnected).toBe(true)
+    expect(stream).not.toHaveBeenCalled()
+    if (target === 'task') {
+      await waitFor(() => expect(requests).toHaveLength(3))
+      expect(requests[1]!.signal.aborted).toBe(true)
+      expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(true)
+      return
+    }
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.signal.aborted).toBe(false)
+    full.resolve(Response.json(data))
+    await screen.findByRole('heading', {
+      name: target === 'history' ? 'All open' : 'other-project',
+    })
+  })
+
+  it('takes further edits, with the new revision, while the task list is still reloading', async () => {
+    const server = stubTaskEdits()
+    render(App)
+    await setPriority('P2', 'P1')
+    await addLabel('urgent')
+    await pickScheduledDay(/January 22, 2027/)
+    await pickScheduledDay(/January 25, 2027/)
+
+    await waitFor(() => expect(server.writes).toHaveLength(4))
+    expect(server.writes.slice(2).map((write) => write.headers.get('If-Match'))).toEqual([
+      '"rev-3"',
+      '"rev-4"',
+    ])
+    expect(Object.fromEntries(server.taskReads[0]!.searchParams)).toMatchObject({
+      view: 'all-open',
+      project_uid: '01J00000000000000000000002',
+      selected_issue_uid: '01J00000000000000000000001',
+      include_history: 'true',
+      limit: '1',
+    })
+    server.releaseList()
+  })
+
+  it('allows another edit after Mark handled while the list is still reloading', async () => {
+    const server = stubTaskEdits({ fields: { labels: ['bug', 'needs-review'] } })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Mark handled' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark handled' })).toBeNull())
+    await addLabel('urgent')
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    server.releaseList()
+  })
+
+  it.each([
+    ['fails', () => new Response('', { status: 500 })],
+    ['stalls', () => new Promise<Response>(() => {})],
+  ])('unlocks once the list reloads when the task read %s', async (_, taskRead) => {
+    const server = stubTaskEdits({ taskRead })
+    render(App)
+    await setPriority('P2', 'P1')
+
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it('waits for the list when another task is opened before the save returns', async () => {
+    let save!: () => void
+    const saving = new Promise<void>((resolve) => (save = resolve))
+    const server = stubTaskEdits({ write: () => saving })
+    render(App)
+    await setPriority('P2', 'P1')
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await waitFor(() => expect(window.location.search).toContain('01J00000000000000000000003'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    save()
+    await waitFor(() => expect(server.saved()).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(server.taskReads).toHaveLength(0)
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it.each([400, 503])('shows a late write failure (%i) once on the edited task', async (status) => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    async function open(title: string) {
+      await fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
+      await screen.findByRole('heading', { name: title })
+    }
+    await open('Second issue')
+    reply.resolve(
+      Response.json({ error: { code: 'validation', message: 'Priority refused' } }, { status }),
+    )
+    const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+    expect(document.querySelector('.mutation-message')).toBeNull()
+
+    await open('Example issue')
+    const message = status === 400 ? /Priority refused/ : /write result is uncertain/
+    await screen.findByText(message)
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.getByText(message)).toBeTruthy()
+    if (status === 400) {
+      await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+      expect(screen.queryByText(message)).toBeNull()
+    }
+    history.back()
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Reachable task graph' })).toBeNull(),
+    )
+    if (status === 503) expect(screen.getByText(message)).toBeTruthy()
+    history.back()
+    await screen.findByRole('heading', { name: 'Second issue' })
+    expect(screen.queryByText(message)).toBeNull()
+    await open('Example issue')
+    expect(screen.queryByText(message)).toBeNull()
+  })
+
+  it('consumes a late attachment failure after switching tasks', async () => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    Object.assign(server.capabilities, { attachments: true })
+    const view = render(App)
+    await screen.findByRole('button', { name: 'Attach files' })
+    await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['image'], 'screen.png', { type: 'image/png' })] },
+    })
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await screen.findByRole('heading', { name: 'Second issue' })
+    reply.resolve(Response.json({ error: { code: 'docbank_not_configured' } }, { status: 503 }))
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Edit title' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: /Example issue/ }))
+    await screen.findByRole('heading', { name: 'Example issue' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.queryByText(/write result is uncertain/)).toBeNull()
+  })
+
+  it('keeps board cards still until a list that holds the edit arrives', async () => {
+    const server = stubTaskEdits({
+      path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
+      fields: { owner: 'agent-a', labels: ['needs-review'] },
+    })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // A focus refresh replaces the reload that began with the save.
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    const actions = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Actions for Example issue',
+    })
+    expect(actions.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(actions.disabled).toBe(false))
+  })
+
+  it('drops an open description draft when a refresh reports another account', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const data = snapshot()
+    let account = 'ada'
+    stubShortLink(shortLinkResolved, daemonRoster(), data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      Object.assign(data.capabilities, { account })
+      return respond(input, init)
+    })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
+      target: { value: 'Half typed' },
+    })
+
+    account = 'grace'
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('focus'))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull(),
+    )
+    expect(screen.getByRole('button', { name: 'Edit description' })).not.toBeNull()
+  })
+
+  const typedForms = {
+    description: { open: 'Edit description', field: 'Edit description' },
+    title: { open: 'Edit title', field: 'Edit title' },
+    'completion note': { open: 'Complete…', field: /Completion note/ },
+    'new task': { open: 'New task', field: 'Quick capture' },
+  }
+
+  it.each(
+    (Object.keys(typedForms) as (keyof typeof typedForms)[]).flatMap((form) =>
+      (['login', 'proxy'] as const).flatMap((method) => [
+        { form, method, account: 'grace', kept: undefined },
+        { form, method, account: 'ada', kept: 'Half typed' },
+      ]),
+    ),
+  )(
+    'returns a typed $form after a $method sign-in only to its account ($account: $kept)',
+    async ({ form, method, account, kept }) => {
+      const { open, field } = typedForms[form]
+      history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+      const data = snapshot()
+      Object.assign(data.capabilities, { account: 'ada' })
+      const roster = daemonRoster()
+      Object.assign(roster.daemons[0]!, { local: true })
+      stubShortLink(shortLinkResolved, roster, data)
+      const respond = vi.mocked(fetch).getMockImplementation()!
+      let expired = false
+      let signedInAgain = false
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const { pathname } = new URL(requestOf(input, init).url)
+        if (pathname === `/api/v1/ui/session/${method}`) {
+          Object.assign(data.capabilities, { account })
+          expired = false
+          signedInAgain = true
+          return Response.json({
+            session: 'new-session',
+            csrf: 'new-csrf',
+            return_path: '/kata?issue=01J00000000000000000000001',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
+        }
+        if (pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (expired)
+            return new Response('', {
+              status: 401,
+              headers: { 'X-Kata-Web-Authentication': method },
+            })
+          if (signedInAgain) await held
+        }
+        return respond(input, init)
+      })
+      render(App)
+      await fireEvent.click((await screen.findAllByRole('button', { name: open }))[0]!)
+      await fireEvent.input(await screen.findByRole('textbox', { name: field }), {
+        target: { value: 'Half typed' },
+      })
+
+      expired = true
+      window.dispatchEvent(new Event('pagehide'))
+      window.dispatchEvent(new Event('focus'))
+      if (method === 'login') {
+        await fireEvent.input(await screen.findByLabelText('Token'), {
+          target: { value: 'example-token' },
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+        await waitFor(() => expect(screen.queryByRole('form', { name: 'Log in' })).toBeNull())
+      } else {
+        await waitFor(() => expect(signedInAgain).toBe(true))
+      }
+
+      await waitFor(() =>
+        expect(screen.queryByRole('region', { name: 'Kata workspace' })).toBeNull(),
+      )
+      expect(screen.queryByRole('textbox', { name: field })).toBeNull()
+
+      release()
+      expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+      expect(screen.queryByRole<HTMLInputElement>('textbox', { name: field })?.value).toBe(kept)
+    },
+  )
+
+  it('adds a kept subtask under its task after signing in with an unrestricted token', async () => {
+    const issueUID = '01J00000000000000000000001'
+    const projectUID = '01J00000000000000000000002'
+    history.replaceState(null, '', `/kata?issue=${issueUID}`)
+    const data = snapshot()
+    const unrestricted = { ...data.capabilities, account: 'ada' }
+    Object.assign(data.capabilities, unrestricted, {
+      scope: { kind: 'issue_subtree', project_uid: projectUID, root_issue_uid: issueUID },
+      allowed_actions: ['issue.read', 'issue.create_child'],
+      actor_policy: 'token',
+      token_audit_read: false,
+      expires_at: '2099-01-01T00:00:00Z',
+      close_requires_evidence: true,
+    })
+    const roster = daemonRoster()
+    Object.assign(roster.daemons[0]!, { local: true })
+    stubShortLink(shortLinkResolved, roster, data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    let expired = false
+    let created: unknown
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const request = requestOf(input, init)
+      const { pathname } = new URL(request.url)
+      if (pathname === '/api/v1/ui/session/login') {
+        data.capabilities = unrestricted
+        expired = false
+        return Response.json({
+          session: 'new-session',
+          csrf: 'new-csrf',
+          return_path: `/kata?issue=${issueUID}`,
+          writable: true,
+          updates: 'poll',
+          actor_policy: 'identity',
+        })
+      }
+      if (expired && pathname.endsWith('/api/v1/ui/snapshot'))
+        return new Response('', {
+          status: 401,
+          headers: { 'X-Kata-Web-Authentication': 'login' },
+        })
+      if (request.method === 'POST' && pathname.endsWith('/projects/7/issues')) {
+        created = await request.json()
+        return Response.json({ issue: data.collection[0], changed: true })
+      }
+      return respond(input, init)
+    })
+    render(App)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+      ).toBeNull(),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Half typed' },
+    })
+
+    expired = true
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('focus'))
+    await fireEvent.input(await screen.findByLabelText('Token'), {
+      target: { value: 'example-token' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'New task' })
+    const picker = within(dialog).queryByRole('button', { name: /^Project/ })
+    const add = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Add' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+    await fireEvent.click(add)
+
+    await waitFor(() => expect(created).toBeDefined())
+    expect(created).toMatchObject({
+      title: 'Half typed',
+      links: [{ type: 'parent', to_ref: issueUID, to_project_uid: projectUID }],
+    })
+    expect(picker).toBeNull()
+  })
+
+  it.each([
+    { refresh: 'succeeds', status: 200 },
+    { refresh: 'fails', status: 503 },
+  ])('keeps the note on an already closed task when the refresh $refresh', async ({ status }) => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const data = snapshot()
+    stubShortLink(shortLinkResolved, daemonRoster(), data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    let closes = 0
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname } = new URL(requestOf(input, init).url)
+      if (closes > 0 && status !== 200 && pathname.endsWith('/api/v1/ui/snapshot'))
+        return Promise.resolve(new Response('', { status }))
+      if (!pathname.endsWith('/actions/close')) return respond(input, init)
+      closes += 1
+      const issue = data.collection[0]!
+      issue.status = 'closed'
+      // How the daemon answers a repeat close: success, with nothing saved.
+      return Promise.resolve(Response.json({ issue, changed: false }))
+    })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
+      name: /Completion note/,
+    })
+    const typed = 'Published, but finance still needs to hear about the price change.'
+    await fireEvent.input(note, { target: { value: typed } })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('already completed')
+    expect(alert.textContent).toContain('Copy your note')
+    expect(screen.queryByText(/already_closed/)).toBeNull()
+    const complete = await within(dialog).findByRole<HTMLButtonElement>('button', {
+      name: 'Complete',
+    })
+    expect(complete.disabled).toBe(true)
+    expect(note.value).toBe(typed)
+    expect(closes).toBe(1)
+  })
+
+  it("shows a kept target task's title after a reload", async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    stubShortLink(
+      () =>
+        Response.json({
+          issue: {
+            uid: '01J0000000000000000000BBBB',
+            project_uid: '01J00000000000000000000002',
+          },
+        }),
+      daemonRoster(),
+      snapshot(),
+      () => Response.json({ issues: [reference('demo', 'bbbb', 'Login fails on retry')] }),
+    )
+    const first = render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+    await fireEvent.mouseDown(
+      await within(dialog).findByRole('option', { name: /Login fails on retry/ }),
+    )
+    const chosen = 'Target issue: demo#bbbb Login fails on retry'
+    await within(dialog).findByRole('button', { name: chosen })
+    first.unmount()
+
+    render(App)
+    expect(await screen.findByRole('button', { name: chosen })).not.toBeNull()
   })
 
   it('opens a qualified short link with one selected snapshot', async () => {
@@ -138,6 +699,7 @@ describe('App', () => {
         for (const element of expected()) expect(element).not.toBeNull()
         expect(location.search).toBe(search)
       })
+      expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe(status ? 'example-remote' : '')
       if (!status) {
         const strip = await screen.findByRole('status', { name: 'Active connection' })
         await waitFor(() => expect(strip.textContent).toContain('Connection unavailable'))
@@ -163,6 +725,7 @@ describe('App', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+        if (target.searchParams.get('limit') === '200') return emptyPage()
         snapshotReads++
         if (!healthy) return new Response('', { status: 503 })
         return Response.json(snapshot(), { headers: { ETag: `"snapshot-${snapshotReads}"` } })
@@ -302,6 +865,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -356,6 +920,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           // The clicked task's snapshot stays in flight.
           if (snapshotReads > 1) return new Promise<Response>(() => {})
@@ -943,6 +1508,7 @@ describe('App', () => {
             })
           }
           if (url.pathname.endsWith('/api/v1/ui/snapshot')) {
+            if (url.searchParams.get('limit') === '200') return emptyPage()
             snapshotReads++
             return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
           }
@@ -1030,6 +1596,7 @@ describe('App', () => {
     async (down) => {
       vi.useFakeTimers()
       const id = down ? 'hub-a' : 'example-remote'
+      sessionStorage.setItem('kata.web.daemon.v1', 'example-local')
       history.replaceState(null, '', `/kata#daemon=${id}`)
       sessionStorage.setItem(
         'kata.web.session.v1',
@@ -1084,6 +1651,7 @@ describe('App', () => {
         expect(screen.getByRole('region', { name: 'Kata workspace' })).not.toBeNull()
       }
       expect(rosterSelection).toBe(id)
+      expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe(id)
       expect(selected.length).toBeGreaterThan(0)
       expect(selected.every((selection) => selection === id)).toBe(true)
     },
@@ -1121,6 +1689,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (path === '/api/v1/ui/snapshot') {
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           return Response.json(snapshot(), {
             headers: { ETag: `"snapshot-${snapshotRequests.length}"` },
@@ -1700,6 +2269,7 @@ describe('App', () => {
         if (target.pathname.endsWith('/api/v1/ui/references')) {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
+        if (target.searchParams.get('limit') === '200') return emptyPage()
         snapshotReads += 1
         if (snapshotReads === 1)
           return new Response('', {
@@ -1728,7 +2298,7 @@ describe('App', () => {
       JSON.stringify({ session: 'expired', csrf: 'old' }),
     )
     const drafts = new TaskDrafts(
-      () => ['example-local'],
+      () => ['/kata', 'example-local'],
       () => 'login',
     )
     drafts.sync('comment', 'task', { text: 'old comment', stale: false })
@@ -1762,7 +2332,7 @@ describe('App', () => {
     render(App)
     await waitFor(() => expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed'))
     const restored = new TaskDrafts(
-      () => ['example-local'],
+      () => ['/kata', 'example-local'],
       () => 'login',
     )
     expect(restored.comments.take('task', () => false)?.fence).toBe(-1)
@@ -1808,6 +2378,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           if (snapshotReads === 2) {
             return new Response('', {
@@ -1896,6 +2467,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           snapshotRequests.push(request)
           if (snapshotReads === 2) {
@@ -1973,6 +2545,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           snapshotDaemons.push(request.headers.get('X-Kata-Web-Daemon'))
           if (snapshotReads === 2) {
@@ -2048,6 +2621,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           if (snapshotReads === 1) return Response.json(oldSnapshot, { headers: { ETag: '"old"' } })
           if (snapshotReads === 2) {
@@ -2117,6 +2691,7 @@ describe('App', () => {
         vi.fn(async (input: RequestInfo | URL) => {
           const target = new URL(requestURL(input), window.location.origin)
           if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads++
           if (snapshotReads <= (exhausted ? 4 : 1)) return new Response('', { status: 503 })
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
@@ -2176,6 +2751,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fetcher)
 
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
     const input = screen.getByLabelText('New project name')
     await fireEvent.input(input, { target: { value: 'example-workspace' } })
@@ -2377,6 +2953,7 @@ describe('App', () => {
     )
 
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
     const input = screen.getByLabelText('New project name')
     await fireEvent.input(input, { target: { value: 'example-workspace' } })
@@ -2512,6 +3089,7 @@ describe('App', () => {
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
           const view = target.searchParams.get('view')
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotViews.push(view)
           if (view === 'logbook') return new Promise<Response>(() => {})
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
@@ -2623,6 +3201,42 @@ describe('App', () => {
       await waitFor(() => expect(window.location.search).toBe('?view=settings&section=appearance'))
     },
   )
+
+  it('shows a failed team change once when the authority refresh fails', async () => {
+    history.replaceState(null, '', '/kata?view=settings&section=access#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    Object.assign(current.capabilities, { token_audit_read: true, access_admin: true })
+    let submitted = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+      if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+      if (path === '/api/v1/teams' && request.method === 'POST') submitted = true
+      if (submitted) return new Response('', { status: 503 })
+      if (path === '/api/v1/teams') return Response.json({ teams: [] })
+      if (path === '/api/v1/tokens') return Response.json({ tokens: [] })
+      if (path.endsWith('/access'))
+        return Response.json({ policy: { visibility: 'all', team_uids: [], revision: 1 } })
+      return Response.json(current, { headers: { ETag: '"snapshot"' } })
+    })
+    render(App)
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New team' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New team' }))
+    const field = screen.getByLabelText<HTMLInputElement>('New team name')
+    await fireEvent.input(field, { target: { value: 'Example team' } })
+    await fireEvent.submit(field.form!)
+    expect(await screen.findAllByText(/write result is uncertain/)).toHaveLength(1)
+    expect(submitted).toBe(true)
+  })
 
   it('aborts and fences a delayed credential response after leaving the route', async () => {
     history.replaceState(null, '', '/kata?view=credentials#direct=1')
@@ -3002,6 +3616,71 @@ describe('App', () => {
     expect(screen.getByText('3 to sync')).not.toBeNull()
   })
 
+  it('holds the live event stream only while the tab is visible', async () => {
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    history.replaceState(null, '', '/kata?view=all-open#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const streams: Request[] = []
+    let openStream: ((response: Response) => void) | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/events/stream') {
+          streams.push(request)
+          if (streams.length === 1) return new Response('', { status: 503 })
+          return new Promise<Response>((resolve) => {
+            openStream = resolve
+          })
+        }
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path.endsWith('/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        const result = snapshot()
+        result.capabilities.updates = 'sse'
+        return Response.json(result, { headers: { ETag: '"snapshot"' } })
+      }),
+    )
+    const setHidden = async (value: boolean) => {
+      hidden.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      await tick()
+    }
+    render(App)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(streams).toHaveLength(0)
+
+    await setHidden(false)
+    expect(streams).toHaveLength(1)
+    expect(screen.queryByText('Reconnecting…')).not.toBeNull()
+
+    await setHidden(true)
+    await setHidden(false)
+    expect(streams).toHaveLength(2)
+    expect(screen.queryByText('Reconnecting…')).not.toBeNull()
+
+    openStream?.(
+      new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } }),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    expect(screen.queryByText('Reconnecting…')).toBeNull()
+    expect(streams[1]?.signal.aborted).toBe(false)
+
+    await fireEvent(window, new Event('focus'))
+    expect(streams).toHaveLength(2)
+
+    await setHidden(true)
+    expect(streams[1]?.signal.aborted).toBe(true)
+  })
+
   it('refreshes credential metadata periodically only while the page is visible', async () => {
     vi.useFakeTimers()
     history.replaceState(null, '', '/kata?view=credentials#direct=1')
@@ -3197,6 +3876,13 @@ describe('App', () => {
         ),
       ).toBe(true)
     })
+    expect(
+      snapshotRequests.some(
+        (request) =>
+          request.headers.get('X-Kata-Web-Daemon') === 'example-remote' &&
+          new URL(request.url).searchParams.has('limit'),
+      ),
+    ).toBe(false)
     releaseRemoteReferences()
     expect(window.location.search).toBe('?view=all-open')
     now += 10_000
@@ -3231,80 +3917,132 @@ describe('App', () => {
     await waitFor(() => expect(document.title).toBe('Kata'))
   })
 
-  it('keeps the requested daemon selected across transparent authentication recovery', async () => {
-    history.replaceState(null, '', '/kata?view=all-open')
-    sessionStorage.setItem(
-      'kata.web.session.v1',
-      JSON.stringify({ session: 'expired-session', csrf: 'expired-csrf' }),
-    )
-    const local = snapshot()
-    const remote = structuredClone(local)
-    remote.collection[0]!.title = 'Remote issue'
-    let remoteRejected = false
-    const snapshotDaemons: Array<string | null> = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request =
-          input instanceof Request
-            ? input
-            : new Request(new URL(String(input), window.location.origin), init)
-        const path = new URL(request.url).pathname
-        if (path === '/api/v1/ui/daemons') {
-          return Response.json({
-            daemons: [
-              ...daemonRoster().daemons,
-              {
-                id: 'example-remote',
-                url: 'https://daemon.example',
-                default: false,
-                auth: 'token',
-                health: 'connected',
-              },
-            ],
-          })
-        }
-        if (path === '/api/v1/ui/session/local') {
-          return Response.json({
-            session: 'renewed-session',
-            csrf: 'renewed-csrf',
-            return_path: '/kata?view=all-open',
-            writable: true,
-            updates: 'poll',
-            actor_policy: 'identity',
-          })
-        }
-        if (path.endsWith('/api/v1/ui/references')) {
-          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
-        }
-        if (path.endsWith('/api/v1/ui/snapshot')) {
-          const daemon = request.headers.get('X-Kata-Web-Daemon')
-          snapshotDaemons.push(daemon)
-          if (daemon === 'example-remote' && !remoteRejected) {
-            remoteRejected = true
-            return new Response('', {
-              status: 401,
-              headers: { 'X-Kata-Web-Authentication': 'loopback' },
+  it.each(['automatic', 'manual'])(
+    'keeps the daemon after %s sign-in and reload',
+    async (signIn) => {
+      history.replaceState(null, '', '/kata?view=all-open')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'expired-session', csrf: 'expired-csrf' }),
+      )
+      const local = snapshot()
+      const remote = structuredClone(local)
+      remote.collection[0]!.title = 'Remote issue'
+      let signedIn = false
+      let refuseSession = signIn === 'manual'
+      const snapshotDaemons: Array<string | null> = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request =
+            input instanceof Request
+              ? input
+              : new Request(new URL(String(input), window.location.origin), init)
+          const path = new URL(request.url).pathname
+          if (path === '/api/v1/ui/daemons') {
+            return Response.json({
+              daemons: [
+                ...daemonRoster().daemons,
+                {
+                  id: 'example-remote',
+                  url: 'https://daemon.example',
+                  default: false,
+                  auth: 'token',
+                  health: 'connected',
+                },
+              ],
             })
           }
-          return Response.json(daemon === 'example-remote' ? remote : local, {
-            headers: { ETag: `"${daemon ?? 'default'}-${snapshotDaemons.length}"` },
-          })
-        }
-        throw new Error(`Unexpected request: ${request.method} ${path}`)
-      }),
-    )
+          if (path === '/api/v1/ui/session/local') {
+            if (refuseSession) {
+              refuseSession = false
+              return new Response('', { status: 404 })
+            }
+            signedIn = true
+            return Response.json({
+              session: 'renewed-session',
+              csrf: 'renewed-csrf',
+              return_path: '/kata?view=all-open',
+              writable: true,
+              updates: 'poll',
+              actor_policy: 'identity',
+            })
+          }
+          if (path.endsWith('/api/v1/ui/references')) {
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          }
+          if (path.endsWith('/api/v1/ui/snapshot')) {
+            const daemon = request.headers.get('X-Kata-Web-Daemon')
+            snapshotDaemons.push(daemon)
+            if (daemon === 'example-remote' && !signedIn) {
+              return new Response('', {
+                status: 401,
+                headers: { 'X-Kata-Web-Authentication': 'loopback' },
+              })
+            }
+            return Response.json(daemon === 'example-remote' ? remote : local, {
+              headers: { ETag: `"${daemon ?? 'default'}-${snapshotDaemons.length}"` },
+            })
+          }
+          throw new Error(`Unexpected request: ${request.method} ${path}`)
+        }),
+      )
 
+      render(App)
+      expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
+      await fireEvent.click(
+        screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }),
+      )
+      await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
+
+      if (signIn === 'manual') {
+        const button = await screen.findByRole('button', { name: 'Sign in' })
+        expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe('example-remote')
+        await fireEvent.click(button)
+      }
+      expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
+      expect(
+        screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }),
+      ).not.toBeNull()
+      expect(snapshotDaemons.at(-1)).toBe('example-remote')
+      await waitFor(() =>
+        expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe('example-remote'),
+      )
+
+      cleanup()
+      render(App)
+      expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
+    },
+  )
+
+  it.each([
+    ['follows a changed default on reload', false],
+    ['keeps the chosen daemon through a temporary upgrade requirement', true],
+  ] as const)('%s', async (_, chosen) => {
+    const roster = daemonRoster()
+    const remote = {
+      ...roster.daemons[0]!,
+      id: 'example-remote',
+      url: 'https://daemon.example',
+      default: false,
+      health: chosen ? 'upgrade_required' : 'connected',
+    }
+    roster.daemons.push(remote)
+    if (chosen) sessionStorage.setItem('kata.web.daemon.v1', remote.id)
+    stubShortLink(shortLinkResolved, roster)
     render(App)
-    expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
-
-    expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
     expect(
-      screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }),
+      await screen.findByRole('button', { name: 'Switch Kata daemon: example-local' }),
     ).not.toBeNull()
-    expect(snapshotDaemons.at(-1)).toBe('example-remote')
+
+    cleanup()
+    remote.health = 'connected'
+    remote.default = !chosen
+    roster.daemons[0]!.default = chosen
+    render(App)
+    expect(
+      await screen.findByRole('button', { name: 'Switch Kata daemon: example-remote' }),
+    ).not.toBeNull()
   })
 
   it('offers daemon switching when the default snapshot is unavailable', async () => {
@@ -3877,6 +4615,91 @@ describe('App', () => {
     // Clearing applies only to the issue as the board showed it.
     expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
     expect(new URL(writes[1]!.url).pathname).toBe(`${issuePath}/actions/claim`)
+  })
+
+  function boardWithFoldedParent() {
+    const data = snapshot()
+    const child = data.collection[0]!
+    const parent = {
+      ...child,
+      id: 2,
+      uid: '01J00000000000000000000003',
+      short_id: 'p1',
+      qualified_id: 'example-project#p1',
+      title: 'Parent',
+    }
+    data.collection.push(parent)
+    const link = {
+      id: 1,
+      from_issue_id: child.id,
+      from_issue_uid: child.uid,
+      from_qualified_id: child.qualified_id,
+      from_status: child.status,
+      to_issue_id: parent.id,
+      to_issue_uid: parent.uid,
+      to_qualified_id: parent.qualified_id,
+      to_status: parent.status,
+      type: 'parent',
+      author: child.author,
+      created_at: child.created_at,
+    }
+    localStorage.setItem(
+      preferencesStorageKey,
+      JSON.stringify({ collapsedBoardParents: [parent.uid] }),
+    )
+    return { data: { ...data, collection_links: [link] }, child }
+  }
+
+  it('shows matching subtasks when the board URL selects multiple statuses', async () => {
+    history.replaceState(
+      null,
+      '',
+      '/kata?scope=01J00000000000000000000002&layout=board&status=ready&status=closed#direct=1',
+    )
+    const { data, child } = boardWithFoldedParent()
+    vi.stubGlobal('fetch', async () => Response.json(data))
+
+    render(App)
+    await screen.findByRole('button', { name: 'Parent' })
+    expect(screen.queryByRole('button', { name: child.title })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^(Show|Hide) subtasks of/ })).toBeNull()
+  })
+
+  it('shows a subtask in Open when clearing attention succeeds but claiming fails', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const { data, child } = boardWithFoldedParent()
+    child.metadata = { 'work.attention': 'needs-human' }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      if (request.method === 'POST' && request.url.endsWith('/metadata')) {
+        child.metadata = { 'work.attention': 'ok' }
+        child.revision++
+        data.cursor++
+        return Response.json({ issue: child, changed: true })
+      }
+      if (request.url.endsWith('/actions/claim')) {
+        return Response.json(
+          { error: { code: 'conflict', message: 'Claim refused' } },
+          { status: 409 },
+        )
+      }
+      return Response.json(data, { headers: { ETag: `"snapshot-${data.cursor}"` } })
+    })
+
+    render(App)
+    const card = await screen.findByRole('button', { name: child.title })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+    await screen.findByText('Could not finish moving Example issue.')
+    expect(
+      screen
+        .queryByRole('button', { name: child.title })
+        ?.closest('[data-column]')
+        ?.getAttribute('data-column'),
+    ).toBe('open')
   })
 
   it('reopens a Done card before clearing its old signals, guarded', async () => {
@@ -4674,10 +5497,10 @@ describe('App', () => {
     )
     render(App)
     await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
-    vi.stubGlobal('confirm', () => true)
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByText('Docbank is connected. Try again.'))
     expect(put).toBe(true)
     expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull()
@@ -4686,7 +5509,6 @@ describe('App', () => {
   // Connecting Docbank restarts Kata, which ends the page's session. The first
   // request to notice is the settings poll, which bypasses the daemon switcher.
   function stubDocbankRestart(authentication: 'loopback' | 'login') {
-    vi.stubGlobal('confirm', () => true)
     history.replaceState(null, '', '/kata?view=settings&section=attachments#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -4761,6 +5583,7 @@ describe('App', () => {
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByText('Docbank is connected.'))
     expect(sessions.map(({ path, body }) => [path, body.return_path])).toEqual([
       ['/api/v1/ui/session/local', '/kata?view=settings&section=attachments'],
@@ -4775,6 +5598,7 @@ describe('App', () => {
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByRole('form', { name: 'Log in' }))
     vi.useRealTimers()
     await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'example-token' } })
@@ -4783,7 +5607,8 @@ describe('App', () => {
     expect(window.location.search).toBe('?view=settings&section=attachments')
   })
 
-  it('shows an imported GitHub issue in Inbox after an event', async () => {
+  it('keeps Quick capture enabled during GitHub import and shows the issue after an event', async () => {
+    const importing = Promise.withResolvers<void>()
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -4826,6 +5651,7 @@ describe('App', () => {
           )
         if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import') {
           writes.push((await request.json()) as unknown)
+          await importing.promise
           current.catalog.push({
             project: imported,
             stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' },
@@ -4843,6 +5669,9 @@ describe('App', () => {
     await fireEvent.input(field, { target: { value: 'dana/site' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
     await waitFor(() => expect(writes).toEqual([{ repository: 'dana/site', actor: 'kata-web' }]))
+    const capture = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    expect(capture.disabled).toBe(false)
+    importing.resolve()
     current.collection = [issue]
     stream!.enqueue(new TextEncoder().encode('id: 13\nevent: issue.created\ndata: {}\n\n'))
     expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
@@ -4910,10 +5739,38 @@ describe('App', () => {
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
-      expect(document.querySelector('.mutation-message')?.textContent).toBe(
+      expect(document.querySelector('.mutation-message')?.textContent).toContain(
         'conflict: project name taken',
       ),
     )
+  })
+
+  it('keeps the banner for another failed write after a successful import', async () => {
+    stubFailedImport('unused')
+    const otherWrites = fetch
+    const importing = Promise.withResolvers<Response>()
+    let snapshots = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/ui/github-import') return importing.promise
+        if (path === '/api/v1/ui/snapshot') snapshots += 1
+        return otherWrites(request)
+      }),
+    )
+    const banner = () => document.querySelector('.mutation-message')?.textContent
+    await bringIn()
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(banner()).toContain('conflict: project name taken'))
+    const before = snapshots
+    importing.resolve(Response.json({ created: true }))
+    await waitFor(() => expect(snapshots).toBeGreaterThan(before))
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(banner()).toContain('conflict: project name taken')
   })
 
   function stubFirstRunWrites({
@@ -5246,6 +6103,7 @@ describe('App', () => {
       }),
     )
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: example-project' }))
     await fireEvent.click(screen.getByRole('option', { name: 'example-workspace' }))
@@ -5701,7 +6559,8 @@ describe('App', () => {
     })
   })
 
-  it('preserves a comment draft during transparent session renewal', async () => {
+  it('preserves a comment draft and its error during transparent session renewal', async () => {
+    const renewal = Promise.withResolvers<void>()
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5738,6 +6597,7 @@ describe('App', () => {
           })
         }
         if (target.pathname === '/api/v1/ui/session/local') {
+          await renewal.promise
           return Response.json({
             session: 'renewed-session',
             csrf: 'renewed-csrf',
@@ -5765,6 +6625,8 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
 
     await waitFor(() => expect(commentRejected).toBe(true))
+    await screen.findByText("Can't make changes. Refresh or check access.")
+    renewal.resolve()
     await waitFor(() =>
       expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(
         'Keep this draft',
@@ -5843,7 +6705,65 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask agent-a' })).toBeNull())
   })
 
-  it('refreshes and fences authority when live updates disconnect', async () => {
+  it('keeps empty Inbox capture and Today task creation enabled during a disconnect reload', async () => {
+    const live = snapshot()
+    live.catalog = []
+    live.collection = []
+    history.replaceState(null, '', '/kata?view=all-open#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    live.capabilities.updates = 'sse'
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    let fullReads = 0
+    const reload = Promise.withResolvers<Response>()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path.endsWith('/references')) return Response.json({ statuses: [] })
+        if (path.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (path === '/api/v1/events/stream') {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        }
+        if (path === '/api/v1/ui/snapshot') {
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
+          if (request.headers.has('If-None-Match')) return new Response(null, { status: 304 })
+          if (++fullReads >= 2) return reload.promise
+        }
+        return Response.json(live, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: /^Inbox/ }))
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(stream).toBeDefined())
+    stream!.close()
+    await waitFor(() => expect(fullReads).toBe(2))
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
+    expect(input.disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Add' }).getAttribute('aria-disabled')).toBeNull()
+
+    history.pushState(null, '', '/kata?view=today')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(fullReads).toBe(3))
+    expect(
+      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+    ).toBeNull()
+    reload.resolve(Response.json(live))
+  })
+
+  it('refreshes without blocking edits when live updates disconnect', async () => {
     history.replaceState(null, '', '/kata?view=all-open#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5905,6 +6825,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -5921,9 +6842,9 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: /Example issue/ })).not.toBeNull()
     await waitFor(() => expect(snapshotRequests).toHaveLength(2))
     expect(snapshotRequests[1]?.headers.has('If-None-Match')).toBe(false)
-    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
-      'true',
-    )
+    expect(
+      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+    ).toBeNull()
     expect(screen.queryByRole('button', { name: /Previously existing shared issue/ })).toBeNull()
 
     completeRefresh?.(Response.json(refreshed, { headers: { ETag: '"snapshot-2"' } }))
@@ -6064,6 +6985,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           const etag = snapshotRequests.length === 1 ? '"snapshot-1"' : '"snapshot-2"'
           if (request.headers.get('If-None-Match') === etag) {
@@ -6133,6 +7055,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (target.searchParams.has('selected_issue_uid')) {
             if (request.headers.get('If-None-Match') === '"snapshot-selected"') {
@@ -6260,6 +7183,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -6289,9 +7213,6 @@ describe('App', () => {
     )
     await waitFor(() => expect(snapshotRequests).toHaveLength(3))
     expect(snapshotRequests[2]?.headers.has('If-None-Match')).toBe(false)
-    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
-      'true',
-    )
     expect(screen.queryByRole('button', { name: /Previously existing shared issue/ })).toBeNull()
 
     completeReconnectRefresh?.(Response.json(refreshed, { headers: { ETag: '"snapshot-3"' } }))
@@ -6356,6 +7277,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -6494,6 +7416,7 @@ describe('App', () => {
     })
 
     it('reports app_opened once on load', async () => {
+      promoNotice.mockClear()
       let now = 0
       vi.spyOn(performance, 'now').mockImplementation(() => now)
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -6518,6 +7441,7 @@ describe('App', () => {
       render(App)
 
       expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+      expect(promoNotice).toHaveBeenCalledOnce()
       expect(telemetry).toHaveLength(1)
       expectServingDaemonPost(telemetry[0])
       await expect(telemetry[0]!.json()).resolves.toEqual({
@@ -6536,6 +7460,7 @@ describe('App', () => {
     })
 
     it('an anonymous viewer sends no app_opened', async () => {
+      promoNotice.mockClear()
       const telemetry: Request[] = []
       const anonymous = snapshot()
       anonymous.capabilities.writable = false
@@ -6564,6 +7489,8 @@ describe('App', () => {
       expect(sessionStorage.getItem('kata.web.session.v1')).toBeNull()
       window.dispatchEvent(new Event('pagehide'))
       expect(telemetry).toHaveLength(0)
+      // Its claim would be rejected and open the sign-in page.
+      expect(promoNotice).not.toHaveBeenCalled()
     })
 
     it('reports app_opened with the renewed session when the stored one is stale', async () => {
@@ -6714,6 +7641,7 @@ describe('App', () => {
             )
           }
           if (path === '/api/v1/ui/references') return references()
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           live.cursor = 11 + snapshotReads
           return Response.json(live, { headers: { ETag: `"snapshot-${snapshotReads}"` } })
@@ -6856,6 +7784,181 @@ describe('App', () => {
     }
   })
 
+  it('looks up a pasted task ID or qualified ID exactly in the close target', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const uid = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
+    const match = (shortID: string, title: string, status = 'open') => ({
+      issues: [reference('demo', shortID, title, status)],
+      labels: [],
+      owners: [],
+      projects: [],
+    })
+    const found: Record<string, string> = {
+      bbbb: uid,
+      'demo#bbbb': uid,
+      [uid.toLowerCase()]: uid,
+    }
+    const projects = new Set<string | null>()
+    const limits = new Set<string | null>()
+    const queries = new Set<string | null>()
+    const scopes = new Set<string | null>()
+    stubShortLink(
+      (target) => {
+        const ref = target.searchParams.get('ref') ?? ''
+        projects.add(target.searchParams.get('project'))
+        if (found[ref])
+          return Response.json({ issue: { uid: found[ref], project_uid: 'project-b' } })
+        return Response.json({}, { status: ref === 'broken' ? 500 : 404 })
+      },
+      daemonRoster(),
+      snapshot(),
+      (target) => {
+        limits.add(target.searchParams.get('limit'))
+        scopes.add(target.searchParams.get('project_uid'))
+        if (target.searchParams.get('issue_uid') === uid)
+          return Response.json(match('bbbb', 'Login fails on retry', 'closed'))
+        const q = target.searchParams.get('q')
+        queries.add(q)
+        if (q === 'nothing') return Response.json({ issues: [] })
+        return Response.json(match('bbxx', `Text match for ${q}`))
+      },
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+    const paste = (value: string) =>
+      fireEvent.input(within(dialog).getByRole('combobox', { name: 'Target issue' }), {
+        target: { value },
+      })
+
+    const exact = () =>
+      waitFor(() =>
+        expect(within(dialog).getAllByRole('option')[0]!.textContent).toContain(
+          'Login fails on retry',
+        ),
+      )
+    const text = (query: string) =>
+      within(dialog).findByRole('option', { name: new RegExp(`Text match for ${query}`) })
+
+    for (const pasted of [uid.toLowerCase(), 'demo#bbbb', 'bbbb']) {
+      await paste(pasted)
+      await exact()
+      await paste('nothing')
+      await within(dialog).findByText('No matching tasks')
+    }
+    await paste(' demo#bb ')
+    await text('demo#bb')
+    expect(queries).toContain('demo#bb')
+    expect(queries).not.toContain(' demo#bb ')
+    await paste('broken')
+    await within(dialog).findByRole('alert')
+    expect([...projects]).toEqual(['01J00000000000000000000002'])
+    expect([...limits]).toEqual(['200'])
+
+    // Link search lists the open task's project first too.
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    limits.clear()
+    scopes.clear()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
+    await waitFor(() => expect([...scopes]).toEqual(['01J00000000000000000000002', null]))
+    expect([...limits]).toEqual(['200'])
+  })
+
+  it("lists the closing task's project first, and open tasks before closed ones", async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const own = reference('example-project', 'cccc', 'Own open task')
+    const ownClosed = reference('example-project', 'dddd', 'Own closed task', 'closed')
+    const other = reference('demo', 'bbbb', 'Other open task')
+    const otherClosed = reference('demo', 'eeee', 'Other closed task', 'closed')
+    stubShortLink(
+      () => Response.json({}, { status: 404 }),
+      daemonRoster(),
+      snapshot(),
+      (target) => {
+        const issues = target.searchParams.get('project_uid')
+          ? [ownClosed, own]
+          : [otherClosed, ownClosed, other, own]
+        // The daemon cuts by ID, so closed tasks can fill a search for any status.
+        const status = target.searchParams.get('status') ?? 'closed'
+        return Response.json({ issues: issues.filter((task) => task.status === status) })
+      },
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+
+    await waitFor(() =>
+      expect(
+        within(dialog)
+          .getAllByRole('option')
+          .map((option) => option.textContent?.replace(/\s+/g, ' ').trim()),
+      ).toEqual([
+        expect.stringContaining('Own open task'),
+        expect.stringContaining('Own closed task'),
+        expect.stringContaining('Other open task'),
+        expect.stringContaining('Other closed task'),
+      ]),
+    )
+  })
+
+  it('keeps Complete enabled while a graph toggle loads', async () => {
+    const uid = '01J00000000000000000000001'
+    history.replaceState(null, '', `/kata?issue=${uid}#direct=1`)
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const base = snapshot()
+    let hold = false
+    let release: (() => void) | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(requestOf(input, init).url)
+        if (url.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (url.pathname.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (url.pathname.endsWith('/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        if (url.pathname !== '/api/v1/ui/snapshot') return Response.json(daemonRoster())
+        const response = Response.json({
+          ...base,
+          capabilities: { ...base.capabilities, actor_policy: 'request', auth_kind: 'web_local' },
+          selected: availableSelection(base.collection[0]),
+          ...(url.searchParams.get('include_graph') === 'true'
+            ? { graph: { issues: base.collection, links: [], edges: [], unresolved_refs: [] } }
+            : {}),
+        })
+        if (!hold) return response
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(response)
+        })
+      }),
+    )
+    render(App)
+    const complete = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Complete…' })
+    const graph = () => screen.queryByRole('region', { name: 'Reachable task graph' })
+    const toggleGraph = async (graphShown: boolean) => {
+      hold = true
+      release = undefined
+      await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+      await waitFor(() => expect(release).toBeDefined())
+      expect(complete().disabled).toBe(false)
+      release!()
+      hold = false
+      await waitFor(() => expect(graph() !== null).toBe(graphShown))
+      expect(complete().disabled).toBe(false)
+    }
+
+    await waitFor(() => expect(complete().disabled).toBe(false))
+    await toggleGraph(true)
+    await toggleGraph(false)
+  })
+
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {
     render(App)
     window.dispatchEvent(new Event('kata:versionMismatch'))
@@ -6876,6 +7979,10 @@ function availableSelection(issue: ReturnType<typeof snapshot>['collection'][num
     recurrences: [],
     history: [],
   }
+}
+
+function emptyPage() {
+  return Response.json({ ...snapshot(), collection: [] })
 }
 
 function snapshot() {
@@ -6946,6 +8053,8 @@ function stubShortLink(
   resolve: (target: URL) => Response | Promise<Response>,
   roster = daemonRoster(),
   data = snapshot(),
+  references: (target: URL) => Response = () =>
+    Response.json({ issues: [], labels: [], owners: [], projects: [] }),
 ): URL[] {
   sessionStorage.setItem(
     'kata.web.session.v1',
@@ -6959,8 +8068,7 @@ function stubShortLink(
       if (target.pathname === '/api/v1/ui/daemons') return Response.json(roster)
       if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
       if (target.pathname.endsWith('/api/v1/ui/issue-reference')) return resolve(target)
-      if (target.pathname.endsWith('/api/v1/ui/references'))
-        return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+      if (target.pathname.endsWith('/api/v1/ui/references')) return references(target)
       if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
         snapshots.push(target)
         const selected = target.searchParams.has('selected_issue_uid')
@@ -6972,6 +8080,131 @@ function stubShortLink(
     }),
   )
   return snapshots
+}
+
+async function setPriority(from: string, to: string) {
+  await fireEvent.click(await screen.findByRole('button', { name: `Priority: ${from}` }))
+  await fireEvent.click(await screen.findByRole('menuitemradio', { name: to }))
+}
+
+async function addLabel(label: string) {
+  const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+  await waitFor(() => expect(add.disabled).toBe(false))
+  await fireEvent.click(add)
+  const input = await screen.findByRole('textbox', { name: 'New label' })
+  await fireEvent.input(input, { target: { value: label } })
+  await fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+async function pickScheduledDay(day: RegExp) {
+  const edit = await screen.findByRole<HTMLButtonElement>('button', { name: /^Edit scheduled:/ })
+  await waitFor(() => expect(edit.disabled).toBe(false))
+  await fireEvent.click(edit)
+  await fireEvent.click(screen.getByRole('gridcell', { name: day }))
+}
+
+// Serves one open task whose every write raises its revision, and holds each
+// list read after the first save is answered until released. A held read answers with the
+// task as it was when the read arrived.
+function stubTaskEdits(
+  hooks: {
+    taskRead?: () => Response | Promise<Response> | undefined
+    write?: () => Promise<void | Response>
+    path?: string
+    fields?: Record<string, unknown>
+  } = {},
+) {
+  history.replaceState(null, '', hooks.path ?? '/kata?issue=01J00000000000000000000001')
+  sessionStorage.setItem(
+    'kata.web.session.v1',
+    JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+  )
+  const data = snapshot()
+  const task = data.collection[0]!
+  Object.assign(task, {
+    priority: 2,
+    labels: ['bug'],
+    metadata: { scheduled_on: '2027-01-15' },
+    scheduled_on_date: '2027-01-15',
+    ...hooks.fields,
+  })
+  data.collection.push({
+    ...structuredClone(task),
+    id: 2,
+    uid: '01J00000000000000000000003',
+    short_id: 'b2',
+    qualified_id: 'example-project#b2',
+    title: 'Second issue',
+  })
+  const writes: Request[] = []
+  const taskReads: URL[] = []
+  let saved = false
+  const { promise: held, resolve: release } = Promise.withResolvers<void>()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const target = new URL(request.url)
+      if (target.pathname.endsWith('/api/v1/ui/daemons')) return Response.json(daemonRoster())
+      if (target.pathname.endsWith('/api/v1/ui/telemetry')) return telemetryAccepted()
+      if (target.pathname.endsWith('/api/v1/ui/references'))
+        return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+      if (request.method !== 'GET') {
+        writes.push(request)
+        const failure = await hooks.write?.()
+        if (failure) return failure
+        data.cursor += 1
+        task.revision += 1
+        if (target.pathname.endsWith('/actions/priority')) Object.assign(task, { priority: 1 })
+        if (target.pathname.endsWith('/labels/needs-review'))
+          task.labels = task.labels.filter((label) => label !== 'needs-review')
+        if (target.pathname.endsWith('/labels')) {
+          const { label } = await jsonRecord(request.clone())
+          task.labels = [...task.labels, String(label) as never]
+        }
+        if (target.pathname.endsWith('/metadata')) {
+          const { patch } = await jsonRecord(request.clone())
+          Object.assign(task.metadata, patch)
+          Object.assign(task, { scheduled_on_date: (task.metadata as never)['scheduled_on'] })
+        }
+        saved = true
+        return Response.json({ changed: true, issue: task })
+      }
+      if (!target.pathname.endsWith('/api/v1/ui/snapshot'))
+        return Response.json({}, { status: 404 })
+      const oneTask = target.searchParams.get('limit') === '1'
+      if (oneTask) {
+        taskReads.push(target)
+        const answer = hooks.taskRead?.()
+        if (answer) return answer
+      }
+      const uid = target.searchParams.get('selected_issue_uid')
+      const selected = data.collection.find((issue) => issue.uid === uid)
+      const labels = (selected?.labels ?? []).map((label) => ({
+        issue_id: selected!.id,
+        label,
+        author: 'user-a',
+        created_at: task.created_at,
+      }))
+      const answer = JSON.stringify({
+        ...data,
+        ...(target.searchParams.get('include_graph') === 'true'
+          ? { graph: { issues: data.collection, links: [], edges: [], unresolved_refs: [] } }
+          : {}),
+        ...(selected ? { selected: { ...availableSelection(selected), labels } } : {}),
+      })
+      const headers = { 'Content-Type': 'application/json', ETag: `"snapshot-${data.cursor}"` }
+      if (!oneTask && saved) await held
+      return new Response(answer, { headers })
+    }),
+  )
+  return {
+    capabilities: data.capabilities,
+    writes,
+    taskReads,
+    saved: () => saved,
+    releaseList: () => release(),
+  }
 }
 
 function shortLinkResolved(): Response {

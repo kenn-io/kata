@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/version"
 )
@@ -18,7 +19,7 @@ import (
 // registerHealthHandlers installs /api/v1/ping and /api/v1/health on humaAPI.
 // /ping is the cheap liveness probe (no DB touch). /health reads
 // meta.schema_version and reports uptime relative to cfg.StartedAt.
-func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerHealthHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "ping",
 		Method:      "GET",
@@ -40,22 +41,23 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, func(ctx context.Context, _ *struct{}) (*api.HealthResponse, error) {
 		schema, err := cfg.DB.SchemaVersion(ctx)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.HealthResponse{}
 		out.Body.OK = true
 		out.Body.SchemaVersion = schema
-		out.Body.APISchemaVersion = APISchemaVersion
-		out.Body.DefaultTimezone = cfg.defaultTimezone()
+		out.Body.APISchemaVersion = httpd.APISchemaVersion
+		out.Body.DefaultTimezone = cfg.EffectiveTimezone()
 		out.Body.Version = version.Version
 		out.Body.StartedAt = cfg.StartedAt
 		out.Body.Uptime = time.Since(cfg.StartedAt).Round(time.Second).String()
-		diagnostics := projectDiagnosticOwnerAuthority(ctx)
+		diagnostics := httpd.ProjectDiagnosticOwnerAuthority(ctx)
 		if diagnostics {
 			out.Body.DBPath = cfg.DB.Path()
 		}
-		if diagnostics && cfg.ReconcilerHealth != nil {
-			h := cfg.ReconcilerHealth()
+		state := cfg.Search()
+		if diagnostics && state.ReconcilerHealth != nil {
+			h := state.ReconcilerHealth()
 			out.Body.Embeddings = &api.EmbeddingsHealth{
 				Configured:      h.Configured,
 				ErrorPresent:    h.LastError != "",
@@ -69,8 +71,8 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 				StartedAt:       h.StartedAt,
 				LastProgressAt:  h.LastProgressAt,
 			}
-			if cfg.Embedder != nil {
-				c := cfg.Embedder.CredentialHealth()
+			if state.Embedder != nil {
+				c := state.Embedder.CredentialHealth()
 				out.Body.Embeddings.Credential = c.Credential
 				out.Body.Embeddings.CredentialSource = c.CredentialSource
 				out.Body.Embeddings.CredentialReason = c.CredentialReason
@@ -92,12 +94,12 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if diagnostics && cfg.RootSigning != nil {
 			out.Body.RootSigning, err = cfg.RootSigning.Health(ctx, cfg.DB)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 		}
 		if cfg.IdleShutdownHealth != nil {
 			snapshot := cfg.IdleShutdownHealth()
-			if snapshot.Timeout > 0 && snapshot.State != IdleStateDisabled {
+			if snapshot.Timeout > 0 && snapshot.State != httpd.IdleStateDisabled {
 				idle := api.IdleShutdownHealth{
 					Timeout: snapshot.Timeout.String(),
 					State:   string(snapshot.State),
@@ -122,14 +124,14 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// Same callers and same configuration as health's docbank block.
 		var checked bool
 		var err error
-		if projectDiagnosticOwnerAuthority(ctx) && cfg.Docbank != nil {
+		if httpd.ProjectDiagnosticOwnerAuthority(ctx) && cfg.Docbank != nil {
 			checked, err = cfg.Docbank.CheckKey()
 		}
 		if !checked {
 			return nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 		}
 		if err != nil {
-			return nil, docbankKeyUnavailable(err)
+			return nil, httpd.DocbankKeyUnavailable(err)
 		}
 		return &api.DocbankProbeResponse{Body: probeDocbank(ctx, cfg.Docbank)}, nil
 	})
@@ -139,14 +141,17 @@ func docbankHealth(client *docbank.Client) (*api.DocbankConfigHealth, *api.Docba
 	state := "unconfigured"
 	var checked bool
 	var err error
+	var localHome string
 	if client != nil {
 		checked, err = client.CheckKey()
 		state = "local"
 		if checked {
 			state = "remote"
+		} else if home, ok := client.LocalHome(); ok {
+			localHome = home
 		}
 	}
-	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state}
+	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state, LocalHome: localHome}
 	if !checked {
 		return cfg, nil
 	}

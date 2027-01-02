@@ -14,13 +14,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+	kitvec "go.kenn.io/kit/vector"
+
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 // A10/A12: complete original artifacts from each role traverse the actual
@@ -104,7 +105,7 @@ func TestEmbeddingArtifactRelayReuseBackendMatrix(t *testing.T) {
 							ix, err = vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
 						}
 						require.NoError(t, err)
-						reconciler := daemon.NewReconciler(node.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+						reconciler := search.NewReconciler(node.Store, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour})
 						runCtx, cancel := context.WithCancel(ctx)
 						done := make(chan error, 1)
 						t.Cleanup(cancel)
@@ -113,7 +114,8 @@ func TestEmbeddingArtifactRelayReuseBackendMatrix(t *testing.T) {
 						require.Eventually(t, func() bool { return reconciler.Health().LastSuccessAt != nil }, 10*time.Second, 10*time.Millisecond)
 						cancel()
 						select {
-						case <-done:
+						case err := <-done:
+							require.ErrorIs(t, err, context.Canceled)
 						case <-time.After(10 * time.Second):
 							t.Fatal("embedding worker did not stop")
 						}

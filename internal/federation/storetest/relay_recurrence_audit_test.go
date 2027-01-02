@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,6 +42,34 @@ func TestRelayRootRecurrenceKeepsContentFlow(t *testing.T) {
 			localRecurrences, err := personal.Store.ListRecurrencesByProject(t.Context(), personal.Project.ID)
 			require.NoError(t, err)
 			require.Empty(t, localRecurrences, "recurrence scheduling remains with its source instance")
+		})
+	}
+}
+
+func TestRelayRootRecurrenceSyncsExistingIssueSchedule(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			root := federationtest.NewRecoveryRoot(t, backend)
+			replica := federationtest.NewRelayMatrixNode(t, backend, "personal-member")
+			issue, _, err := root.Store.CreateIssue(t.Context(), db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Water plants", Author: root.Account,
+				Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-12-30"`)},
+			})
+			require.NoError(t, err)
+			federationtest.EnrollRelayMatrixReplica(t, root, replica, "personal-alias", true)
+			federationtest.SyncRelayMatrixNode(t, replica)
+			_, err = root.Store.CreateRecurrenceForIssue(t.Context(), db.CreateRecurrenceForIssueIn{
+				IssueID: issue.ID,
+				Recurrence: db.CreateRecurrenceIn{
+					ProjectID: root.Project.ID, Actor: root.Account, Template: db.RecurrenceTemplate{Title: issue.Title},
+					Rule: "FREQ=WEEKLY;BYDAY=MO", DTStart: "2027-01-06", Timezone: "America/New_York",
+				},
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, replica)
+			received, err := replica.Store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"scheduled_on":"2027-01-11","timezone":"America/New_York"}`, string(received.Metadata))
 		})
 	}
 }

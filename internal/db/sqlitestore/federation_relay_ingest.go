@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // AcceptRelayDeliveries retains source and hop identities in the transaction
@@ -47,7 +49,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		projectID := *grant.ProjectID
 		var projectUID, projectName string
 		if err := tx.QueryRowContext(ctx, `SELECT uid,name FROM projects WHERE id=? AND deleted_at IS NULL `, projectID).Scan(&projectUID, &projectName); err != nil {
-			return db.RelayProjectLookupError(err)
+			return feddb.RelayProjectLookupError(err)
 		}
 		if !db.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
@@ -71,12 +73,12 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			return fmt.Errorf("%w: relay offer skips the accepted prefix", db.ErrFederationIngestValidation)
 		}
 		if grant.ID == 0 {
-			divergence, err := db.RelayIncomingConflict(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
+			divergence, err := feddb.RelayIncomingConflict(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
 			if err != nil {
 				return err
 			}
 			if divergence > 0 {
-				if err := db.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
+				if err := feddb.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
 					return err
 				}
 				result.Through = divergence - 1
@@ -84,10 +86,11 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			}
 		}
 		// Folding new ingress must not prune current rows whose replay source
-		// was compacted. Capture the root's existing native baseline first.
+		// was compacted. Capture the root's existing native baseline first,
+		// scoping the check to the batch's issues when the batch is issue-scoped.
 		if batch.Stream == db.RelayStreamEvent && pin.AuthorityUID == d.instanceUID && len(batch.Envelopes) > 0 {
-			var missing bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues i WHERE i.project_id=? AND NOT EXISTS(SELECT 1 FROM events e WHERE e.project_id=? AND e.issue_uid=i.uid AND e.type IN ('issue.created','issue.snapshot')))`, projectID, projectID).Scan(&missing); err != nil {
+			missing, err := relayRootMissingBaselineTx(ctx, tx, projectID, batch.Envelopes)
+			if err != nil {
 				return err
 			}
 			if missing {
@@ -95,7 +98,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err != nil {
 					return err
 				}
-				if _, err := d.insertFederationBaselineEventsTx(db.WithRelayStateCapture(ctx), tx, project, grant.Actor); err != nil {
+				if _, err := d.insertFederationBaselineEventsTx(feddb.WithRelayStateCapture(ctx), tx, project, grant.Actor); err != nil {
 					return err
 				}
 			}
@@ -105,7 +108,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		// Relay ingress applies the same cron replay identity checks as legacy
 		// ingest: a definition version or run reference must not name an
 		// unrelated event or another project's definition.
-		cronValidator := db.NewCronReplayValidator(tx, false)
+		cronValidator := crondb.NewCronReplayValidator(tx, false)
 		linksAffected := false
 		for _, envelope := range batch.Envelopes {
 			if err := db.ValidateRelayEnvelope(authority, envelope); err != nil {
@@ -133,14 +136,14 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				return err
 			}
 			path := append(slices.Clone(envelope.Path), d.instanceUID)
-			ingressCtx := db.WithRelayForwardPath(ctx, path)
+			ingressCtx := feddb.WithRelayForwardPath(ctx, path)
 			switch batch.Stream {
 			case db.RelayStreamEvent:
 				source, err := db.DecodeRelaySourceEvent(envelope.Body)
 				if err != nil {
 					return err
 				}
-				if err := db.ValidateRelaySourceEventType(source.Type); err != nil {
+				if err := feddb.ValidateRelaySourceEventType(source.Type); err != nil {
 					return err
 				}
 				if source.EventUID != envelope.SourceUID || source.ContentHash != envelope.SourceHash || source.ProjectUID != projectUID || source.OriginInstanceUID != envelope.Path[0] {
@@ -190,7 +193,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				sourceInserted := false
 				if errors.Is(err, db.ErrNotFound) {
 					if grant.ID > 0 {
-						if err := db.RequireFederationCronGrant(ctx, tx, projectID, projectUID, grant.Actor, source); err != nil {
+						if err := crondb.RequireFederationCronGrant(ctx, tx, projectID, projectUID, grant.Actor, source); err != nil {
 							return err
 						}
 					}
@@ -204,7 +207,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					}
 					result.InsertedEventUIDs = append(result.InsertedEventUIDs, source.EventUID)
 					result.InsertedEvents = append(result.InsertedEvents, insertedEvent)
-					linksAffected = linksAffected || db.FederationEventAffectsLinks(source.Type)
+					linksAffected = linksAffected || feddb.FederationEventAffectsLinks(source.Type)
 					sourceInserted = true
 				}
 				rememberIngestIssueUIDs(source, known)
@@ -215,7 +218,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					}
 					// Root receipts start a new root-origin path, so the accepted source's
 					// ingress receives its proof while its own event is never echoed back.
-					if _, err := d.recordRootAttributionTx(db.WithRelayForwardPath(ctx, nil), tx, grant.ID, source, signer); err != nil {
+					if _, err := d.recordRootAttributionTx(feddb.WithRelayForwardPath(ctx, nil), tx, grant.ID, source, signer); err != nil {
 						return err
 					}
 					if sourceInserted {
@@ -237,7 +240,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err := json.Unmarshal(envelope.Body, &receipt, json.RejectUnknownMembers(true)); err != nil {
 					return fmt.Errorf("%w: invalid relay receipt", db.ErrFederationIngestValidation)
 				}
-				if receipt.ProjectUID != projectUID || !db.ValidRelayReceiptSourceUID(envelope.SourceUID, receipt) || receipt.ContentHash != envelope.SourceHash {
+				if receipt.ProjectUID != projectUID || !feddb.ValidRelayReceiptSourceUID(envelope.SourceUID, receipt) || receipt.ContentHash != envelope.SourceHash {
 					return fmt.Errorf("%w: relay receipt differs from hop commitment", db.ErrFederationIngestValidation)
 				}
 				historical, err := rootPinTx(ctx, tx, projectUID, receipt.KeyID)
@@ -259,7 +262,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					}
 					refs = creation
 				} else if errors.Is(err, sql.ErrNoRows) {
-					refs, err = db.RelayReceiptCreationRefs(ctx, tx, receipt)
+					refs, err = feddb.RelayReceiptCreationRefs(ctx, tx, receipt)
 					if err != nil {
 						return err
 					}
@@ -286,9 +289,26 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			result.Digest = envelope.Digest
 		}
 		if len(result.InsertedEventUIDs) > 0 {
+			var closes []db.FoldEvent
+			// Only the root advances pushed closes. A relay forwards the same close upstream.
+			if pin.AuthorityUID == d.instanceUID {
+				for _, event := range result.InsertedEvents {
+					if event.Type == "issue.closed" {
+						closes = append(closes, db.FoldEvent{UID: event.UID, IssueUID: db.EventIssueUID(event.IssueUID), Actor: event.Actor})
+					}
+				}
+			}
 			if err := d.materializeRelayAcceptedEventsTx(ctx, tx, projectID, result.InsertedEvents, result.InsertedEventUIDs, linksAffected, cronValidator); err != nil {
 				return err
 			}
+			generated, err := db.AdvancePushedCloses(ctx, tx, projectID, closes, federationFoldEventsForIssues, d.materializeNextTx, eventsAfterTx)
+			if err != nil {
+				return err
+			}
+			for _, event := range generated {
+				result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
+			}
+			result.InsertedEvents = append(result.InsertedEvents, generated...)
 			// Relayed rows are stored by issue UID; name the local issues the
 			// materialization created so published events and hooks resolve them.
 			if err := resolveEventIssueIDsTx(ctx, tx, result.InsertedEvents); err != nil {
@@ -366,7 +386,7 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	insertedEvents []db.Event,
 	insertedEventUIDs []string,
 	linksAffected bool,
-	cronValidator *db.CronReplayValidator,
+	cronValidator *crondb.CronReplayValidator,
 ) error {
 	var issueScope []string
 	seen := map[string]struct{}{}
@@ -395,11 +415,112 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	}
 	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
 		issueScope:        issueScope,
+		batchEvents:       feddb.FoldEventsFromDBEvents(insertedEvents),
 		reconcileLinks:    linksAffected,
 		reconcileCron:     cronAffected,
 		acceptedEventUIDs: insertedEventUIDs,
 		validator:         cronValidator,
 	})
+}
+
+func relayRootMissingBaselineTx(ctx context.Context, tx *sql.Tx, projectID int64, envelopes []db.RelayEnvelope) (bool, error) {
+	var checkUIDs []string
+	seenCheck := map[string]struct{}{}
+	addCheck := func(uid string) {
+		if uid == "" {
+			return
+		}
+		if _, ok := seenCheck[uid]; !ok {
+			seenCheck[uid] = struct{}{}
+			checkUIDs = append(checkUIDs, uid)
+		}
+	}
+	var fullScopeUIDs []string
+	seenFull := map[string]struct{}{}
+	full := false
+	for _, env := range envelopes {
+		source, err := db.DecodeRelaySourceEvent(env.Body)
+		if err != nil {
+			full = true
+			break
+		}
+		if db.EventRequiredFeatures(source.Type) == db.CronEventFeature {
+			continue
+		}
+		uid := db.EventIssueUID(source.IssueUID)
+		if uid == "" || strings.HasPrefix(source.Type, "project.") {
+			full = true
+			break
+		}
+		addCheck(uid)
+		for _, endpoint := range db.EventLinkEndpointUIDs(source.Type, uid, source.Payload) {
+			addCheck(endpoint)
+		}
+		switch source.Type {
+		case "issue.created", "issue.snapshot", "issue.moved", "issue.soft_deleted", "issue.restored":
+			if _, ok := seenFull[uid]; !ok {
+				seenFull[uid] = struct{}{}
+				fullScopeUIDs = append(fullScopeUIDs, uid)
+			}
+		}
+	}
+	var missing bool
+	if full {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues i WHERE i.project_id=? AND NOT EXISTS(SELECT 1 FROM events e WHERE e.project_id=? AND e.issue_uid=i.uid AND e.type IN ('issue.created','issue.snapshot')))`, projectID, projectID).Scan(&missing); err != nil {
+			return false, err
+		}
+		return missing, nil
+	}
+	if len(checkUIDs) == 0 {
+		return false, nil
+	}
+	// Any issue whose links will be reconciled must have a retained baseline
+	// before folding so compaction cannot drop its pre-existing parent or peer
+	// links. That includes direct envelope endpoints plus any child or peer
+	// linked to a FullScope issue in current links or historical link refs.
+	query, args := relayRootMissingBaselineQuery(projectID, checkUIDs, fullScopeUIDs)
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&missing); err != nil {
+		return false, err
+	}
+	return missing, nil
+}
+
+func relayRootMissingBaselineQuery(projectID int64, checkUIDs, fullScopeUIDs []string) (string, []any) {
+	query := `
+		WITH direct_scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?)),
+		full_scope(uid) AS MATERIALIZED (SELECT DISTINCT value FROM json_each(?)),
+		full_ref_events(event_id) AS MATERIALIZED (
+			SELECT DISTINCT r.event_id
+			  FROM full_scope f
+			  CROSS JOIN event_link_refs r ON r.issue_uid = f.uid
+		),
+		base_candidates(uid) AS MATERIALIZED (
+			SELECT uid FROM direct_scope
+			UNION
+			SELECT l.from_issue_uid FROM full_scope f CROSS JOIN links l INDEXED BY idx_links_to_uid ON l.to_issue_uid = f.uid
+			UNION
+			SELECT l.to_issue_uid FROM full_scope f CROSS JOIN links l INDEXED BY idx_links_from_uid ON l.from_issue_uid = f.uid
+			UNION
+			SELECT r2.issue_uid FROM full_ref_events fe CROSS JOIN event_link_refs r2 INDEXED BY idx_event_link_refs_event ON r2.event_id = fe.event_id
+		),
+		candidate_uids(uid) AS MATERIALIZED (
+			SELECT uid FROM base_candidates
+			UNION
+			SELECT l.to_issue_uid FROM base_candidates b CROSS JOIN links l INDEXED BY idx_links_from_uid ON l.from_issue_uid = b.uid WHERE l.type = 'parent'
+		)
+		SELECT EXISTS(
+			SELECT 1
+			  FROM candidate_uids s
+			  CROSS JOIN issues i ON i.uid = s.uid
+			 WHERE i.project_id = ?
+			   AND NOT EXISTS(
+				SELECT 1 FROM events e
+				 WHERE e.issue_uid = i.uid
+				   AND e.project_id = ?
+				   AND e.type IN ('issue.created','issue.snapshot')
+			   )
+		)`
+	return query, []any{encodeFederationUIDArray(checkUIDs), encodeFederationUIDArray(fullScopeUIDs), projectID, projectID}
 }
 
 func validateRelaySourceSequence(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, sequence int64, sourceUID string) error {
@@ -428,7 +549,7 @@ func relayPushPathCheckTx(ctx context.Context, tx *sql.Tx, grant db.FederationEn
 	if err == nil && binding.Role == db.FederationRoleSpoke {
 		upstream = binding.RelayConfig
 	}
-	return func(path []string) error { return db.ValidateRelayDownstreamPath(authorityUID, upstream, path) }, nil
+	return func(path []string) error { return feddb.ValidateRelayDownstreamPath(authorityUID, upstream, path) }, nil
 }
 
 // resolveEventIssueIDsTx fills the local issue IDs of events stored by issue
@@ -474,7 +595,7 @@ func scanIssueIDsByUID(rows *sql.Rows) (map[string]int64, error) {
 }
 
 func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.AttributionReceipt) error {
-	removed, err := db.ReplaceRelayReceipts(ctx, tx, receipt)
+	removed, err := feddb.ReplaceRelayReceipts(ctx, tx, receipt)
 	if err != nil {
 		return err
 	}

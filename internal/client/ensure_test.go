@@ -25,10 +25,11 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDiscoveryReplacesPlaceholderOnlyWithReleaseAssets(t *testing.T) {
@@ -582,6 +583,31 @@ func TestAutoStartUsesKitDetachedStarter(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
+}
+
+func TestWithDaemonLogNamesTheLog(t *testing.T) {
+	failed := errors.New("start failed")
+	dataDir := t.TempDir()
+	assert.Equal(t, "start failed", WithDaemonLog(failed, dataDir, -1).Error(), "no log to name")
+
+	path := filepath.Join(dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(path, []byte("Error: earlier\nstarting\nError: reason\ndetails\nhint: retry\n"), 0o600))
+	assert.Equal(t, "start failed; inspect "+path, WithDaemonLog(failed, dataDir, -1).Error())
+	// A refused restart can end in a hint, and agent output shows only line one.
+	hinted := fmt.Errorf("%w\nhint: run it again", failed)
+	named := WithDaemonLog(hinted, dataDir, -1)
+	assert.Equal(t, "start failed; inspect "+path+"\nhint: run it again", named.Error())
+	assert.ErrorIs(t, named, failed)
+	got := WithDaemonLog(failed, dataDir, int64(len("Error: earlier\n")))
+	assert.Equal(t, "start failed: reason details; inspect "+path, got.Error())
+	assert.ErrorIs(t, got, failed)
+
+	require.NoError(t, os.WriteFile(path, []byte("Error: earlier\nstarting\n"), 0o600))
+	assert.Equal(t, "start failed; inspect "+path, WithDaemonLog(failed, dataDir, int64(len("Error: earlier\n"))).Error())
+
+	const letter = "e\u0301"
+	require.NoError(t, os.WriteFile(path, []byte("Error: "+strings.Repeat(letter, 2000)), 0o600))
+	assert.Equal(t, "start failed: "+strings.Repeat(letter, 4096/len(letter))+"; inspect "+path, WithDaemonLog(failed, dataDir, 0).Error())
 }
 
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {

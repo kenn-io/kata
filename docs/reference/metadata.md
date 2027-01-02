@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-16
+last_edited: 2026-12-30
 ---
 
 # Metadata
@@ -58,6 +58,10 @@ kata meta set abc4 context.urls '["https://example.com/spec"]' --json-value
 whether each path exists. Paths for another project, paths outside that
 workspace, and paths it cannot check have unknown existence. Neither client downloads URLs.
 
+If either value isn't an array of strings, `kata brief` and the MCP
+`kata_brief` tool leave that list out, add a warning naming the key, and still
+return the rest of the brief.
+
 ## Reserved keys vs opaque pass-through
 
 The daemon validates reserved keys by type when you write them and rejects
@@ -68,7 +72,7 @@ values of the wrong shape. Everything else is stored verbatim.
 | `scheduled_on` | Issue | Date, local date-time, or UTC timestamp |
 | `deadline_on` | Issue | Date, local date-time, or UTC timestamp |
 | `someday` | Issue | Boolean |
-| `checklist` | Issue | Checklist structure |
+| `checklist` | Issue | Array of steps with a ULID `id`, string `text`, and boolean `done`. Edit individual steps with [`kata checklist`](cli.md#issue-checklists) or [`kata_checklist`](mcp.md#issue-checklists). |
 | `timezone` | Issue | IANA timezone name |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
@@ -133,10 +137,15 @@ through ordinary `notify.*` metadata, addressing the current owner or falling
 back to the author when the issue is unowned. A reached `scheduled_on` last changed
 as `kata-web`, the web UI's actor without sign-in, raises no request, since the
 date already puts the task in Today. Setting the same date again doesn't restore
-the reminder. Existing manual inbox content
-wins until cleared. Clearing a generated request acknowledges that exact date
-and recipient, while a changed date or assignment can surface again. Kata
-stores no separate reminder record. A reached `scheduled_on` also records an
+the reminder. Existing manual inbox content wins until cleared.
+
+When you clear a reminder, you acknowledge that exact date and recipient.
+A changed date or assignment can trigger a new reminder. If Kata withdraws
+an unread reminder, it can return. For example, if changing the issue timezone
+moves the date into the future, Kata sends the reminder again at the new time
+once the inbox slot is free.
+
+Kata stores no separate reminder record. A reached `scheduled_on` also records an
 `issue.scheduled_reached` event for adapters; see
 [Reached schedules](cron.md#reached-schedules).
 
@@ -149,7 +158,11 @@ in another project. Reads drop it from the issue's metadata and events for
 every restricted token or host when a blocker is in another project, and for an
 issue-scoped token unless every blocker is a live issue in its subtree.
 A new blocker, or a reopened one, clears an unread request, and the issue is
-notified again when its last blocker closes.
+notified again when its last blocker closes. Inbox reads and
+the browser's **Needs attention** list and task editor hide the request as soon
+as the issue is blocked again; the daemon removes the stored value on its next
+successful sweep, which runs every 30 seconds by default. Until then, `kata show`
+and `kata list --meta` still return it.
 Existing manual inbox content wins until cleared. Closing, deleting or
 archiving a blocker counts, including a close that arrives from another
 instance. Opting in when every blocker is already closed notifies at once. An
@@ -203,6 +216,9 @@ key, and its JSON value. Writes also report `changed`. A missing key prints
 nothing in text mode or returns `value: null` in JSON. A missing project is an
 error.
 
+`kata projects merge` copies the source project's metadata to the target; see
+[Projects](cli.md#projects) for what happens when both have a key.
+
 ## Project Inbox designation
 
 Setting the project metadata value `"role": "inbox"` designates a project as
@@ -249,6 +265,22 @@ kata meta set abc4 someday true --json-value
 kata meta set abc4 work.attention needs-human --if-match rev-7
 ```
 
+To change several keys together, pass one or more `--meta key=value` or
+`--unset key` flags after the issue ref.
+
+```sh
+kata meta set abc4 --meta work.pr_url=https://example.com/pull/2 --unset work.pr_state
+```
+
+Kata applies the patch in one transaction. A change creates one revision and
+one event. If any key fails validation or `--if-match` names a stale revision,
+none of the keys change.
+
+Each key can appear only once. `--meta` splits at the first `=`, so use the
+single-key form for keys containing `=`. With `--json-value`, supply at least
+one `--meta` and write every value as JSON. Use `--unset` to clear a key.
+The `--if-value` and `--if-absent` guards require the single-key form.
+
 ### `kata meta unset`
 
 ```sh
@@ -283,7 +315,7 @@ same as an unset one in human and agent output. Use `--json` to see which key
 was read.
 
 This command reads from the issue's project-local metadata projection. It
-returns only the short ID, metadata, and current revision, without fetching
+returns only the issue ref, metadata, and current revision, without fetching
 comments or refreshing a federated lease. If you need the complete issue and
 its best-effort current lease state, use `kata show`.
 
@@ -301,8 +333,9 @@ kata create "wire up the widget" --meta work.branch=agent/task-slug
 ```
 
 You can repeat `--meta`, and it accepts **string values only** (`key=value`).
-For non-string values, create the issue first and then run
-`kata meta set` with `--json-value`.
+To store `someday` as boolean `true`, pass `--someday`. For other non-string
+values, create the issue first and then run `kata meta set` with
+`--json-value`.
 
 ### `kata list --meta`
 
@@ -340,6 +373,11 @@ trimmed, case-sensitive recipient handle. Its value is an object containing
 `from` and `message` strings, plus an optional `teammate` string identifying
 the sender participant. These keys remain opaque to the daemon.
 
+If a recipient's own request is answered while a request from a person or agent
+fills their key, Kata saves a link to the answer under the same key plus
+`.answer`, for `kata wait --until reply` to read. A later answer replaces it. `kata inbox`
+doesn't list it, and `--clear` doesn't remove it.
+
 To read requests on open issues in the selected project, run
 `kata inbox --for <actor>[/<teammate>]`. Add `--all` to read across the
 selected daemon's active projects with qualified issue refs, which needs daemon
@@ -367,9 +405,10 @@ recipe.
   repository, so it accepts any string. A stale value is a coordination problem
   for the consumer, not an error Kata can detect.
 - **`work.pr_url`** (string). The issue's PR URL, recorded while the issue is
-  open. Replace the URL and `work.pr_state` in one metadata patch. If you
-  use separate commands, run `kata meta unset abc4 work.pr_state` before
-  replacing the URL. Attach the PR as evidence when closing the issue as done.
+  open. Replace the URL and `work.pr_state` in one metadata patch, as in the
+  [`kata meta set`](#kata-meta-set) example. If you use separate commands, run
+  `kata meta unset abc4 work.pr_state` before replacing the URL. Attach the PR
+  as evidence when closing the issue as done.
 - **`work.pr_state`** (`open | merged | closed`). The last
   reported state of the linked PR:
     - `open`: open, including draft PRs and PRs in a merge queue.

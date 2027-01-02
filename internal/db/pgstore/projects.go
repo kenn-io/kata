@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -127,7 +128,7 @@ func (s *Store) ProjectByNameIncludingArchived(ctx context.Context, name string)
 
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
 func (s *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bool, error) {
-	return db.IsFederationRetainedProject(ctx, s, uid)
+	return feddb.IsFederationRetainedProject(ctx, s, uid)
 }
 
 // ProjectByUID returns active or archived projects by stable identity.
@@ -139,6 +140,9 @@ func (s *Store) ProjectByUID(ctx context.Context, uid string) (db.Project, error
 func (s *Store) ProjectByUIDTx(ctx context.Context, tx db.Transaction, uid string) (db.Project, error) {
 	return visibleProject(scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
 }
+
+// projectNameConstraint maps the unique project name to its domain error.
+var projectNameConstraint = map[string]error{"projects_name_key": db.ErrProjectNameExists}
 
 // RenameProject changes only the canonical name.
 func (s *Store) RenameProject(ctx context.Context, id int64, name string) (db.Project, error) {
@@ -176,7 +180,7 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 			`UPDATE projects SET name = $1 WHERE id = $2 `+
 				`RETURNING id, uid, name, metadata, revision, created_at, deleted_at`, name, id))
 		if err != nil {
-			return err
+			return mapSQLError(err, projectNameConstraint)
 		}
 		payload, err := json.Marshal(struct {
 			From string `json:"from"`
@@ -201,15 +205,21 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 
 // ListProjects returns active projects in row identity order.
 func (s *Store) ListProjects(ctx context.Context) ([]db.Project, error) {
-	return s.listProjects(ctx, false)
+	return listProjects(ctx, s.QueryContext, false)
 }
 
 // ListProjectsIncludingArchived returns active and archived projects.
 func (s *Store) ListProjectsIncludingArchived(ctx context.Context) ([]db.Project, error) {
-	return s.listProjects(ctx, true)
+	return listProjects(ctx, s.QueryContext, true)
 }
 
-func (s *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Project, error) {
+// ListProjectsIncludingArchivedTx returns active and archived projects on the
+// caller's transaction.
+func (s *Store) ListProjectsIncludingArchivedTx(ctx context.Context, tx db.Transaction) ([]db.Project, error) {
+	return listProjects(ctx, tx.QueryContext, true)
+}
+
+func listProjects(ctx context.Context, queryContext func(context.Context, string, ...any) (*sql.Rows, error), includeArchived bool) ([]db.Project, error) {
 	query := projectSelect + ` WHERE name <> $1`
 	if !includeArchived {
 		query += ` AND deleted_at IS NULL`
@@ -217,7 +227,7 @@ func (s *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Pr
 	args := []any{db.SystemProjectName}
 	query += " AND " + authorizedProjectPredicate(ctx, "uid", &args)
 	query += ` ORDER BY id ASC`
-	rows, err := s.QueryContext(ctx, query, args...)
+	rows, err := queryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}

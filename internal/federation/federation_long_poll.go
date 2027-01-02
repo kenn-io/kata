@@ -32,10 +32,9 @@ const (
 	federationWatchMaxHeader    = "X-Kata-Federation-Watch-Max"
 )
 
-// heldPollTarget names the hub address, bearer and hub project a held poll
-// was sent with.
+// heldPollTarget identifies the hub, project, bearer and TLS trust used by a poll.
 func (c *Client) heldPollTarget(hubProjectID int64) string {
-	return c.baseURL + " " + hex.EncodeToString(c.tokenDigest[:]) + " " + strconv.FormatInt(hubProjectID, 10)
+	return c.baseURL + " " + hex.EncodeToString(c.credentialDigest[:]) + " " + strconv.FormatInt(hubProjectID, 10)
 }
 
 // hubLongPolls keeps one held poll open per direct spoke binding whose hub
@@ -68,7 +67,7 @@ type hubLongPolls struct {
 	// hubs records what each hub address advertised about held polls and
 	// watches; groups holds one watch per hub address and transport.
 	hubs     map[string]*hubWatchSupport
-	groups   map[string]*hubWatchGroup
+	groups   map[hubWatchTarget]*hubWatchGroup
 	woken    map[int64]bool
 	reported map[int64]bool
 	// watchers joins every watcher goroutine, including those retired by stop
@@ -722,7 +721,7 @@ func (p *hubLongPolls) pollTarget(ctx context.Context, projectID int64) (db.Fede
 func sameLongPollCredential(a, b config.FederationCredential) bool {
 	sameSigning := a.Signing == nil && b.Signing == nil ||
 		a.Signing != nil && b.Signing != nil && *a.Signing == *b.Signing
-	return sameSigning && a.HubURL == b.HubURL && a.Token == b.Token && a.AllowInsecure == b.AllowInsecure
+	return sameSigning && a.HubURL == b.HubURL && a.Token == b.Token && a.AllowInsecure == b.AllowInsecure && a.Certificate == b.Certificate
 }
 
 func sleepContext(ctx context.Context, delay time.Duration) bool {

@@ -25,12 +25,12 @@ func TestAllSchemaTablesExist(t *testing.T) {
 		"teams", "team_memberships", "project_access_policies", "project_access_teams",
 		"cron_access_policies", "cron_access_teams",
 		"projects", "project_aliases", "issues", "comments",
-		"links", "issue_labels", "events", "purge_log", "project_purge_log",
+		"links", "issue_labels", "events", "event_link_refs", "purge_log", "project_purge_log",
 		"api_tokens", "federation_bindings", "federation_sync_status",
 		"federation_quarantine", "federation_enrollments",
 		"issue_sync_bindings", "issue_sync_status",
 		"issue_claims", "pending_claim_requests",
-		"meta", "issues_fts", "comments_fts", "import_mappings", "recurrences",
+		"meta", "issues_fts", "comments_fts", "close_messages_fts", "import_mappings", "recurrences",
 		"external_root_bindings", "external_field_mappings", "external_field_states",
 	}
 	for _, name := range wanted {
@@ -44,6 +44,7 @@ func TestAllSchemaTablesExist(t *testing.T) {
 		   AND name NOT LIKE 'sqlite_%'
 		   AND name NOT GLOB 'issues_fts_*'
 		   AND name NOT GLOB 'comments_fts_*'
+		   AND name NOT GLOB 'close_messages_fts_*'
 		 ORDER BY name`)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()

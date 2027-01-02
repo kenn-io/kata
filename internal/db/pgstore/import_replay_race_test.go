@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestImportReplayFreshTargetRejectsConcurrentWriter(t *testing.T) {
@@ -21,7 +21,7 @@ func TestImportReplayFreshTargetRejectsConcurrentWriter(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	store, err := pgstore.Open(ctx, dsn)
@@ -50,6 +50,7 @@ func TestImportReplayFreshTargetRejectsConcurrentWriter(t *testing.T) {
 		}, db.ImportOptions{RequireFreshTarget: true})
 	}()
 
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := writer.QueryRowContext(ctx, `
@@ -87,7 +88,7 @@ func TestImportReplayWaitsForConcurrentSchemaMigration(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	store, err := pgstore.Open(ctx, dsn)
@@ -118,6 +119,7 @@ func TestImportReplayWaitsForConcurrentSchemaMigration(t *testing.T) {
 		}, db.ImportOptions{})
 	}()
 
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := migrator.QueryRowContext(ctx, `
@@ -148,7 +150,7 @@ func TestImportReplayWaitsForServingDaemonAcrossConnections(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	serving, err := pgstore.Open(ctx, dsn, db.Serving())
@@ -164,6 +166,7 @@ func TestImportReplayWaitsForServingDaemonAcrossConnections(t *testing.T) {
 		}, db.ImportOptions{})
 	}()
 
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := restore.QueryRowContext(ctx, `
@@ -192,7 +195,7 @@ func TestImportReplayRefusesCrossSchemaCascade(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)

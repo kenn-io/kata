@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 type federationMatrixBackend string
@@ -84,7 +84,7 @@ func TestFederationMixedBackendMatrix(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	bin := buildKataBinary(t)
 
@@ -282,21 +282,18 @@ func launchFederationMatrixNode(t *testing.T, node federationMatrixNode) federat
 	})
 
 	client := &http.Client{Timeout: 2 * time.Second}
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	ready := waitUntil(t, 15*time.Second, 50*time.Millisecond, func() bool {
 		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, node.url+"/api/v1/ping", nil)
 		require.NoError(t, reqErr)
 		resp, requestErr := client.Do(req) //nolint:gosec // loopback test daemon
-		if requestErr == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return node
-			}
+		if requestErr != nil {
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	require.FailNowf(t, "daemon did not become ready", "%s backend stderr:\n%s", node.backend, node.stderr.String())
-	return federationMatrixNode{}
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
+	require.Truef(t, ready, "daemon did not become ready: %s backend stderr:\n%s", node.backend, node.stderr.String())
+	return node
 }
 
 func federationMatrixOverlayEnv(base []string, overrides map[string]string) []string {
@@ -368,23 +365,18 @@ func waitForFederationMatrixIssue(
 	ready func(federationMatrixShow) bool,
 ) federationMatrixShow {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
 	var last federationMatrixCommandResult
-	for time.Now().Before(deadline) {
+	var show federationMatrixShow
+	converged := waitUntil(t, 15*time.Second, 50*time.Millisecond, func() bool {
 		last = federationMatrixRunCommand(t, node,
 			"--json", "--project", federationMatrixProject, "show", ref)
-		if last.exitCode == 0 {
-			var show federationMatrixShow
-			if err := json.Unmarshal([]byte(last.stdout), &show); err == nil && ready(show) {
-				return show
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	require.FailNowf(t, "federated issue did not converge",
-		"%s ref=%s\nstdout: %s\nstderr: %s\ndaemon stderr: %s",
+		show = federationMatrixShow{}
+		return last.exitCode == 0 && json.Unmarshal([]byte(last.stdout), &show) == nil && ready(show)
+	})
+	require.Truef(t, converged,
+		"federated issue did not converge: %s ref=%s\nstdout: %s\nstderr: %s\ndaemon stderr: %s",
 		node.backend, ref, last.stdout, last.stderr, node.stderr.String())
-	return federationMatrixShow{}
+	return show
 }
 
 func federationMatrixHasComment(show federationMatrixShow, body string) bool {

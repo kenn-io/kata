@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -47,7 +49,7 @@ func importParentBackends() map[string]func(*testing.T) importParentBackend {
 			t.Cleanup(func() { _ = store.Close() })
 			project, err := store.CreateProject(ctx, "spoke-project")
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+			server := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 			t.Cleanup(func() { _ = server.Close() })
 			httpServer := httptest.NewServer(server.Handler())
 			t.Cleanup(httpServer.Close)

@@ -1,0 +1,1 @@
+Add the optional PostgreSQL comment vector catalog and advance SQLite in place.

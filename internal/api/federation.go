@@ -119,6 +119,7 @@ type FederationProjectMetadataRequest struct {
 // ProjectFederationBody is the hub metadata a trusted spoke needs before it
 // begins project-scoped event polling.
 type ProjectFederationBody struct {
+	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Supports claiming the next ready issue from a spoke."`
 	NativeCronWrites       bool            `json:"native_cron_writes,omitempty" doc:"Supports native recurring job writes using direct project-scoped push enrollments."`
 	Relay                  *RelayHandshake `json:"relay,omitempty"`
 	ProjectID              int64           `json:"project_id"`
@@ -163,6 +164,7 @@ type FederationProjectStatus struct {
 	PushEnabled                 bool                                  `json:"push_enabled"`
 	BoundActor                  string                                `json:"bound_actor,omitempty"`
 	HubURL                      string                                `json:"hub_url,omitempty"`
+	HubCatalog                  string                                `json:"hub_catalog,omitempty" doc:"Name of the hub in this daemon's catalog, recorded when the project joined or was last rebound to a new hub address. Returned only to daemon owners, and only while the stored credential matches the bound hub and hub project."`
 	HubProjectID                int64                                 `json:"hub_project_id,omitempty,omitzero"`
 	HubProjectUID               string                                `json:"hub_project_uid,omitempty"`
 	Capabilities                string                                `json:"capabilities,omitempty"`
@@ -187,6 +189,7 @@ type FederationProjectStatus struct {
 	UnresolvedViolationCount    int64                                 `json:"unresolved_violation_count"`
 	RecentViolationCount        int64                                 `json:"recent_violation_count"`
 	RecentViolations            []FederationViolationSummary          `json:"recent_violations"`
+	HistoryStartsAt             *time.Time                            `json:"history_starts_at,omitempty" doc:"When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet."`
 	LastSyncAt                  *time.Time                            `json:"last_sync_at,omitempty"`
 	LastSuccessfulSyncAt        *time.Time                            `json:"last_successful_sync_at,omitempty"`
 	LastPullStartedAt           *time.Time                            `json:"last_pull_started_at,omitempty"`
@@ -216,10 +219,10 @@ type FederationConfigReconciliationStatus struct {
 // hub refused, throttled, or could not serve its last attempt, or while a
 // hub-wide pause holds its downloads.
 type FederationSyncRetry struct {
-	Reason        string    `json:"reason" enum:"refused,unavailable,relay_cross_project_links" doc:"refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links."`
+	Reason        string    `json:"reason" enum:"refused,unavailable,relay_cross_project_links" doc:"refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after a refused or reset connection or a 502. After anything else, including a timeout or a 504, the wait grows up to 5 minutes. Either wait is longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links."`
 	HTTPStatus    int       `json:"http_status" doc:"Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline."`
 	Failures      int       `json:"failures" doc:"Consecutive attempts by this binding that ended for this reason. 0 when only a hub-wide pause holds it."`
-	NextAttemptAt time.Time `json:"next_attempt_at" doc:"Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it."`
+	NextAttemptAt time.Time `json:"next_attempt_at" doc:"When the current wait ends. The next attempt is on the runner's first pass at or after this time, except that after a refused or reset connection, or a 502 without Retry-After, the next scheduled pass tries even if it comes earlier. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it."`
 }
 
 // FederationQuarantineSummary is an unresolved poisoned federation batch shown
@@ -487,30 +490,32 @@ type RevokeFederationEnrollmentResponse struct {
 // CreateFederationReplicaRequest creates a local spoke project bound to a hub.
 type CreateFederationReplicaRequest struct {
 	Body struct {
-		HubURL                 string `json:"hub_url"`
-		HubProjectID           int64  `json:"hub_project_id"`
-		HubProjectUID          string `json:"hub_project_uid"`
-		ProjectName            string `json:"project_name"`
-		ReplayHorizonEventID   int64  `json:"replay_horizon_event_id"`
-		BaselineThroughEventID int64  `json:"baseline_through_event_id,omitempty,omitzero"`
-		SigningKeyID           string `json:"signing_key_id,omitempty"`
-		SigningKeyFile         string `json:"signing_key_file,omitempty"`
-		SigningKeyEnv          string `json:"signing_key_env,omitempty"`
-		Token                  string `json:"token,omitempty"`
-		Capabilities           string `json:"capabilities,omitempty"`
-		Actor                  string `json:"actor,omitempty"`
-		AllowInsecure          bool   `json:"allow_insecure,omitempty,omitzero"`
-		PushEnabled            bool   `json:"push_enabled,omitempty,omitzero"`
-		AdoptExisting          bool   `json:"adopt_existing,omitempty,omitzero"`
+		HubURL                 string  `json:"hub_url"`
+		Certificate            *string `json:"certificate,omitempty" doc:"PEM certificates to trust instead of system roots for this HTTPS hub."`
+		HubProjectID           int64   `json:"hub_project_id"`
+		HubProjectUID          string  `json:"hub_project_uid"`
+		ProjectName            string  `json:"project_name"`
+		ReplayHorizonEventID   int64   `json:"replay_horizon_event_id"`
+		BaselineThroughEventID int64   `json:"baseline_through_event_id,omitempty,omitzero"`
+		SigningKeyID           string  `json:"signing_key_id,omitempty"`
+		SigningKeyFile         string  `json:"signing_key_file,omitempty"`
+		SigningKeyEnv          string  `json:"signing_key_env,omitempty"`
+		Token                  string  `json:"token,omitempty"`
+		Capabilities           string  `json:"capabilities,omitempty"`
+		Actor                  string  `json:"actor,omitempty"`
+		AllowInsecure          bool    `json:"allow_insecure,omitempty,omitzero"`
+		PushEnabled            bool    `json:"push_enabled,omitempty,omitzero"`
+		AdoptExisting          bool    `json:"adopt_existing,omitempty,omitzero"`
 	}
 }
 
 // CreateFederationReplicaResponseBody is returned after binding a local spoke project.
 type CreateFederationReplicaResponseBody struct {
-	Project               ProjectOut           `json:"project"`
-	Binding               FederationBindingOut `json:"binding"`
-	Adopted               bool                 `json:"adopted,omitempty,omitzero"`
-	AdoptionSnapshotCount int64                `json:"adoption_snapshot_count,omitempty,omitzero"`
+	Project               ProjectOut                `json:"project"`
+	Binding               FederationBindingOut      `json:"binding"`
+	Adopted               bool                      `json:"adopted,omitempty,omitzero"`
+	AdoptionSnapshotCount int64                     `json:"adoption_snapshot_count,omitempty,omitzero"`
+	MovedIssues           []FederationMovedIssueOut `json:"moved_issues,omitempty" doc:"Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub."`
 }
 
 // CreateFederationReplicaResponse wraps CreateFederationReplicaResponseBody.

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestNewRejectsInvalidPostgresPoolConfig(t *testing.T) {
@@ -101,7 +102,7 @@ func TestServicePostgresPoolCaps(t *testing.T) {
 	t.Run("running service serves queries at minimum 3 connections without embeddings", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 		defer cancel()
-		dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+		dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 		t.Cleanup(cleanup)
 
 		svc, err := New(ctx, Config{
@@ -160,7 +161,7 @@ func TestServicePostgresPoolCaps(t *testing.T) {
 	t.Run("running service serves queries and semantic search at minimum 4 connections with embeddings", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 		defer cancel()
-		dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+		dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 		t.Cleanup(cleanup)
 
 		endpoint := testenv.NewEmbeddingServer(t, func(input string) []float32 {

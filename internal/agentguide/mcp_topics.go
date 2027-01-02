@@ -26,6 +26,41 @@ Call kata_load_cron first. Use these tools for the commands above:
   kata cron job next.
 `
 
+// MCPSandboxSteps follows the shared sandbox worker page in the MCP sandbox
+// guide. It maps that page's CLI steps to native tools; the page owns the advice.
+const MCPSandboxSteps = "## Follow these steps through MCP\n\n" + mcpScope + `
+
+Token tools exist only when the coordinator's server runs as
+kata mcp serve --all --enable-token-admin. Call ` + "`kata_load_tokens`" + ` first. If it is
+absent or returns available: false, stop and ask the operator to issue the
+tokens; do not share your own credential. Otherwise use these tools:
+
+- kata tokens create: ` + "`kata_token_create`" + ` with the fields shown below for an
+  issue-scoped token. Keep one token_actor per case, and use a new name and
+  token_file for each VM generation. token_file is a path on the MCP server's
+  host, in an existing owner-only directory. For --team, pass team_uids. The
+  tool cannot set an expiry on an account token, so create those with the CLI.
+- kata tokens list, revoke: ` + "`kata_tokens`, `kata_token_revoke`" + `.
+- kata projects list: ` + "`kata_projects` after `kata_load_projects`" + `. To see a new
+  account token's reach, run the CLI with that token instead.
+- kata projects access show, kata teams show: ` + "`kata_project_access_show`, `kata_team_show`" + `
+  after ` + "`kata_load_teams`" + `. ` + "`kata_teams`" + ` lists team UIDs.
+- kata teams members remove: ` + "`kata_team_member_set`" + ` with team_uid,
+  member_actor, and present: false.
+- kata federation enrollments list, revoke: ` + "`kata_federation_status`, `kata_federation_enrollment_revoke`" + `
+  after ` + "`kata_load_federation`" + `.
+
+` + "```json\n" + `{"tool":"kata_token_create","arguments":{"token_actor":"case-a","name":"case-a-g1","issue":"example-project#abc4","expires_in_seconds":14400,"token_file":"/run/user/1000/kata-workers/case-a-g1.token"}}
+` + "```" + `
+
+In the returned record, compare id, actor, scope.project_uid,
+scope.root_issue_uid, and expires_at with what you intended.
+
+Run the worker checks, and the offline copy's kata federation status check, from
+the VM with its own credential, not through this connection. kata
+federation enable, identity, enroll and join are CLI only.
+`
+
 // MCPGuide returns fixed, native tool guidance. It is independent of local
 // files and the server's actor/project binding; that authority stays on the
 // connection and is never copied into persistent instructions.
@@ -59,12 +94,16 @@ The connection must already authorize the intended project.
    Refuse a file with orphaned, reversed, duplicate or malformed markers; do not
    guess. Continue with the other selected file and report the refusal.
    Both instruction modes use these same markers, so switching replaces one span.
-3. If a complete Beads integration block exists, leave the original untouched.
-   Its begin marker starts with <!-- BEGIN BEADS INTEGRATION and its end is
-   <!-- END BEADS INTEGRATION -->.
-   Propose a sibling <filename>.kata-proposed with that block removed and Kata's
-   block installed. Never overwrite an existing sidecar. If its boundaries are
-   unclear, stop and ask the user to resolve the conflict.
+3. If a complete Beads block exists, leave the original untouched. Beads writes
+   two kinds, and a file can have either or both:
+   - The integration block starts with <!-- BEGIN BEADS INTEGRATION and ends with
+     <!-- END BEADS INTEGRATION -->.
+   - The Codex setup block starts with <!-- BEGIN BEADS CODEX SETUP and ends with
+     <!-- END BEADS CODEX SETUP -->.
+   Propose a sibling <filename>.kata-proposed with every complete Beads block
+   removed and Kata's block installed. Tell the user which lines of the proposal
+   still mention bd. Never overwrite an existing sidecar. If a block's boundaries
+   are unclear, stop and ask the user to resolve the conflict.
 4. Before writing, compare file content and metadata with the preimage; stop if
    either changed. Recheck symlink status. Use an atomic replacement preserving
    permissions, or an exclusive create for a new file/sidecar. Skip identical
@@ -84,13 +123,14 @@ guides cover issues, claiming, closing, teammates, scheduling and events.
 
 Search before creating; every query word must match. Start with one or two
 distinctive words. Reuse matching open work; create only when no issue covers it.
-If kata_search, kata_create, or kata_claim are absent, call kata_load_issue_discovery and kata_load_issue_mutation and refresh.
+If kata_search, kata_brief, kata_create, or kata_claim are absent, call kata_load_issue_discovery and kata_load_issue_mutation and refresh.
 ` + call("kata_search", `{"query":"example task","project":"spoke-project"}`) + `
 If creation is needed, use a stable key for this operation. Retry with the same
 key and arguments. A look-alike refusal means inspect/reuse the returned match;
 force_new is only for genuinely different work. Capture the returned issue ref
 and web_url. Replace spoke-project#abc4 below with that actual qualified ref.
-` + call("kata_create", `{"project":"spoke-project","title":"Complete example task","body":"Make the requested change and review the result.","idempotency_key":"example-task-create-1"}`) +
+` + call("kata_create", `{"project":"spoke-project","title":"Complete example task","body":"Make the requested change and review the result.","idempotency_key":"example-task-create-1"}`) + `
+Inspect an existing issue before claiming. ` + MCPBriefRule +
 			call("kata_claim", `{"ref":"spoke-project#abc4","if_unowned":true,"ttl_seconds":7200}`) +
 			call("kata_set_metadata", `{"ref":"spoke-project#abc4","patch":{"work.attention":"ok","work.attention_msg":"Implementing the requested change."}}`) + "\n" + MCPClaimRules + `Do the requested work. Record findings useful to the next reader with a new
 stable comment key; keep your own attention fields current. Read delegated
@@ -116,6 +156,11 @@ Search matches every word; use fewer words after an empty result. Reuse matching
 open work. Create only real requested changes with a stable idempotency_key.
 ` + call("kata_search", `{"query":"export","project":"spoke-project"}`) +
 			call("kata_create", `{"project":"spoke-project","title":"Fix export retry","body":"Retry the requested export safely.","idempotency_key":"export-retry-create-1"}`) + `
+Use kata_checklist for small steps in one issue. For an owner, claim or
+close evidence, use a child issue.
+` + call("kata_checklist", `{"ref":"spoke-project#abc4","action":"add","text":"Review logs"}`) + `
+Use the returned item_id or read issue.metadata.checklist with kata_show.
+
 Link related work with add_related; use parent for grouped work. Blocks and
 blocked_by are readiness prerequisites, not grouping. Remove parent strictly
 with its current ref; relationship removals otherwise are idempotent.
@@ -128,8 +173,8 @@ Use returned web_url values for links rather than constructing URLs.
 `, true
 	case "claiming":
 		return "# Pick up and own work\n\n" + scope + `
-Inspect an issue before claiming. If needed, load kata_load_issue_discovery for
-next/ready/show and kata_load_issue_mutation for claim.
+Inspect an issue before claiming. ` + MCPBriefRule + `If needed, load kata_load_issue_discovery for
+next/ready/show/brief and kata_load_issue_mutation for claim.
 ` + call("kata_next", `{"project":"spoke-project","unowned":true}`) +
 			call("kata_claim", `{"ref":"spoke-project#abc4","if_unowned":true,"ttl_seconds":7200}`) + `
 A current owner conflict is not permission to force takeover. if_unowned is an

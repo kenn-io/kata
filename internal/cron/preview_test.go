@@ -76,6 +76,7 @@ func TestPreviewJobAdapterStates(t *testing.T) {
 		})
 	}
 }
+
 // A preview matches delivery: a paused project delivers nothing, an unreadable
 // cutoff blocks the job, and a cutoff skips the instants it discarded.
 func TestPreviewControlledJob(t *testing.T) {

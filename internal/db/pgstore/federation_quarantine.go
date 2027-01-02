@@ -10,18 +10,20 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 const federationQuarantineSelect = `SELECT id, project_id, direction,
        first_event_id, last_event_id, event_uids, error, created_at,
        skipped_at, skipped_by, skip_reason FROM federation_quarantine`
 
-// RecordFederationQuarantine creates or returns the active poisoned batch.
+// RecordFederationQuarantine creates or returns the active quarantine that
+// starts at one event. A relay keeps one active quarantine in each direction.
 func (s *Store) RecordFederationQuarantine(
 	ctx context.Context,
 	input db.RecordFederationQuarantineParams,
 ) (db.FederationQuarantine, error) {
-	if err := db.ValidateFederationQuarantine(input); err != nil {
+	if err := feddb.ValidateFederationQuarantine(input); err != nil {
 		return db.FederationQuarantine{}, err
 	}
 	eventUIDs, err := encodeStringList(input.EventUIDs)
@@ -42,20 +44,25 @@ func (s *Store) RecordFederationQuarantine(
 			if grant.ProjectID == nil || *grant.ProjectID != input.ProjectID || grant.RelayResetEpoch != input.RelayResetEpoch {
 				return db.ErrNotFound
 			}
+			output, err = scanFederationQuarantine(tx.QueryRowContext(ctx,
+				activeFederationQuarantineQuery, input.ProjectID, string(input.Direction)))
+			if !errors.Is(err, db.ErrNotFound) {
+				return err
+			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO federation_quarantine(
   project_id,direction,first_event_id,last_event_id,event_uids,error,created_at
 ) SELECT $1,$2,$3,$4,$5,$6,$7
 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
-ON CONFLICT(project_id,direction) WHERE skipped_at IS NULL DO NOTHING`, input.ProjectID,
+ON CONFLICT(project_id,direction,first_event_id) WHERE skipped_at IS NULL DO NOTHING`, input.ProjectID,
 			string(input.Direction), input.FirstEventID, input.LastEventID, eventUIDs,
 			input.Error, formatStoredTime(input.CreatedAt.UTC()))
 		if err != nil {
 			return mapSQLError(err, nil)
 		}
 		output, err = scanFederationQuarantine(tx.QueryRowContext(ctx,
-			federationQuarantineSelect+` WHERE project_id=$1 AND direction=$2 AND skipped_at IS NULL`,
-			input.ProjectID, string(input.Direction)))
+			federationQuarantineSelect+` WHERE project_id=$1 AND direction=$2 AND first_event_id=$3 AND skipped_at IS NULL`,
+			input.ProjectID, string(input.Direction), input.FirstEventID))
 		if errors.Is(err, db.ErrNotFound) {
 			output = db.FederationQuarantine{}
 			return nil
@@ -65,14 +72,16 @@ ON CONFLICT(project_id,direction) WHERE skipped_at IS NULL DO NOTHING`, input.Pr
 	return output, err
 }
 
-// ActiveFederationQuarantine returns one unresolved quarantine.
+const activeFederationQuarantineQuery = federationQuarantineSelect +
+	` WHERE project_id=$1 AND direction=$2 AND skipped_at IS NULL ORDER BY id ASC LIMIT 1`
+
+// ActiveFederationQuarantine returns the oldest unresolved quarantine.
 func (s *Store) ActiveFederationQuarantine(
 	ctx context.Context,
 	projectID int64,
 	direction db.FederationQuarantineDirection,
 ) (db.FederationQuarantine, error) {
-	return scanFederationQuarantine(s.QueryRowContext(ctx, federationQuarantineSelect+
-		` WHERE project_id=$1 AND direction=$2 AND skipped_at IS NULL`, projectID, string(direction)))
+	return scanFederationQuarantine(s.QueryRowContext(ctx, activeFederationQuarantineQuery, projectID, string(direction)))
 }
 
 // ActiveFederationQuarantinesByProject returns all unresolved quarantines for a project.
@@ -94,7 +103,8 @@ func (s *Store) ActiveFederationQuarantinesByProject(ctx context.Context, projec
 	return output, mapSQLError(rows.Err(), nil)
 }
 
-// SkipFederationQuarantine resolves a push quarantine and advances its cursor.
+// SkipFederationQuarantine resolves exactly the events a push quarantine lists
+// and advances the cursor past the resolved prefix.
 func (s *Store) SkipFederationQuarantine(
 	ctx context.Context,
 	input db.SkipFederationQuarantineParams,
@@ -126,11 +136,10 @@ func (s *Store) SkipFederationQuarantine(
 		if quarantine.Direction != db.FederationQuarantineDirectionPush {
 			return fmt.Errorf("skip federation quarantine: unsupported direction %q", quarantine.Direction)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE federation_bindings SET
-push_cursor_event_id=GREATEST(push_cursor_event_id,$1),
-last_sync_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-WHERE project_id=$2`, quarantine.LastEventID, quarantine.ProjectID); err != nil {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs); err != nil {
+			return mapSQLError(err, nil)
+		}
+		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, quarantine.ProjectID, s.InstanceUID()); err != nil {
 			return mapSQLError(err, nil)
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE federation_quarantine SET skipped_at=$1,

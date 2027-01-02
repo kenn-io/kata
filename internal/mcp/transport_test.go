@@ -15,8 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 const (
@@ -215,6 +216,7 @@ func TestStdioConnectionChecksCancellationAfterWaitingForWriter(t *testing.T) {
 	go func() {
 		writeDone <- conn.Write(t.Context(), testResponse(t, 1, map[string]any{"late": true}))
 	}()
+	//nolint:kennlint // sleeptest: the writer waits for a mutex, which synctest does not count as blocked; only this counter shows it.
 	require.Eventually(t, func() bool {
 		return impl.writeWaiting.Load() > 0
 	}, time.Second, time.Millisecond)
@@ -353,7 +355,7 @@ func TestStdioConnectionCloseUnblocksWrite(t *testing.T) {
 }
 
 func TestStdioConnectionSerializesConcurrentWrites(t *testing.T) {
-	var output testenv.SyncBuffer
+	var output testfix.SyncBuffer
 	conn := connectStdio(t, "", &output)
 	const count = 32
 	var group sync.WaitGroup

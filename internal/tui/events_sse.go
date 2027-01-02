@@ -49,18 +49,17 @@ var initialReconnectBackoff = time.Second
 func startSSE(
 	ctx context.Context, hc *http.Client, base string, projectID *int64, sseCh chan<- tea.Msg,
 ) {
-	startSSEForConnection(ctx, hc, base, projectID, sseCh, 0)
+	startSSEForConnection(ctx, hc, base, projectID, sseCh, 0, 0)
 }
 
 func startSSEForConnection(
-	ctx context.Context, hc *http.Client, base string, projectID *int64, sseCh chan<- tea.Msg, gen uint64,
+	ctx context.Context, hc *http.Client, base string, projectID *int64, sseCh chan<- tea.Msg, gen uint64, lastID int64,
 ) {
 	const maxBackoff = 30 * time.Second
 	bo := backoff.NewExponentialBackOff()
 	bo.InitialInterval = initialReconnectBackoff
 	bo.MaxInterval = maxBackoff
 	bo.Multiplier = 2
-	var lastID int64
 
 	var (
 		stateMu      sync.Mutex

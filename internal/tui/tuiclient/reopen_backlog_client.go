@@ -1,0 +1,75 @@
+package tuiclient
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"strings"
+	"time"
+
+	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/pkg/client/generated"
+)
+
+// CronProgressPrefix starts the metadata key that holds a recurring job's progress.
+const CronProgressPrefix = "cron.progress."
+
+// ReopenBacklog sums, over every native recurring job whose progress is stored
+// on the issue, the children the daemon would create once the issue is open
+// again. Jobs that cannot be read or planned count as zero: the figure is a
+// courtesy and must never block a reopen.
+func (c *Client) ReopenBacklog(ctx context.Context, projectID int64, ref string) (int, error) {
+	apiClient, err := c.GeneratedClient()
+	if err != nil {
+		return 0, err
+	}
+	wire, callErr := apiClient.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{
+		PathParams: &generated.GetIssueMetadataPath{ProjectID: projectID, Ref: ref},
+	})
+	if wire == nil {
+		return 0, callErr
+	}
+	var body struct {
+		Issue struct {
+			Metadata map[string]jsontext.Value `json:"metadata"`
+		} `json:"issue"`
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &body); err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	total := 0
+	for key, raw := range body.Issue.Metadata {
+		if !strings.HasPrefix(key, CronProgressPrefix) {
+			continue
+		}
+		var progress cron.RecurringProgress
+		if json.Unmarshal(raw, &progress) != nil {
+			continue
+		}
+		job, err := c.ShowCronJob(ctx, projectID, strings.TrimPrefix(key, CronProgressPrefix))
+		if err != nil || job.Job.DeletedAt != nil {
+			continue
+		}
+		if job.Passover != nil {
+			if job.Passover.Invalid {
+				return 0, errors.New("passover state is invalid")
+			}
+			progress, err = cron.ApplyPassover(progress, job.Passover.Through)
+			if err != nil {
+				return 0, err
+			}
+		}
+		count, err := cron.RecurringBacklog(ctx, job.Job.Definition, job.Job.DefinitionEventUID, progress, now)
+		if ctx.Err() != nil {
+			// An unfinished count is not a count; let the caller treat it as a failed lookup.
+			return 0, ctx.Err()
+		}
+		if err != nil {
+			continue
+		}
+		total += count
+	}
+	return total, nil
+}

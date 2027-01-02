@@ -201,7 +201,8 @@ func rawServerConnectionWithClient(t *testing.T, client *kataclient.Client) (net
 		_ = clientConn.Close()
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			t.Logf("raw MCP server ended: %v", err) // The close and the cancel race, so the error varies.
 		case <-time.After(time.Second):
 			t.Error("raw MCP server did not stop")
 		}

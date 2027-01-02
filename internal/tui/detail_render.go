@@ -10,6 +10,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // View renders the stacked detail view as a single scrolling document.
@@ -126,25 +127,25 @@ func (dm detailModel) documentHeader(width int, chrome viewChrome) []string {
 		lines = append(lines, withGutter(row))
 	}
 	if dm.recurrence != nil {
-		for _, row := range renderRecurrenceRows(dm.recurrence, width) {
+		for _, row := range renderRecurrenceRows(dm.recurrence, iss, width) {
 			lines = append(lines, withGutter(row))
 		}
 	}
 	return lines
 }
 
-func renderDocumentTitleStatus(width int, iss Issue) string {
+func renderDocumentTitleStatus(width int, iss tuiclient.Issue) string {
 	status := renderStatusPill(iss)
 	statusPlain := stripANSI(status)
 	statusW := runewidth.StringWidth(statusPlain)
 	prefix := subtleStyle.Render(fmt.Sprintf("#%s", iss.ShortID))
 	prefixW := runewidth.StringWidth(stripANSI(prefix)) + 2
 	titleBudget := max(width-prefixW-statusW-2, 1)
-	title := prefix + "  " + titleStyle.Render(truncate(sanitizeForDisplay(iss.Title), titleBudget))
+	title := prefix + "  " + titleStyle.Render(truncate(sanitizeProse(iss.Title), titleBudget))
 	return padLeftRightInside(title, status, width)
 }
 
-func renderStatusPill(iss Issue) string {
+func renderStatusPill(iss tuiclient.Issue) string {
 	text := "[open]"
 	style := openStyle
 	if iss.DeletedAt != nil {
@@ -157,7 +158,7 @@ func renderStatusPill(iss Issue) string {
 	return style.Render(text)
 }
 
-func renderDocumentByline(width int, iss Issue) string {
+func renderDocumentByline(width int, iss tuiclient.Issue) string {
 	parts := documentBylineParts(iss, true, true)
 	line := strings.Join(parts, " · ")
 	if line == "" {
@@ -174,7 +175,7 @@ func renderDocumentByline(width int, iss Issue) string {
 	return subtleStyle.Render(truncate(line, width))
 }
 
-func documentBylineParts(iss Issue, includeCreated, includeAuthor bool) []string {
+func documentBylineParts(iss tuiclient.Issue, includeCreated, includeAuthor bool) []string {
 	parts := []string{}
 	if includeAuthor && iss.Author != "" {
 		parts = append(parts, "authored by "+sanitizeForDisplay(authorname.Display(iss.Author)))
@@ -207,7 +208,7 @@ func formatDocumentTime(t time.Time) string {
 // without consulting the global title bar (which reads "all" in
 // that scope).
 func renderDocumentMetadata(
-	width int, iss Issue, parent *IssueRef, children []Issue, sc scope, uidFormat uidDisplayFormat,
+	width int, iss tuiclient.Issue, parent *tuiclient.IssueRef, children []tuiclient.Issue, sc scope, uidFormat uidDisplayFormat,
 ) []string {
 	rows := []string{}
 	if sc.allProjects {
@@ -222,17 +223,17 @@ func renderDocumentMetadata(
 	}
 	priorityText := metadataLabel("priority:") + " " + priorityDocumentText(iss.Priority)
 	rows = append(rows, truncate(priorityText, width))
-	if scheduled, deadline := iss.scheduledOn(), iss.deadlineOn(); scheduled != "" || deadline != "" {
+	if scheduled, deadline := iss.ScheduledOn(), iss.DeadlineOn(); scheduled != "" || deadline != "" {
 		rows = append(rows, joinMetadataRow(
 			metadataLabel("scheduled:")+" "+datesDocumentText(scheduled),
 			metadataLabel("deadline:")+" "+datesDocumentText(deadline), width)...)
 	}
-	if level, msg := iss.workAttention(); level != "" {
+	if level, msg := iss.WorkAttention(); level != "" {
 		text := level
 		if msg != "" {
 			text += " - " + msg
 		}
-		rows = append(rows, truncate(metadataLabel("attention:")+" "+sanitizeForLine(text), width))
+		rows = append(rows, truncate(metadataLabel("attention:")+" "+sanitizeProseLine(text), width))
 	}
 	if len(iss.Labels) > 0 {
 		labelsBudget := width - runewidth.StringWidth("labels: ")
@@ -283,8 +284,8 @@ func formatIssueUID(uid string, format uidDisplayFormat) string {
 // preserves the parent reference text on narrow terminals where the
 // title would otherwise be lost to ellipsis.
 func joinMetadataRow(left, right string, width int) []string {
-	lw := runewidth.StringWidth(stripANSI(left))
-	rw := runewidth.StringWidth(stripANSI(right))
+	lw := ansi.StringWidth(left)
+	rw := ansi.StringWidth(right)
 	if lw+3+rw <= width {
 		return []string{left + "   " + right}
 	}
@@ -312,11 +313,11 @@ func labelsDocumentText(labels []string, available int) string {
 	return renderLabelChips(labels, available)
 }
 
-func parentDocumentText(parent *IssueRef) string {
+func parentDocumentText(parent *tuiclient.IssueRef) string {
 	if parent == nil {
 		return "none"
 	}
-	return fmt.Sprintf("#%s %s", parent.ShortID, sanitizeForDisplay(parent.Title))
+	return fmt.Sprintf("#%s %s", parent.ShortID, sanitizeProse(parent.Title))
 }
 
 // datesDocumentText renders a stored planning date as typed, "none" when unset.
@@ -424,7 +425,7 @@ func (dm detailModel) renderInfoLine(width int, chrome viewChrome, total, scroll
 	case chrome.sseStatus != sseConnected:
 		body = sseDegradedFlash(chrome.sseStatus)
 	case chrome.toast != nil:
-		body = chrome.toast.text
+		body = sanitizeProseLine(chrome.toast.text)
 	default:
 		if indicator := documentScrollIndicator(total, scroll, visible); indicator != "" {
 			body = rightAlignInside(indicator, titleBarInnerWidth(width))
@@ -456,14 +457,14 @@ func renderInfoPrompt(s inputState, innerWidth int) string {
 	if s.saving {
 		switch {
 		case s.err != "":
-			return ansi.Truncate(s.title+": "+s.err, innerWidth, "…")
+			return ansi.Truncate(s.title+": "+sanitizeProseLine(s.err), innerWidth, "…")
 		case isAttachmentPrompt(s.kind):
 			return ansi.Truncate(s.title+": saving… (esc cancels)", innerWidth, "…")
 		}
 		return ansi.Truncate(s.title+": saving…", innerWidth, "…")
 	}
 	if s.err != "" {
-		return ansi.Truncate(renderFormStatus(s), innerWidth, "…")
+		return ansi.Truncate(errorStyle.Render(sanitizeProseLine(s.err)), innerWidth, "…")
 	}
 	field := s.activeField()
 	if field == nil {
@@ -618,10 +619,10 @@ func scrollToReveal(scroll, row, visible, total int) int {
 	return scroll
 }
 
-func renderHierarchySummary(width int, parent *IssueRef, children []Issue) string {
+func renderHierarchySummary(width int, parent *tuiclient.IssueRef, children []tuiclient.Issue) string {
 	left := "Parent: -"
 	if parent != nil {
-		left = fmt.Sprintf("Parent: #%s %s", parent.ShortID, sanitizeForDisplay(parent.Title))
+		left = fmt.Sprintf("Parent: #%s %s", parent.ShortID, sanitizeProse(parent.Title))
 	}
 	right := "Children: " + childrenCountSummary(children)
 	rightW := runewidth.StringWidth(right)
@@ -630,7 +631,7 @@ func renderHierarchySummary(width int, parent *IssueRef, children []Issue) strin
 	return padLeftRightInside(left, right, width)
 }
 
-func childrenCountSummary(children []Issue) string {
+func childrenCountSummary(children []tuiclient.Issue) string {
 	open := 0
 	for _, child := range children {
 		if child.Status == "open" {
@@ -648,6 +649,12 @@ func childrenCountSummary(children []Issue) string {
 // section windowing that used to live here was removed when the body /
 // children / activity sections were merged into one scrollable column.
 func (dm detailModel) renderBodyFull(width int) string {
+	if dm.issue.BodyOmitted && dm.issue.Body == "" {
+		if dm.bodyLoadErr {
+			return statusStyle.Render("(description not loaded)")
+		}
+		return statusStyle.Render("(loading…)")
+	}
 	wrapped := renderMarkdownLines(dm.issue.Body, width)
 	if len(wrapped) == 0 {
 		return statusStyle.Render("(no description)")
@@ -681,7 +688,7 @@ func (dm detailModel) renderChildrenFull(width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func renderChildIssueRow(child Issue, selected bool, width int) string {
+func renderChildIssueRow(child tuiclient.Issue, selected bool, width int) string {
 	const (
 		markerW = 2
 		numW    = 7
@@ -698,7 +705,7 @@ func renderChildIssueRow(child Issue, selected bool, width int) string {
 		padToWidth(marker, markerW),
 		padToWidth(fmt.Sprintf("#%s", child.ShortID), numW),
 		padToWidth(statusChip(child), statusW),
-		padToWidth(truncate(sanitizeForDisplay(child.Title), titleW), titleW),
+		padToWidth(truncate(sanitizeProse(child.Title), titleW), titleW),
 		padToWidth(truncate(sanitizeForDisplay(ownerText(child.Owner)), ownerW-1), ownerW),
 		padToWidth(humanizeRelative(child.UpdatedAt), updateW),
 	}

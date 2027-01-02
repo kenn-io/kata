@@ -1,3 +1,4 @@
+import { escapeLayer } from '@kenn-io/kit-ui'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import type { ComponentProps } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ import type {
 } from '../lib/kata/types'
 import type { UIIssueReference } from '../lib/api/generated'
 
+import { formatDay } from '../lib/kata/dates'
 import { TaskDrafts } from '../lib/kata/taskDrafts'
 import IssueDetail from './IssueDetail.svelte'
 
@@ -413,10 +415,15 @@ describe('IssueDetail', () => {
       target: { value: 'Keep this unrelated body draft' },
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
-    await fireEvent.input(screen.getByLabelText('Edit title'), {
+    const title = screen.getByLabelText('Edit title')
+    await fireEvent.input(title, {
       target: { value: 'Accepted title' },
     })
-    await fireEvent.keyDown(screen.getByLabelText('Edit title'), { key: 'Enter' })
+    await fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
+    expect(title.isConnected).toBe(true)
+    await fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 })
+    expect(onEditIssue).not.toHaveBeenCalled()
+    await fireEvent.keyDown(title, { key: 'Enter' })
 
     await view.rerender({ actionsDisabled: true })
 
@@ -456,8 +463,34 @@ describe('IssueDetail', () => {
     ).toBe('Draft on the newer task')
   })
 
-  it('resets title and description drafts after authentication authority changes', async () => {
-    const view = renderDetail({ draftFenceGeneration: 0 })
+  it('shows each task only its own completion note', async () => {
+    const drafts = new TaskDrafts()
+    const note = (text: string) => ({
+      text,
+      reason: 'done',
+      evidenceType: 'test',
+      evidenceValue: '',
+      targetIssue: '',
+    })
+    drafts.keepForm('note', 'issue-1', note('Note for the first task'))
+    drafts.keepForm('note', 'issue-2', note('Note for the second task'))
+    const view = renderDetail({ issue: makeIssue({ uid: 'issue-1' }), drafts })
+    const field = () =>
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: /Completion note/ })
+    expect(field().value).toBe('Note for the first task')
+
+    await view.rerender({ issue: makeIssue({ uid: 'issue-2' }) })
+
+    expect(field().value).toBe('Note for the second task')
+  })
+
+  it('keeps the title and description drafts after authentication renews', async () => {
+    const onEditIssue = vi.fn(async () => false)
+    const view = renderDetail({
+      issue: makeIssue({ content_revision: 1 }),
+      draftFenceGeneration: 0,
+      onEditIssue,
+    })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
     await fireEvent.input(screen.getByLabelText('Edit title'), {
@@ -470,8 +503,24 @@ describe('IssueDetail', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
-    expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Edit title' }).value).toBe(
+      'Old authority title',
+    )
+    expect(editor()?.value).toBe('Old authority body')
+    expect(screen.queryByText(/Someone changed this task/)).toBeNull()
+
+    await view.rerender({ issue: makeIssue({ body: 'Theirs', content_revision: 2 }) })
+
+    await view.rerender({ issue: makeIssue({ body: 'Theirs again', content_revision: 3 }) })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+
+    expect(onEditIssue).toHaveBeenLastCalledWith('issue-1', {
+      body: 'Old authority body',
+      expected_content_revision: 1,
+    })
+    expect(editor()?.value).toBe('Old authority body')
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
   })
 
   it('moves the issue from its project property', async () => {
@@ -491,16 +540,47 @@ describe('IssueDetail', () => {
     expect(screen.queryByRole('button', { name: 'Repeats…' })).toBeNull()
   })
 
-  it('prefills a repeating task from the selected task', async () => {
-    renderDetail({ issue: makeIssue({ owner: 'user-a', priority: 2 }), selectedRecurrences: [] })
+  it.each([
+    { schedule: { metadata: { scheduled_on: '2030-03-15' } }, start: '2030-03-15' },
+    {
+      schedule: {
+        metadata: { scheduled_on: '2027-05-12T08:30[Asia/Tokyo]' },
+        scheduled_on_date: '2027-05-11',
+      },
+      start: '2027-05-11',
+    },
+  ])('prefills a repeating task from the selected task for $start', async ({ schedule, start }) => {
+    renderDetail({
+      issue: makeIssue({
+        owner: 'user-a',
+        priority: 2,
+        ...schedule,
+      }),
+      selectedRecurrences: [],
+    })
     await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
     const dialog = screen.getByRole('dialog')
+    expect(
+      within(dialog).getByRole('button', { name: `Start date: ${formatDay(start)}` }),
+    ).toBeTruthy()
     expect(within(dialog).getByLabelText<HTMLInputElement>('Title').value).toBe('Ship the thing')
     expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Body').value).toBe('Initial body')
     expect(within(dialog).getByLabelText<HTMLInputElement>('Owner').value).toBe('user-a')
     expect(within(dialog).getByRole('combobox', { name: 'Priority: P2' })).toBeTruthy()
     expect(within(dialog).getByLabelText<HTMLInputElement>('Labels').value).toBe('review')
     expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Metadata').value).toBe('')
+  })
+
+  it('prefills only the checklist with every item unticked', async () => {
+    const item = { id: 'build', text: 'Build', done: true }
+    renderDetail({
+      issue: makeIssue({ metadata: { checklist: [item], area: 'work' } }),
+      selectedRecurrences: [],
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
+    const dialog = screen.getByRole('dialog')
+    const metadata = within(dialog).getByLabelText<HTMLTextAreaElement>('Metadata')
+    expect(JSON.parse(metadata.value)).toEqual({ checklist: [{ ...item, done: false }] })
   })
 
   it('shows only the attached rule in the Repeats row', async () => {
@@ -517,6 +597,7 @@ describe('IssueDetail', () => {
       template_labels: [],
       template_metadata: {},
       next_occurrence_key: '2026-05-27',
+      last_materialized_uid: 'issue-1',
       author: 'user-a',
       revision: 1,
       created_at: '2026-05-15T12:00:00Z',
@@ -526,6 +607,16 @@ describe('IssueDetail', () => {
     expect(screen.queryByText('Repeats')).toBeNull()
     await view.rerender({ issue: makeIssue({ recurrence_id: 1 }) })
     expect(screen.getByText(/Weekly task/)).toBeTruthy()
+
+    const stopped = 'Stopped. Reopen this task and mark it done to continue.'
+    await view.rerender({
+      issue: makeIssue({ recurrence_id: 1, status: 'closed', closed_reason: 'done' }),
+    })
+    expect(screen.queryByText(stopped)).toBeNull()
+    await view.rerender({
+      issue: makeIssue({ recurrence_id: 1, status: 'closed', closed_reason: 'wontfix' }),
+    })
+    expect(screen.getByText(stopped)).toBeTruthy()
   })
 
   it('closes a recurrence draft after authentication authority changes', async () => {
@@ -689,18 +780,141 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
-  it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
-    const drafts = new TaskDrafts()
-    const view = renderDetail({ issue: taskA(), drafts })
-    await typeBody('Dropped text')
-    if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
+  it('warns on returning to a draft when the task changed while it was away', async () => {
+    const view = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('My edit')
     await view.rerender({ issue: taskB() })
-    await view.rerender({ issue: taskA() })
-    expect(editor()).toBeNull()
-    view.unmount()
+    await view.rerender({ issue: taskA({ body: 'Theirs', content_revision: 2 }) })
+    await settle()
+    expect(editor()?.value).toBe('My edit')
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
+  })
+
+  it('drops a title that was saved although its reply was lost', async () => {
+    const first = renderDetail({
+      issue: taskA(),
+      drafts: new TaskDrafts(),
+      onEditIssue: async () => false,
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
+    await fireEvent.input(screen.getByLabelText('Edit title'), { target: { value: 'New title ' } })
+    await fireEvent.keyDown(screen.getByLabelText('Edit title'), { key: 'Enter' })
+    await settle()
+    first.unmount()
+    const drafts = new TaskDrafts()
+    renderDetail({ issue: taskA({ title: 'New title', content_revision: 2 }), drafts })
+    await settle()
+    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(drafts.form('title', 'issue-1')).toBeUndefined()
+  })
+
+  describe.each(['title', 'description'] as const)('an unsaved %s', (field) => {
+    const name = `Edit ${field}`
+    const input = () => screen.queryByRole<HTMLInputElement>('textbox', { name })
+    const open = () => fireEvent.click(screen.getByRole('button', { name }))
+    async function type(value: string) {
+      await open()
+      await fireEvent.input(input()!, { target: { value } })
+    }
+
+    it('stays closed but kept after Escape, across tasks and a reload', async () => {
+      const drafts = new TaskDrafts()
+      const view = renderDetail({ issue: taskA(), drafts })
+      await type('Typed text')
+      await fireEvent.keyDown(input()!, { key: 'Escape', keyCode: 229 })
+      expect(input()?.value).toBe('Typed text')
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      await view.rerender({ issue: taskB() })
+      await view.rerender({ issue: taskA() })
+      expect(input()).toBeNull()
+      view.unmount()
+      renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+      await settle()
+      expect(screen.queryByText(/while you were editing/)).toBeNull()
+    })
+
+    it('is thrown away only by Discard', async () => {
+      const onEditIssue = vi.fn(async () => true)
+      const view = renderDetail({ issue: taskA(), drafts: new TaskDrafts(), onEditIssue })
+      await open()
+      const saved = input()!.value
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      const discard = screen.getByRole('button', { name: 'Discard' })
+      // Tab reaches the button by blurring the field.
+      input()!.focus()
+      discard.focus()
+      await fireEvent.click(discard)
+      expect(input()).toBeNull()
+      expect(onEditIssue).not.toHaveBeenCalled()
+      await open()
+      expect(input()?.value).toBe(saved)
+      view.unmount()
+      renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+      expect(input()).toBeNull()
+    })
+
+    it('warns on reopening when the task changed after Escape', async () => {
+      const view = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+      await type('Typed text')
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      const theirs = field === 'title' ? { title: 'Theirs' } : { body: 'Theirs' }
+      await view.rerender({ issue: taskA({ ...theirs, content_revision: 2 }) })
+      expect(input()).toBeNull()
+      await open()
+      await settle()
+      expect(input()?.value).toBe('Typed text')
+      expect(screen.getByText(/while you were editing/)).toBeTruthy()
+    })
+
+    it('ignores Escape while saving, wherever the focus went', async () => {
+      const save = deferred<boolean>()
+      const closeDrawer = vi.fn()
+      const removeLayer = escapeLayer(closeDrawer)
+      try {
+        renderDetail({ issue: taskA(), drafts: new TaskDrafts(), onEditIssue: () => save.promise })
+        await type('Typed text')
+        await fireEvent.keyDown(input()!, { key: 'Enter', ctrlKey: field === 'description' })
+        await fireEvent.keyDown(document.body, { key: 'Escape' })
+        expect(input()?.value).toBe('Typed text')
+        expect(closeDrawer).not.toHaveBeenCalled()
+        save.resolve(false)
+        await settle()
+        await fireEvent.keyDown(document.body, { key: 'Escape' })
+        expect(input()).toBeNull()
+        expect(closeDrawer).not.toHaveBeenCalled()
+        await fireEvent.keyDown(document.body, { key: 'Escape' })
+        expect(closeDrawer).toHaveBeenCalledOnce()
+      } finally {
+        removeLayer()
+      }
+    })
+  })
+
+  it('closes an unchanged title when the user clicks elsewhere', async () => {
+    const onEditIssue = vi.fn(async () => true)
+    renderDetail({ issue: taskA(), drafts: new TaskDrafts(), onEditIssue })
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
+    await fireEvent.blur(screen.getByRole('textbox', { name: 'Edit title' }))
+    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(onEditIssue).not.toHaveBeenCalled()
+  })
+
+  it('keeps a description closed with Cancel', async () => {
     renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('Typed text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(editor()).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    expect(editor()?.value).toBe('Typed text')
   })
 
   it.each([
@@ -852,22 +1066,32 @@ describe('IssueDetail drafts kept while away', () => {
     expect(editor()?.value).toBe('Saved text and more')
   })
 
-  it('discards text canceled after a save through the refresh', async () => {
-    const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
-    await typeBody('Saved text')
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await settle()
-    await fireEvent.input(screen.getByLabelText('Edit description'), {
-      target: { value: 'Saved text and more' },
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
-    expect(editor()?.value).toBe('Saved text')
-    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await view.rerender({
-      issue: taskA({ body: 'Saved text', content_revision: 2 }),
-      draftResetGeneration: 1,
-    })
-    expect(editor()).toBeNull()
-  })
+  it.each(['before', 'after'])(
+    'keeps text canceled after a save and reopened %s the refresh',
+    async (when) => {
+      const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
+      await typeBody('Saved text')
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await settle()
+      await fireEvent.input(screen.getByLabelText('Edit description'), {
+        target: { value: 'Saved text and more' },
+      })
+      await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      const reopen = () => fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+      if (when === 'before') {
+        await reopen()
+        await settle()
+        expect(editor()?.value).toBe('Saved text and more')
+        expect(screen.queryByText(/while you were editing/)).toBeNull()
+      }
+      await view.rerender({
+        issue: taskA({ body: 'Saved text', content_revision: 2 }),
+        draftResetGeneration: 1,
+      })
+      if (when === 'after') await reopen()
+      await settle()
+      expect(editor()?.value).toBe('Saved text and more')
+      expect(screen.queryByText(/while you were editing/)).toBeNull()
+    },
+  )
 })

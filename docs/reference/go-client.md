@@ -1,7 +1,7 @@
 ---
 title: Go client
 description: Connect Go programs to a Kata daemon with the typed client, CLI-compatible daemon discovery, and an in-process test server.
-last_edited: 2026-12-11
+last_edited: 2026-12-29
 ---
 
 # Go client
@@ -45,6 +45,10 @@ if errors.Is(err, client.ErrDaemonUnavailable) {
 3. The `active_daemon` catalog entry, which can be a remote or a pinned local
    profile.
 4. The running default local daemon.
+
+Only `Discover` also finds a local daemon from before Kata followed links, one
+that an older Kata started with `KATA_HOME` or the database path reached through
+a link. `kata daemon locate` and other `kata` commands don't find it.
 
 The bearer token comes from the selected source, as it does in the CLI.
 The default local daemon uses `KATA_AUTH_TOKEN`, then the current home's
@@ -123,8 +127,7 @@ For a client built from an explicit endpoint, such as `New` or `NewForTarget`,
 ### Connect to a catalog daemon by name
 
 `client.DaemonCatalog` lists the `[[daemon]]` entries in
-`<KATA_HOME>/config.toml` in file order, matching the choices in the TUI daemon
-switcher:
+`<KATA_HOME>/config.toml` in file order:
 
 ```go
 daemons, err := client.DaemonCatalog()
@@ -142,11 +145,12 @@ for _, d := range daemons {
 | `Home` | A pinned local profile's `home`. Empty for other entries. |
 | `InstanceUID` | A pinned local profile's `instance_uid`. Empty for other entries. |
 | `AllowInsecure` | The entry's `allow_insecure` setting. |
-| `TokenSource` | Which selector the entry sets, in precedence order: `token`, `token_file`, `token_env`, or `none` (`client.TokenSourceToken` and so on). |
-| `HasToken` | True when the entry sets `token`, `token_file` or `token_env`. Kata reads no credential files or variables here, so the selected source may still be unavailable. |
+| `Certificate` | The validated PEM trust bundle, or an empty string for system trust. |
+| `TokenSource` | The configured source, one of `token`, `token_file`, `token_env`, `credential_provider` (`client.TokenSourceProvider`), or `none`. |
+| `HasToken` | True when the entry has a credential source. Listing never runs a helper or reads credential files or variables. |
 | `Active` | True for the entry `active_daemon` names. |
 
-Entries carry no token values. If there is no config file, the list is empty;
+Entries carry no token values or helper arguments. If there is no config file, the list is empty;
 if the catalog is invalid, `DaemonCatalog` returns the error the CLI reports.
 See [Daemon config](configuration.md#daemon-config) for the entry fields.
 
@@ -161,7 +165,8 @@ The named entry replaces every other selection source and ignores `Workspace`;
 a blank name counts as no name. `Discover` resolves a named entry with the
 same catalog rules as `--daemon`:
 
-- A remote entry resolves `token` > `token_file` > `token_env`.
+- A remote entry uses its [certificate and credential provider](configuration.md#named-remote-daemons)
+  when configured. Static credentials resolve `token` > `token_file` > `token_env`.
   `KATA_AUTH_TOKEN` overrides the catalog credential without reading its source.
 - A local entry uses the same catalog precedence. Without a selector, it falls
   back to `KATA_AUTH_TOKEN`, then the current home's `[auth].token`.

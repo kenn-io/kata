@@ -44,6 +44,7 @@ type OpenRefutation struct {
 // ClaimVerdict retains per-claim details for validating explicit close citations.
 type ClaimVerdict struct {
 	Eligible               bool
+	HasStaleConfirmation   bool
 	Confirmations          []string
 	OpenRefutations        []string
 	IndependentRefutations []string

@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/exp/teatest/v2"
 	"github.com/mattn/go-runewidth"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // ptrInt64 is the *int64 companion used by Priority fixtures.
@@ -16,9 +17,9 @@ import (
 // the open, closed, and soft-deleted statusChip branches without booting
 // a real daemon. The deleted row keeps statusChip's DeletedAt branch
 // under test even after the Task 4 fixture moved into this file.
-func listFixture() []Issue {
+func listFixture() []tuiclient.Issue {
 	deleted := time.Now().Add(-2 * time.Hour)
-	return []Issue{
+	return []tuiclient.Issue{
 		{
 			UID: "01TEST-aaa1", ShortID: "aaa1", Title: "fix login bug on Safari",
 			Status: "open", Owner: new("claude-4.7"),
@@ -75,7 +76,7 @@ func TestList_Render_Fixture(t *testing.T) {
 func TestList_Render_FitsAt80Cols(t *testing.T) {
 	lm := newListModel()
 	lm.loading = false
-	lm.issues = []Issue{
+	lm.issues = []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "fits at the floor", Status: "open", Priority: new(int64(1))},
 	}
 	out := lm.View(80, 30, viewChrome{})
@@ -94,7 +95,7 @@ func TestList_Render_FitsAt80Cols(t *testing.T) {
 func TestList_Render_PriorityColumn(t *testing.T) {
 	lm := newListModel()
 	lm.loading = false
-	lm.issues = []Issue{
+	lm.issues = []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "with priority", Status: "open", Priority: new(int64(1))},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "without priority", Status: "open"},
 	}

@@ -55,13 +55,9 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 }
 
 func readSecretFile(path string) (string, error) {
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errors.New("file home directory is unavailable")
-		}
-		// Joining would clean .. before the trusted walk sees what precedes it.
-		path = home + path[1:]
+	path, err := expandHome(path)
+	if err != nil {
+		return "", errors.New("file home directory is unavailable")
 	}
 	if !filepath.IsAbs(path) {
 		return "", errors.New("must use an absolute path or ~/ path")

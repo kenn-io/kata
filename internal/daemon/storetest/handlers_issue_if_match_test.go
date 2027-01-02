@@ -14,8 +14,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -124,7 +126,7 @@ func TestConcurrentIssuePriorityIfMatchPostgres(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	srv := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	srv := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = srv.Close() })
 	httpSrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpSrv.Close)
@@ -184,7 +186,7 @@ func runDeleteLinkMissingIfMatchOrderingCheck(t *testing.T, store db.Storage) {
 			require.NoError(t, delErr)
 		},
 	}
-	srv := daemon.NewServer(daemon.ServerConfig{DB: wrapped, StartedAt: time.Now().UTC()})
+	srv := daemon.NewServer(httpd.Config{DB: wrapped, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = srv.Close() })
 	httpSrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpSrv.Close)
@@ -322,7 +324,7 @@ func TestDeleteLinkIfMatchConcurrentMissingLinkOrderingPostgres(t *testing.T) {
 
 	runDeleteLinkMissingIfMatchOrderingCheck(t, store)
 
-	srv := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	srv := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = srv.Close() })
 	httpSrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpSrv.Close)

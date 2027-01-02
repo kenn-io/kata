@@ -3,12 +3,22 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"strings"
 
 	"go.kenn.io/kata/internal/shortid"
 )
+
+// IssueMoveSyncError identifies the sync that would lose its issue mapping.
+type IssueMoveSyncError struct {
+	DisplayName string
+	SourceKey   string
+}
+
+func (e *IssueMoveSyncError) Error() string {
+	return fmt.Sprintf("cannot move issue: it is synced with %s (%s) through its current project; after a move, that sync would lose track of it and could import a second copy", e.DisplayName, e.SourceKey)
+}
 
 // ErrIssueMoveDescendantArchived refuses a subtree whose descendant lives in an
 // archived project. Restore the project or detach the descendant first.
@@ -56,7 +66,7 @@ var ErrIssueMoveTreeChanged = errors.New("issue move tree changed during validat
 // Both backends serialize the entire discovery/validation/write operation. Parent
 // links point from child to parent and may cross project boundaries. A deleted
 // descendant ends its branch, so its own subtree stays with it.
-func IssueMoveTreeInputs(ctx context.Context, tx *sql.Tx, in MoveIssueProjectIn) ([]IssueMoveTreeItem, error) {
+func IssueMoveTreeInputs(ctx context.Context, tx *sql.Tx, in MoveIssueProjectIn, postgres bool) ([]IssueMoveTreeItem, error) {
 	if in.Single {
 		inputs := []IssueMoveTreeItem{{In: in}}
 		if err := validateIssueMoveMembership(in.ExpectedIssueIDs, inputs); err != nil {
@@ -126,7 +136,7 @@ func IssueMoveTreeInputs(ctx context.Context, tx *sql.Tx, in MoveIssueProjectIn)
 	if len(archived) > 0 {
 		return nil, &IssueMoveDescendantError{Descendant: archived[0], Err: ErrIssueMoveDescendantArchived}
 	}
-	if err := validateIssueMoveTreeMappings(ctx, tx, items, in.ToProjectID); err != nil {
+	if err := validateIssueMoveTreeMappings(ctx, tx, items, in.ToProjectID, postgres); err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -153,18 +163,31 @@ func validateIssueMoveMembership(expected []int64, inputs []IssueMoveTreeItem) e
 
 // Validate the complete proposed mapping set before previews or writes. Checking
 // each issue against the unchanged target misses collisions within the subtree.
-func validateIssueMoveTreeMappings(ctx context.Context, tx *sql.Tx, items []IssueMoveTreeItem, targetID int64) error {
-	predicates := []string{"project_id=$1"}
-	args := []any{targetID}
-	for _, item := range items {
-		predicates = append(predicates, fmt.Sprintf("(issue_id=$%d AND project_id=$%d)", len(args)+1, len(args)+2))
-		args = append(args, item.In.IssueID, item.In.FromProjectID)
+func validateIssueMoveTreeMappings(ctx context.Context, tx *sql.Tx, items []IssueMoveTreeItem, targetID int64, postgres bool) error {
+	// Bind the whole tree at once. One condition per issue would exceed SQLite's
+	// expression depth limit on a tree of about 1,000 issues.
+	moving := `SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each($2)`
+	if postgres {
+		moving = `SELECT (value->>0)::bigint, (value->>1)::bigint FROM jsonb_array_elements($2::jsonb)`
 	}
-	//nolint:gosec // Predicates contain generated placeholders; all project and issue IDs are bound parameters.
-	rows, err := tx.QueryContext(ctx, `SELECT source, external_id, object_type FROM import_mappings
- WHERE `+strings.Join(predicates, " OR ")+`
+	pairs := make([][2]int64, len(items))
+	for i, item := range items {
+		pairs[i] = [2]int64{item.In.IssueID, item.In.FromProjectID}
+	}
+	encoded, err := json.Marshal(pairs)
+	if err != nil {
+		return err
+	}
+	//nolint:gosec // The query text is constant per backend; all IDs are bound parameters.
+	rows, err := tx.QueryContext(ctx, `WITH moving(issue_id, project_id) AS (`+moving+`)
+ SELECT source, external_id, object_type FROM (
+  SELECT source, external_id, object_type FROM import_mappings WHERE project_id=$1
+  UNION ALL
+  SELECT m.source, m.external_id, m.object_type FROM moving
+  JOIN import_mappings m ON m.issue_id=moving.issue_id AND m.project_id=moving.project_id
+ ) proposed
  GROUP BY source, external_id, object_type HAVING COUNT(*)>1
- ORDER BY source, object_type, external_id LIMIT 20`, args...)
+ ORDER BY source, object_type, external_id LIMIT 20`, targetID, string(encoded))
 	if err != nil {
 		return fmt.Errorf("check subtree import mapping collisions: %w", err)
 	}

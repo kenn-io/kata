@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 type preparedFederationRebuildProject struct {
@@ -113,11 +114,11 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 		p.moved.Labels = maps.Clone(p.projection.Labels)
 		db.RestrictFoldProjectWhere(&p.projection, projectUID, func(uid string) bool {
 			decision, ok := result.moved[uid]
-			return !ok || (decision.Joined && (decision.Active || decision.Exists) && !isFederationRehome(decision))
+			return !ok || (decision.TargetID == p.id && decision.Joined && (decision.Active || decision.Exists) && !isFederationRehome(decision))
 		})
 		db.RestrictFoldProjectWhere(&p.moved, projectUID, func(uid string) bool {
 			decision, ok := result.moved[uid]
-			return ok && isFederationRehome(decision)
+			return ok && decision.TargetID == p.id && isFederationRehome(decision)
 		})
 		m.projection = p.projection
 		m.cronAffected = true
@@ -200,7 +201,7 @@ func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared prep
 			return errStaleFederationPreparation
 		}
 		for _, p := range prepared.projects {
-			if err := db.LockCronProject(ctx, tx, p.id); err != nil {
+			if err := crondb.LockCronProject(ctx, tx, p.id); err != nil {
 				return err
 			}
 			if err := checkFullPullPreparation(ctx, tx, p.id, p.materialization); err != nil {
@@ -233,7 +234,7 @@ func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared prep
 			}
 		}
 
-		validator := db.NewCronReplayValidator(tx, false)
+		validator := crondb.NewCronReplayValidator(tx, false)
 		bumped := map[int64]struct{}{}
 		for i := range prepared.projects {
 			p := prepared.projects[(i+1)%len(prepared.projects)]

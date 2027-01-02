@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/shortid"
 )
@@ -71,20 +73,25 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, nil)
 			}
 		}
-		if err := db.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
+		if err := crondb.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
 			return err
 		}
-		cronEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
-		if err != nil {
-			return err
-		}
+		// These refusals come before the cron ones, whose advice can start jobs
+		// and would not make the merge possible.
 		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
 			return err
 		}
-		if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
-			return err
+		if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID); err != nil {
+			return mapSQLError(err, nil)
 		}
 		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
+			return err
+		}
+		metadataEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
+		if err != nil {
+			return err
+		}
+		if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
 			return err
 		}
 		if err := lockAndRejectFreshExternalRootClaimsForProjectTx(
@@ -153,19 +160,23 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := recomputeEventContentHashesTx(ctx, tx, movedEventIDs); err != nil {
 			return err
 		}
-		if params.TargetName != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = $1 WHERE id = $2`, *params.TargetName, target.ID); err != nil {
-				return mapSQLError(err, nil)
-			}
-		}
 		if err := deleteProjectRelayMetadataTx(ctx, tx, source.UID); err != nil {
 			return err
 		}
-		if err := db.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
+		if err := feddb.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
 			return err
+		}
+		if err := db.ReplacePrivateIssueHome(ctx, tx, source.UID, target.UID); err != nil {
+			return mapSQLError(err, nil)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, source.ID); err != nil {
 			return mapSQLError(err, nil)
+		}
+		// Rename after the delete, so the target can take the source's name.
+		if params.TargetName != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = $1 WHERE id = $2`, *params.TargetName, target.ID); err != nil {
+				return mapSQLError(err, projectNameConstraint)
+			}
 		}
 		mergedTarget, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, target.ID))
 		if err != nil {
@@ -191,7 +202,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 			Source: source, Target: mergedTarget,
 			IssuesMoved: issuesMoved, AliasesMoved: aliasesMoved,
 			EventsMoved: eventsMoved, PurgeLogsMoved: purgeLogsMoved,
-			ShortIDExtensions: extensions, Event: event, CronEvent: cronEvent,
+			ShortIDExtensions: extensions, Event: event, MetadataEvent: metadataEvent,
 		}
 		return nil
 	})

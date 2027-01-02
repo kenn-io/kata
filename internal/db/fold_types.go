@@ -38,7 +38,7 @@ type FoldProjection struct {
 	IssueMetadata       map[string]jsontext.Value
 	ProjectMetadata     map[string]jsontext.Value
 	Warnings            []string
-	cronBlockedProjects map[string]error
+	CronBlockedProjects map[string]error
 	cronAuthors         map[string]foldCronAuthorCandidate
 	// setLink and clearOlderParents maintain this index of live parent links during a fold; Links retains tombstones.
 	parentsByChild map[string]map[string]struct{}
@@ -82,6 +82,11 @@ type FoldIssue struct {
 	// restatements. Newly accepted intent must outrank the previous projection's
 	// writer; an older delayed event cannot manufacture a pending pointer.
 	StatusClock FoldClock `json:"-"`
+	// baselineCloseUID carries the close attribution mode for restoreImportedCloses:
+	// "" matches imported closes by closed_at (legacy/adoption snapshots),
+	// BaselineNoEffectiveClose ("none") suppresses imported-close matching,
+	// and any other non-empty value pins that exact close UID, live or imported.
+	baselineCloseUID string `json:"-"`
 }
 
 // FoldComment is the replayed comment state keyed by stable comment UID.

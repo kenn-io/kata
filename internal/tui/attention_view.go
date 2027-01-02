@@ -8,11 +8,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
 type attentionState struct {
-	rows                        []attentionRequest
+	rows                        []tuiclient.AttentionRequest
 	cursor                      int
 	messageScroll               int
 	selectedUID, recipient      string
@@ -37,12 +38,12 @@ type attentionReturnContext struct {
 
 type attentionLoadedMsg struct {
 	connGen, gen uint64
-	rows         []attentionRequest
+	rows         []tuiclient.AttentionRequest
 	skipped      int
 	err          error
 }
 
-func resolveAttentionRecipient(env string, auth AuthInfo, actor string) (string, error) {
+func resolveAttentionRecipient(env string, auth tuiclient.AuthInfo, actor string) (string, error) {
 	raw := env
 	if strings.TrimSpace(raw) == "" {
 		raw = auth.Actor
@@ -286,7 +287,7 @@ func (m Model) routeAttentionViewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.attention.messageScroll = 0
 	}
 	if len(m.attention.rows) > 0 {
-		m.attention.selectedUID = m.attention.rows[m.attention.cursor].issue.UID
+		m.attention.selectedUID = m.attention.rows[m.attention.cursor].Issue.UID
 	}
 	return m, nil
 }
@@ -302,7 +303,7 @@ func (m Model) fetchAttentionRequests(gen uint64) tea.Cmd {
 		if !ok || api == nil {
 			return attentionLoadedMsg{connGen: connGen, gen: gen, err: errors.New("attention client unavailable")}
 		}
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		rows, skipped, err := api.ListAttentionRequests(ctx, pid, recipient)
 		return attentionLoadedMsg{connGen: connGen, gen: gen, rows: rows, skipped: skipped, err: err}
@@ -325,15 +326,15 @@ func (m Model) handleAttentionLoaded(msg attentionLoadedMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func (a *attentionState) setRows(rows []attentionRequest) {
-	var previous attentionRequest
+func (a *attentionState) setRows(rows []tuiclient.AttentionRequest) {
+	var previous tuiclient.AttentionRequest
 	if len(a.rows) > 0 {
 		previous = a.rows[a.cursor]
 	}
 	a.rows = rows
 	a.cursor = min(a.cursor, max(len(rows)-1, 0))
 	for i, row := range rows {
-		if row.issue.UID == a.selectedUID {
+		if row.Issue.UID == a.selectedUID {
 			a.cursor = i
 			break
 		}
@@ -341,8 +342,8 @@ func (a *attentionState) setRows(rows []attentionRequest) {
 	a.selectedUID = ""
 	if len(rows) > 0 {
 		selected := rows[a.cursor]
-		a.selectedUID = selected.issue.UID
-		if selected.issue.UID != previous.issue.UID || selected.message != previous.message || string(selected.raw) != string(previous.raw) {
+		a.selectedUID = selected.Issue.UID
+		if selected.Issue.UID != previous.Issue.UID || selected.Message != previous.Message || string(selected.Raw) != string(previous.Raw) {
 			a.messageScroll = 0
 		}
 	} else {
@@ -356,11 +357,11 @@ func (m Model) openAttentionIssue() (Model, tea.Cmd) {
 	}
 	row := m.attention.rows[m.attention.cursor]
 	m.attention.returnToAttention = true
-	m = m.seedOpenDetail(row.issue)
+	m = m.seedOpenDetail(row.Issue)
 	// An empty browsing scope (the Projects screen) also means all projects
 	// for Attention, even though the hidden list has no project selected.
 	if m.attention.allProjects {
-		m.detail.scopePID = row.issue.ProjectID
+		m.detail.scopePID = row.Issue.ProjectID
 		m.detail.allProjects = true
 	}
 	return m, m.fetchOpenDetail()
@@ -394,12 +395,12 @@ func (m Model) clearAttentionRequest() (Model, tea.Cmd) {
 	connGen, clearGen, actor := m.connGen, m.attention.clearGen, m.list.actor
 	return m, func() tea.Msg {
 		if !ok || api == nil {
-			return attentionClearedMsg{connGen: connGen, clearGen: clearGen, uid: row.issue.UID, err: &mutationPreflightError{errors.New("attention client unavailable")}}
+			return attentionClearedMsg{connGen: connGen, clearGen: clearGen, uid: row.Issue.UID, err: tuiclient.NewMutationPreflightError(errors.New("attention client unavailable"))}
 		}
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
-		err := api.ClearAttentionRequest(ctx, row.issue.ProjectID, row.issue.UID, row.key, row.raw, actor)
-		return attentionClearedMsg{connGen: connGen, clearGen: clearGen, uid: row.issue.UID, err: err}
+		err := api.ClearAttentionRequest(ctx, row.Issue.ProjectID, row.Issue.UID, row.Key, row.Raw, actor)
+		return attentionClearedMsg{connGen: connGen, clearGen: clearGen, uid: row.Issue.UID, err: err}
 	}
 }
 func (m Model) handleAttentionCleared(msg attentionClearedMsg) (Model, tea.Cmd) {
@@ -413,8 +414,8 @@ func (m Model) handleAttentionCleared(msg attentionClearedMsg) (Model, tea.Cmd) 
 		}
 		return m, nil
 	}
-	var apiErr *APIError
-	var preflight *mutationPreflightError
+	var apiErr *tuiclient.APIError
+	var preflight *tuiclient.MutationPreflightError
 	isAPI := errors.As(msg.err, &apiErr)
 	conflict := isAPI && apiErr != nil && apiErr.Status == 409 && apiErr.Code == "metadata_guard_failed"
 	text := sanitizeForLine(msg.err.Error())

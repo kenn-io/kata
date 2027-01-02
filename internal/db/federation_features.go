@@ -48,8 +48,18 @@ const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
 // CommentDisplayEventFeature protects retained comment contributors.
 const CommentDisplayEventFeature = "comment_display_v1"
 
+// AdoptionMappingsFeature lets a hub accept sync identities during adoption.
+const AdoptionMappingsFeature = "adoption_mappings_v1"
+
+// AdoptionClosesEventFeature identifies hubs that restore historical closes during adoption.
+const AdoptionClosesEventFeature = "adoption_closes_v1"
+
+// BaselineClosesEventFeature identifies spokes that unwrap issue.close_history
+// events carried in a hub baseline.
+const BaselineClosesEventFeature = "baseline_closes_v1"
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature + "," + AdoptionMappingsFeature + "," + AdoptionClosesEventFeature + "," + BaselineClosesEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -78,12 +88,16 @@ func MergeEventFeatures(values ...string) string {
 // features, including reserved workflow formats. Required formats need not be
 // supported.
 func PayloadRequiredFeatures(kind, payload string) (string, error) {
+	if kind == "issue.close_history" {
+		features, err := PayloadRequiredFeatures("issue.closed", payload)
+		return MergeEventFeatures(AdoptionClosesEventFeature, features), err
+	}
 	argv, argvErr := payloadHasArgvWorkflow(kind, payload)
-	native, nativeErr := payloadHasNativeRecurringState(kind, payload)
+	native, nativeErr := PayloadHasNativeRecurringState(kind, payload)
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
 	skipped, skippedErr := payloadCronRunSkippedFeature(kind, payload)
-	sessions, sessionsErr := runSessionFeature(kind, payload)
+	sessions, sessionsErr := RunSessionFeature(kind, payload)
 	summary, summaryErr := payloadCronRunSummaryFeature(kind, payload)
 	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr, sessionsErr, summaryErr); err != nil {
 		return "", err
@@ -125,7 +139,9 @@ func commentDisplayFeature(kind, payload string) string {
 	return ""
 }
 
-func runSessionFeature(kind, payload string) (string, error) {
+// RunSessionFeature returns the feature that a peer needs to read the sessions in
+// a run event, or "" when it needs none.
+func RunSessionFeature(kind, payload string) (string, error) {
 	if !strings.HasPrefix(kind, "cron.run.") {
 		return "", nil
 	}
@@ -223,9 +239,9 @@ func payloadZonedDateFeature(kind, payload string) (string, error) {
 	return "", nil
 }
 
-// payloadHasNativeRecurringState identifies hub-owned state independently of
+// PayloadHasNativeRecurringState identifies hub-owned state independently of
 // the wire capability shared with portable cron.
-func payloadHasNativeRecurringState(kind, payload string) (bool, error) {
+func PayloadHasNativeRecurringState(kind, payload string) (bool, error) {
 	issueState := kind == "projection.issue" || strings.HasPrefix(kind, "issue.")
 	jobDefinition := kind == "projection.job" || strings.HasPrefix(kind, "cron.job.")
 	// Delivery state lives only in issue metadata and native job definitions;
@@ -258,7 +274,7 @@ func nativeIssueMetadata(body map[string]jsontext.Value) (bool, error) {
 				return false, err
 			}
 			for key := range keys {
-				if recurringMetadataKey(key) {
+				if RecurringMetadataKey(key) {
 					return true, nil
 				}
 			}
@@ -411,9 +427,9 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 
 const nativeCronJobsQuery = `SELECT 'projection.job',j.definition_json FROM cron_jobs j JOIN projects p ON p.id=j.project_id WHERE p.uid=$1 AND ((j.definition_json LIKE '%"notify"%' AND j.definition_json LIKE '%"per-run"%') OR j.definition_json LIKE '%\u%' ESCAPE '!')`
 
-// projectHasNativeStateForAdoption also checks current issue metadata, because
+// ProjectHasNativeStateForAdoption also checks current issue metadata, because
 // adoption replaces local event history before establishing the spoke.
-func projectHasNativeStateForAdoption(ctx context.Context, q interface {
+func ProjectHasNativeStateForAdoption(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, projectUID string) (bool, error) {
 	native, err := nativeProjectionRequired(ctx, q, nativeCronJobsQuery, projectUID)
@@ -445,7 +461,7 @@ func nativeProjectionRequired(ctx context.Context, q interface {
 		} else {
 			payload = `{"metadata":` + payload + `}`
 		}
-		native, err := payloadHasNativeRecurringState(kind, payload)
+		native, err := PayloadHasNativeRecurringState(kind, payload)
 		if err != nil {
 			return false, err
 		}
@@ -490,7 +506,12 @@ func QuietFederationPoll(ctx context.Context, q interface {
 	if in.Metadata || in.IssueUID != "" {
 		return out, false, nil
 	}
-	movedFrom, candidates := federationCandidates(postgres)
+	includeBaselineCloses := RequireEventFeatures(in.Features, BaselineClosesEventFeature) == nil
+	excluded := `e.type<>'sync.reset_required'`
+	if !includeBaselineCloses {
+		excluded = `e.type NOT IN ('sync.reset_required','issue.close_history')`
+	}
+	movedFrom, candidates := federationCandidates(postgres, includeBaselineCloses)
 	candidates = strings.ReplaceAll(candidates, "$3", `(SELECT uid FROM projects WHERE id=$1)`)
 	query := `WITH bounds AS (SELECT COALESCE(MAX(id),0) AS newest FROM events)
  SELECT p.uid, bounds.newest, CASE WHEN bounds.newest<$2 THEN (` + UIEventCursorSQL + `) ELSE bounds.newest END,
@@ -500,7 +521,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
  EXISTS(SELECT 1 FROM meta WHERE key=$3 || p.uid AND CASE WHEN key=$3 || p.uid THEN CAST(value AS BIGINT) END>$2),
  CASE WHEN bounds.newest<=$2 THEN false
  WHEN (SELECT COUNT(*) FROM (SELECT 1 FROM issues WHERE project_id=$1 LIMIT (SELECT newest-$2+1 FROM bounds)) owned) >= bounds.newest-$2
- THEN EXISTS(SELECT 1 FROM events e WHERE e.id>$2 AND e.id<=bounds.newest AND e.type<>'sync.reset_required' AND
+ THEN EXISTS(SELECT 1 FROM events e WHERE e.id>$2 AND e.id<=bounds.newest AND ` + excluded + ` AND
  (e.project_id=$1 OR (SELECT i.project_id FROM issues i WHERE i.uid=e.issue_uid)=$1 OR (e.type='issue.moved' AND ` + movedFrom + `=p.uid)))
  ELSE EXISTS(SELECT 1 FROM (` + candidates + `) candidates WHERE id IS NOT NULL) END
  FROM projects p CROSS JOIN bounds WHERE p.id=$1 AND p.deleted_at IS NULL`
@@ -577,7 +598,11 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 				return out, err
 			}
 		}
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),$2) FROM events WHERE project_id=$1 AND id >= $2 AND type IN (`+FederationSnapshotEventTypesSQL()+`)`, project.ID, binding.ReplayHorizonEventID).Scan(&out.BaselineThroughEventID)
+		baselineTypes := FederationSnapshotEventTypesSQL()
+		if RequireEventFeatures(in.Features, BaselineClosesEventFeature) != nil {
+			baselineTypes = federationSnapshotEventTypesWithoutClosesSQL()
+		}
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),$2) FROM events WHERE project_id=$1 AND id >= $2 AND type IN (`+baselineTypes+`)`, project.ID, binding.ReplayHorizonEventID).Scan(&out.BaselineThroughEventID)
 		return out, err
 	}
 	// A retained issue's explicit history is independent of purge gaps for
@@ -618,14 +643,15 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 
 // WithRelayPeerEventFeatures carries the requesting peer's advertised formats.
 func WithRelayPeerEventFeatures(ctx context.Context, features string) context.Context {
-	return context.WithValue(ctx, relayPeerEventFeaturesKey{}, features)
+	return context.WithValue(ctx, RelayPeerEventFeaturesKey{}, features)
 }
 
-type relayPeerEventFeaturesKey struct{}
+// RelayPeerEventFeaturesKey is the context key of WithRelayPeerEventFeatures.
+type RelayPeerEventFeaturesKey struct{}
 
 // RelayPeerEventFeatures returns the requesting peer's advertised formats.
 func RelayPeerEventFeatures(ctx context.Context) string {
-	features, _ := ctx.Value(relayPeerEventFeaturesKey{}).(string)
+	features, _ := ctx.Value(RelayPeerEventFeaturesKey{}).(string)
 	return features
 }
 
@@ -732,7 +758,7 @@ func RefusedCurrentRunSessionEvents(
 		if event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot" {
 			continue
 		}
-		parsed, err := parseCronRunObservation(FoldEvent{
+		parsed, err := ParseCronRunObservation(FoldEvent{
 			UID:               event.EventUID,
 			ProjectUID:        event.ProjectUID,
 			OriginInstanceUID: event.OriginInstanceUID,
@@ -755,14 +781,14 @@ func RefusedCurrentRunSessionEvents(
 	for runUID := range uidSet {
 		var summary string
 		var updatedAt time.Time
-		err := tx.QueryRowContext(ctx, `SELECT summary_json, updated_at FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, runUID).Scan(&summary, cronTime{&updatedAt})
+		err := tx.QueryRowContext(ctx, `SELECT summary_json, updated_at FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, runUID).Scan(&summary, CronTime{&updatedAt})
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		required, err := runSessionFeature("cron.run.observed", `{"summary":`+summary+`}`)
+		required, err := RunSessionFeature("cron.run.observed", `{"summary":`+summary+`}`)
 		if err != nil {
 			return nil, err
 		}
@@ -801,12 +827,12 @@ func RefusedCurrentRunSessionEvents(
 				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 			}
 			stored.ProjectUID = body.ProjectUID
-			parsed, err := parseCronRunObservation(stored)
+			parsed, err := ParseCronRunObservation(stored)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 			}
 			clock := runObservationClock(parsed)
-			if current, exists := winning[parsed.UID]; !exists || compareClock(clock, current) > 0 {
+			if current, exists := winning[parsed.UID]; !exists || CompareClock(clock, current) > 0 {
 				winning[parsed.UID] = clock
 			}
 		}
@@ -837,7 +863,7 @@ func RefusedCurrentRunSessionEvents(
 		if !protected {
 			continue
 		}
-		if compareClock(runObservationClock(c.observed), currentClock) <= 0 {
+		if CompareClock(runObservationClock(c.observed), currentClock) <= 0 {
 			continue
 		}
 		if !allowPartial {

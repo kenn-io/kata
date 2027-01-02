@@ -2,20 +2,33 @@
   // The completion form shared by the issue detail and the board. Closing
   // asserts the work is complete, so every close carries a reason, plus the
   // note and evidence that reason needs.
-  import { Button, Card, RadioGroup } from '@kenn-io/kit-ui'
+  import { Button, Card, isComposingKey, RadioGroup } from '@kenn-io/kit-ui'
+  import { untrack } from 'svelte'
+  import type { UIIssueReference } from '../lib/api/generated'
+  import type { NoteDraft, TaskDrafts } from '../lib/kata/taskDrafts'
   import type { KataTaskCloseRequest } from '../lib/kata/types'
   import Modal from './Modal.svelte'
+  import TargetIssuePicker from './TargetIssuePicker.svelte'
 
   interface Props {
     open: boolean
+    /** Keeps the form for this task until its close is sent. */
+    drafts?: TaskDrafts | undefined
+    taskUid?: string | undefined
     title: string
     qualifiedId: string
+    projectUid: string
+    searchReferences?:
+      | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+      | undefined
     /** Open tasks this one blocks, which lose the blocker when it closes. */
     blockedPreview?: number | undefined
     /** Why the daemon refused the last attempt, shown in the form over the page. */
     error?: string | undefined
     /** Completing cannot succeed as things stand; the draft stays for reference. */
     disabled?: boolean | undefined
+    /** Closed under the open form: the note would be saved nowhere, so keep it to copy. */
+    alreadyClosed?: boolean | undefined
     /** Done needs no note or evidence, as in the owner's local session. */
     evidenceOptional?: boolean | undefined
     onComplete: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
@@ -24,11 +37,16 @@
 
   let {
     open,
+    drafts = undefined,
+    taskUid = '',
     title,
     qualifiedId,
+    projectUid,
+    searchReferences = async () => [],
     blockedPreview = 0,
     error = undefined,
     disabled = false,
+    alreadyClosed = false,
     evidenceOptional = false,
     onComplete,
     onCancel,
@@ -80,15 +98,16 @@
     return `${count} open ${count === 1 ? 'task' : 'tasks'}`
   }
 
-  // Each opening starts a fresh form with the note focused.
+  // Each opening starts with the note focused, and a fresh form unless one was kept.
   let wasOpen = false
   $effect(() => {
     if (open && !wasOpen) {
-      completeReason = 'done'
-      completeMessage = ''
-      evidenceType = 'test'
-      evidenceValue = ''
-      targetIssue = ''
+      const kept = untrack(() => drafts?.form('note', taskUid))
+      completeReason = (kept?.reason ?? 'done') as CloseReason
+      completeMessage = kept?.text ?? ''
+      evidenceType = (kept?.evidenceType ?? 'test') as DoneEvidence
+      evidenceValue = kept?.evidenceValue ?? ''
+      targetIssue = kept?.targetIssue ?? ''
       pending = false
       queueMicrotask(() => {
         completeMessageInput?.focus()
@@ -97,17 +116,39 @@
     wasOpen = open
   })
 
+  function typedForm(): NoteDraft | undefined {
+    if (!completeMessage && !evidenceValue && !targetIssue) return undefined
+    return {
+      text: completeMessage,
+      reason: completeReason,
+      evidenceType,
+      evidenceValue,
+      targetIssue,
+    }
+  }
+
+  $effect(() => {
+    if (!open) return
+    const form = typedForm()
+    untrack(() => drafts?.keepForm('note', taskUid, form))
+  })
+
   function closeCompleteDialog(): void {
     if (pending) return
+    const form = typedForm()
+    drafts?.keepForm('note', taskUid, form && { ...form, dismissed: true })
     onCancel()
   }
 
   async function completeIssue(): Promise<void> {
     // Cmd/Ctrl+Enter reaches here without the button, so honour disabled too.
-    if (pending || disabled || !canComplete()) return
+    if (pending || disabled || alreadyClosed || !canComplete()) return
     pending = true
+    const uid = taskUid
+    const sent = completeMessage
     try {
-      await onComplete(closeRequest())
+      // This form may be gone by now; a sent note must not return as unsent.
+      if (await onComplete(closeRequest())) drafts?.saved('note', uid, sent)
     } finally {
       pending = false
     }
@@ -133,10 +174,7 @@
     if (completeReason === 'done' && evidenceValue.trim().length === 0) {
       return 'Add the evidence value for the selected type.'
     }
-    if (
-      (completeReason === 'duplicate' || completeReason === 'superseded') &&
-      targetIssue.trim().length === 0
-    ) {
+    if ((completeReason === 'duplicate' || completeReason === 'superseded') && targetIssue === '') {
       return 'Add the target issue.'
     }
     if (completeReason === 'wontfix') {
@@ -154,7 +192,12 @@
     return missingReason() === undefined
   }
 
-  const missing = $derived(pending || disabled ? undefined : missingReason())
+  const missing = $derived(pending || disabled || alreadyClosed ? undefined : missingReason())
+  const shownError = $derived(
+    alreadyClosed
+      ? 'This task was already completed. Copy your note before closing this form.'
+      : error,
+  )
 
   function closeRequest(): KataTaskCloseRequest {
     const message = completeMessage.trim()
@@ -165,7 +208,7 @@
         evidence: [
           {
             type: completeReason === 'duplicate' ? 'duplicate-of' : 'superseded-by',
-            issue_ref: targetIssue.trim(),
+            issue_ref: targetIssue,
           },
         ],
       }
@@ -195,6 +238,9 @@
   }
 
   function handleCompleteKeydown(event: KeyboardEvent): void {
+    // The target picker takes its own Enter, and an input method owns it
+    // while composing.
+    if (event.defaultPrevented || isComposingKey(event)) return
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
       void completeIssue()
@@ -245,17 +291,22 @@
           />
         </label>
       </div>
-    {:else if completeReason === 'duplicate' || completeReason === 'superseded'}
-      <label class="complete-field">
-        <span>Target issue</span>
-        <input
-          aria-label="Target issue"
-          bind:value={targetIssue}
-          placeholder="example-project#d4ex"
-          disabled={pending}
-        />
-      </label>
     {/if}
+
+    <!-- Hidden rather than removed, so the picker keeps the chosen task's title. -->
+    <div
+      class="complete-field"
+      hidden={completeReason !== 'duplicate' && completeReason !== 'superseded'}
+    >
+      <span>Target issue</span>
+      <TargetIssuePicker
+        {qualifiedId}
+        {projectUid}
+        {searchReferences}
+        bind:value={targetIssue}
+        disabled={pending}
+      />
+    </div>
 
     <label class="complete-message">
       <span>Completion note <small>({messageHint()}, markdown)</small></span>
@@ -267,8 +318,8 @@
         disabled={pending}
       ></textarea>
     </label>
-    {#if error}
-      <p class="complete-error" role="alert">{error}</p>
+    {#if shownError}
+      <p class="complete-error" role="alert">{shownError}</p>
     {/if}
     <Card level="inset" padding="sm">
       <div>Comments and links stay.</div>
@@ -294,7 +345,7 @@
       }}
       focusableWhenDisabled={missing !== undefined}
       ariaDescribedby={missing ? missingID : undefined}
-      disabled={pending || disabled || !canComplete()}
+      disabled={pending || disabled || alreadyClosed || !canComplete()}
     />
   {/snippet}
 </Modal>
@@ -360,6 +411,10 @@
     gap: 2px;
   }
 
+  .complete-field[hidden] {
+    display: none;
+  }
+
   .complete-message textarea {
     width: 100%;
     resize: vertical;
@@ -380,8 +435,7 @@
   }
 
   .complete-evidence select,
-  .complete-evidence input,
-  .complete-field input {
+  .complete-evidence input {
     min-width: 0;
     height: 34px;
     border: 1px solid var(--border-default);

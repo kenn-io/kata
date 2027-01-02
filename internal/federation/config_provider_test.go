@@ -14,8 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -44,7 +45,7 @@ func TestRemovedProviderCleanupSurvivesPurgedProjectAndDatabaseRetry(t *testing.
 	require.NoError(t, err)
 	project, err := store.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	_, err = daemon.AuthorizeFederationProvider(t.Context(), store, credentials,
+	_, err = replica.AuthorizeFederationProvider(t.Context(), store, credentials,
 		config.CatalogDaemonConfig{Name: "team-hub", URL: "https://hub.example/tasks"},
 		config.FederationProjectConfig{Hub: "team-hub", SpokeProject: project.Name, HubProject: "hub-project", Intent: "collaborate", CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"}})
 	require.NoError(t, err)
@@ -59,9 +60,8 @@ func TestRemovedProviderCleanupSurvivesPurgedProjectAndDatabaseRetry(t *testing.
 	r := federation.NewReconciler(federation.ReconcilerConfig{Store: &unavailableProviderProjectStore{Storage: store}, Credentials: credentials, Clock: clock, Wake: cancel})
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
-	require.Eventually(t, func() bool { return r.Health().LastErrorCategory != "" }, 3*time.Second, 10*time.Millisecond)
-	assert.Equal(t, "local_storage", r.Health().LastErrorCategory)
 	waitForTimerCount(t, clock, 1)
+	assert.Equal(t, "local_storage", r.Health().LastErrorCategory)
 	clock.Advance(time.Second)
 	select {
 	case err := <-done:
@@ -159,9 +159,21 @@ func TestReconcileProviderProcess(_ *testing.T) {
 
 func waitForTimerCount(t *testing.T, clock *manualClock, count int) {
 	t.Helper()
-	require.Eventually(t, func() bool {
-		return len(clock.snapshotDurations()) == count
-	}, time.Second, time.Millisecond)
+	// The provider subprocess must finish before the retry is scheduled.
+	expired := false
+	timeout := time.AfterFunc(2*federationprovider.AttemptTimeout, func() {
+		clock.mu.Lock()
+		defer clock.mu.Unlock()
+		expired = true
+		clock.scheduled.Broadcast()
+	})
+	defer timeout.Stop()
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	for len(clock.durations) < count && !expired {
+		clock.scheduled.Wait()
+	}
+	require.Len(t, clock.durations, count)
 }
 
 func TestRemovedProviderCleanupDoesNotFollowReusedName(t *testing.T) {
@@ -188,7 +200,7 @@ func TestRemovedProviderCleanupDoesNotFollowReusedName(t *testing.T) {
 			}
 			original, err := store.CreateProject(t.Context(), mapping.SpokeProject)
 			require.NoError(t, err)
-			saved, err := daemon.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
+			saved, err := replica.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
 			require.NoError(t, err)
 			if tc.rekeyed {
 				require.NoError(t, credentials.RekeyFederationCredential(t.Context(), config.FederationCredentialRekey{
@@ -217,8 +229,8 @@ func TestRemovedProviderCleanupDoesNotFollowReusedName(t *testing.T) {
 				require.ErrorIs(t, err, context.Canceled)
 			case <-time.After(2 * federationprovider.AttemptTimeout):
 				cancel()
-				<-done
-				require.FailNow(t, "renamed project's request was not cleaned up", "health: %+v", r.Health())
+				err := <-done
+				require.FailNow(t, "renamed project's request was not cleaned up", "run: %v, health: %+v", err, r.Health())
 			}
 			_, found, err := credentials.FederationCredential(t.Context(), saved.ProjectUID)
 			require.NoError(t, err)
@@ -228,7 +240,7 @@ func TestRemovedProviderCleanupDoesNotFollowReusedName(t *testing.T) {
 			retained, found, err := credentials.FederationCredential(t.Context(), replacement.UID)
 			require.NoError(t, err)
 			require.True(t, found, "the new project's pending request must survive cleanup")
-			next, err := daemon.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
+			next, err := replica.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
 			require.NoError(t, err, "cleanup must not block the project that reused the name")
 			assert.Equal(t, retained.Provider.RequestID, next.Credential.Provider.RequestID)
 			assert.Equal(t, replacement.UID, next.Credential.Provider.LocalProjectUID)
@@ -256,7 +268,7 @@ func TestReconcilerRemovesProviderMappingAndRetriesExactCleanup(t *testing.T) {
 	}
 	project, err := store.CreateProject(t.Context(), mapping.SpokeProject)
 	require.NoError(t, err)
-	saved, err := daemon.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
+	saved, err := replica.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: catalog.URL,
@@ -479,7 +491,7 @@ func TestProviderInputErrorIsVisibleAndRetainsExactRequest(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	t.Setenv("KATA_TEST_PROVIDER_DECISION", "approval_required")
-	retried, err := daemon.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
+	retried, err := replica.AuthorizeFederationProvider(t.Context(), store, credentials, catalog, mapping)
 	require.NoError(t, err)
 	assert.Equal(t, saved.Credential.Provider.RequestID, retried.Credential.Provider.RequestID)
 	assert.True(t, saved.Credential.Token == retried.Credential.Token)
@@ -570,10 +582,8 @@ func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
 				cancel()
 				require.ErrorIs(t, <-done, context.Canceled)
 			}()
-			// Real provider processes use their own attempt budget; only retry time is fake.
-			const providerWait = 2 * federationprovider.AttemptTimeout
-			require.Eventually(t, func() bool { return r.Health().LastErrorCategory == status }, providerWait, 10*time.Millisecond)
 			waitForTimerCount(t, clock, 1)
+			assert.Equal(t, status, r.Health().LastErrorCategory)
 			assert.Equal(t, 1, r.Health().Pending)
 			assert.Zero(t, r.Health().Conflicted)
 			projectStatus, ok := r.ProjectStatus("spoke-project")
@@ -586,6 +596,8 @@ func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
 			require.True(t, found)
 			t.Setenv("KATA_TEST_PROVIDER_DECISION", "conflict")
 			clock.Advance(time.Second)
+			// Real provider processes use their own attempt budget; only retry time is fake.
+			const providerWait = 2 * federationprovider.AttemptTimeout
 			//nolint:kennlint // sleeptest: Real subprocess provider execution cannot run inside synctest.
 			require.Eventually(t, func() bool { return r.Health().LastErrorCategory == "conflict" }, providerWait, 10*time.Millisecond)
 			retried, found, err := credentials.FindManagedFederationCredential(t.Context(), "spoke-project")

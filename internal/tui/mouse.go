@@ -90,6 +90,9 @@ func (m Model) mouseWheelAt(delta, x int) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.view == viewFederation {
+		if m.federation.mode == federationModeResult {
+			return m.scrollFederationBody(delta), nil
+		}
 		m.moveFederationCursor(delta)
 		return m, nil
 	}
@@ -118,12 +121,20 @@ func (m Model) mouseDetailWheel(delta int) Model {
 	return m
 }
 
+func (lm listModel) mouseSelect(idx int) listModel {
+	if lm.cursor != idx {
+		lm = lm.cancelPriorityPrompt()
+		lm.cursor = idx
+	}
+	return lm
+}
+
 func (m Model) mouseListWheel(delta int) (Model, tea.Cmd) {
 	if delta < 0 && m.list.cursor > 0 {
-		m.list.cursor--
+		m.list = m.list.mouseSelect(m.list.cursor - 1)
 	}
 	if delta > 0 && m.list.cursor < len(m.list.visibleRows())-1 {
-		m.list.cursor++
+		m.list = m.list.mouseSelect(m.list.cursor + 1)
 	}
 	m = m.applyListViewportCache()
 	m.list = m.list.ensureCursorVisible(len(m.list.visibleRows()))
@@ -183,7 +194,7 @@ func (m Model) mouseListClick(row int) (Model, tea.Cmd) {
 	if idx < start || idx >= end || idx >= len(rows) {
 		return m, nil
 	}
-	m.list.cursor = idx
+	m.list = m.list.mouseSelect(idx)
 	m.list = m.list.syncSelection(rows)
 	if m.layout == splitlayout.Split {
 		return m.scheduleDetailFollow()

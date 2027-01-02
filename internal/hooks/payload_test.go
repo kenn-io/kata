@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -30,7 +29,7 @@ func sampleEvent(t string) db.Event {
 	}
 }
 
-func okIssue(_ context.Context, _ int64) (IssueSnapshot, error) {
+func okIssue(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 	return IssueSnapshot{
 		UID:     "01HZNQ7VFPK1XGD8R5MABCD4EX",
 		ShortID: "abc4", Title: "fix login crash on Safari", Status: "open",
@@ -53,7 +52,6 @@ func okAlias(_ context.Context, _ db.Event) (AliasSnapshot, bool, error) {
 // buildOpts captures the resolver/logger inputs to buildStdinJSON; tests
 // override only the fields they care about via withXxx options.
 type buildOpts struct {
-	rp  projectResolver
 	ri  issueResolver
 	rc  commentResolver
 	ra  aliasResolver
@@ -62,7 +60,6 @@ type buildOpts struct {
 
 type buildOption func(*buildOpts)
 
-func withProject(r projectResolver) buildOption { return func(o *buildOpts) { o.rp = r } }
 func withIssue(r issueResolver) buildOption     { return func(o *buildOpts) { o.ri = r } }
 func withComment(r commentResolver) buildOption { return func(o *buildOpts) { o.rc = r } }
 func withAlias(r aliasResolver) buildOption     { return func(o *buildOpts) { o.ra = r } }
@@ -73,11 +70,11 @@ func withLog(l logfn) buildOption               { return func(o *buildOpts) { o.
 // truncated flag.
 func runBuild(t *testing.T, evt db.Event, opts ...buildOption) ([]byte, map[string]any, bool) {
 	t.Helper()
-	o := buildOpts{rp: okProject, ri: okIssue, rc: okComment, ra: okAlias, log: nopLog()}
+	o := buildOpts{ri: okIssue, rc: okComment, ra: okAlias, log: nopLog()}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	out, truncated := buildStdinJSON(t.Context(), evt, o.rp, o.ri, o.rc, o.ra, o.log)
+	out, truncated := buildStdinJSON(t.Context(), evt, o.ri, o.rc, o.ra, o.log)
 	var got map[string]any
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -97,7 +94,7 @@ func TestBuildStdin_HappyPath(t *testing.T) {
 		t.Fatalf("type: %v", got["type"])
 	}
 	proj := got["project"].(map[string]any)
-	if proj["name"] != "kata" {
+	if proj["name"] != "github.com/wesm/kata" {
 		t.Fatalf("project.name: %v", proj["name"])
 	}
 	issue := got["issue"].(map[string]any)
@@ -142,6 +139,16 @@ func TestBuildStdin_AliasMissing_OmitsBlock(t *testing.T) {
 	}
 }
 
+func TestBuildStdin_SyncedEventWithoutLocalID_KeepsIssueBlock(t *testing.T) {
+	evt := sampleEvent("issue.closed")
+	evt.IssueID = nil
+	_, got, _ := runBuild(t, evt)
+	issue, ok := got["issue"].(map[string]any)
+	if !ok || issue["uid"] != *evt.IssueUID {
+		t.Fatalf("issue = %v, want the issue of an event that carries only its UID", got["issue"])
+	}
+}
+
 func TestBuildStdin_AliasError_OmitsBlockLogs(t *testing.T) {
 	errAlias := func(_ context.Context, _ db.Event) (AliasSnapshot, bool, error) {
 		return AliasSnapshot{}, false, errors.New("boom")
@@ -158,24 +165,12 @@ func TestBuildStdin_AliasError_OmitsBlockLogs(t *testing.T) {
 }
 
 func TestBuildStdin_IssueResolverError_OmitsIssueBlock(t *testing.T) {
-	bad := func(_ context.Context, _ int64) (IssueSnapshot, error) { return IssueSnapshot{}, errors.New("db down") }
+	bad := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
+		return IssueSnapshot{}, errors.New("db down")
+	}
 	_, got, _ := runBuild(t, sampleEvent("issue.created"), withIssue(bad))
 	if _, ok := got["issue"]; ok {
 		t.Fatal("issue block should be omitted when IssueResolver errors")
-	}
-}
-
-func TestBuildStdin_ProjectResolverError_KeepsIDAndName(t *testing.T) {
-	bad := func(_ context.Context, _ int64) (ProjectSnapshot, error) {
-		return ProjectSnapshot{}, errors.New("db down")
-	}
-	_, got, _ := runBuild(t, sampleEvent("issue.created"), withProject(bad))
-	proj := got["project"].(map[string]any)
-	if proj["id"].(float64) != 3 {
-		t.Fatalf("project.id should still be present: %v", proj["id"])
-	}
-	if proj["name"] != "github.com/wesm/kata" {
-		t.Fatalf("project.name should still be present: %v", proj["name"])
 	}
 }
 
@@ -193,7 +188,7 @@ func TestBuildStdin_NonCommentEvent_SkipsCommentResolver(t *testing.T) {
 
 func TestBuildStdin_TitleTruncated(t *testing.T) {
 	bigTitle := strings.Repeat("A", 2*1024)
-	bigIssue := func(_ context.Context, _ int64) (IssueSnapshot, error) {
+	bigIssue := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 		return IssueSnapshot{ShortID: "abc4", Title: bigTitle, Status: "open"}, nil
 	}
 	_, got, _ := runBuild(t, sampleEvent("issue.created"), withIssue(bigIssue))
@@ -206,31 +201,24 @@ func TestBuildStdin_TitleTruncated(t *testing.T) {
 	}
 }
 
-func TestBuildStdin_TitleTruncation_RuneBoundary(t *testing.T) {
-	// 4-byte rune (😀 = U+1F600) repeated to overflow the 1KB title cap
-	// at a non-aligned offset. 257 runes = 1028 bytes, cap = 1024 means
-	// the cut lands inside the 257th rune.
-	bigTitle := strings.Repeat("😀", 257)
-	bigIssue := func(_ context.Context, _ int64) (IssueSnapshot, error) {
+func TestBuildStdin_TitleTruncation_CharacterBoundary(t *testing.T) {
+	// "é" written as a letter and a combining accent is 3 bytes, so the 1KB
+	// title cap lands inside the 342nd one, between the letter and the accent.
+	bigTitle := strings.Repeat("e\u0301", 400)
+	bigIssue := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 		return IssueSnapshot{ShortID: "abc4", Title: bigTitle, Status: "open"}, nil
 	}
 	_, got, _ := runBuild(t, sampleEvent("issue.created"), withIssue(bigIssue))
 	issue := got["issue"].(map[string]any)
-	title := issue["title"].(string)
-	if !utf8.ValidString(title) {
-		t.Fatalf("truncated title is not valid UTF-8: %q", title)
-	}
-	// Truncated string must be ≤ limit and end on a rune boundary, so it
-	// should contain a whole number of 4-byte runes (≤ 256).
-	if len(title) > 1024 {
-		t.Fatalf("truncated length %d exceeds 1024", len(title))
+	if want := strings.Repeat("e\u0301", 341); issue["title"] != want {
+		t.Fatalf("truncated title = %q, want 341 whole characters", issue["title"])
 	}
 }
 
 func TestBuildStdin_TopLevelTruncation_DropsOptionalFields(t *testing.T) {
 	evt := sampleEvent("issue.commented")
 	bigBody := strings.Repeat("X", 16*1024)
-	bigIssue := func(_ context.Context, _ int64) (IssueSnapshot, error) {
+	bigIssue := func(_ context.Context, _ db.Event) (IssueSnapshot, error) {
 		return IssueSnapshot{ShortID: "abc4", Title: strings.Repeat("T", 600), Status: "open"}, nil
 	}
 	bigComment := func(_ context.Context, _ int64) (CommentSnapshot, error) {

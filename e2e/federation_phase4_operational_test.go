@@ -79,7 +79,7 @@ func TestFederationPhase4OperationalRecovery(t *testing.T) {
 
 	show := runKataWantExit(t, fx.bin, fx.spokeA.dirs, 4,
 		"--project", fx.hubProject.Name, "show", issueA.ShortID)
-	assert.Contains(t, show.stderr, "issue not found")
+	assert.Contains(t, show.stderr, "issue "+issueA.ShortID+" not found in project "+fx.hubProject.Name)
 }
 
 type e2eFederationStatusBody struct {
@@ -92,12 +92,11 @@ type e2eFederationStatusBody struct {
 func waitForFederatedIssueGone(t *testing.T, store *sqlitestore.Store, issueUID string, daemonStderr *safeBuffer) {
 	t.Helper()
 	var lastErr error
-	require.Eventually(t, func() bool {
-		_, err := store.IssueByUID(t.Context(), issueUID, db.IncludeDeletedYes)
-		lastErr = err
-		return federatedIssueGone(err)
-	}, 5*time.Second, 50*time.Millisecond,
-		"federated issue %s remained after reset; last lookup error: %v; daemon stderr: %s",
+	gone := waitUntil(t, 5*time.Second, 50*time.Millisecond, func() bool {
+		_, lastErr = store.IssueByUID(t.Context(), issueUID, db.IncludeDeletedYes)
+		return federatedIssueGone(lastErr)
+	})
+	require.Truef(t, gone, "federated issue %s remained after reset; last lookup error: %v; daemon stderr: %s",
 		issueUID, lastErr, daemonStderr.String())
 }
 

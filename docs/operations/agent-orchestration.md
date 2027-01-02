@@ -1,7 +1,7 @@
 ---
 title: Agent orchestration
 description: Coordinate agent work through Kata issues, attention metadata, branches, and fan-out/join workflows.
-last_edited: 2026-12-17
+last_edited: 2026-12-30
 ---
 
 # Agent orchestration
@@ -81,7 +81,7 @@ kata create "implement widget export" \
 ```
 
 `--meta` takes string values only, which is all `work.branch` needs. Capture the
-returned issue ref (for example `abc4`) and launch `agent-a` on the
+returned issue ref (for example `example-project#abc4`) and launch `agent-a` on the
 `agent/widget-export` branch. If the launcher creates the issue before checking
 out the branch, run `kata meta set abc4 work.branch agent/widget-export`
 afterward; it is equivalent and safe to retry.
@@ -215,8 +215,13 @@ kata wait "$a" "$b" --until attention --any
 `--until attention` matches either `needs-human` or `stuck`, and in attention
 modes a close also completes the wait. Because the reported reason distinguishes
 a close from an attention change, the coordinator can branch on it. By default,
-`--until closed` with `--all` blocks until every named issue is closed. Pass
-`--timeout <dur>` to exit with a dedicated nonzero code so a wrapper can tell a
+`--until closed` with `--all` blocks until Kata has seen every named issue
+closed, even if one has since reopened. Before starting work that depends on
+all of them, such as a release, use `kata wait "$a" "$b" --recheck`. It rereads
+closed issues on every poll and succeeds only when one pass finds them all
+closed. See [Coordination and wait](../reference/cli.md#coordination-and-wait).
+
+Pass `--timeout <dur>` to exit with a dedicated nonzero code so a wrapper can tell a
 timeout from a satisfied wait. That timeout is the wall-clock budget for the
 whole command, including project and ref resolution and polling. `kata wait`
 performs read-only state polling (default `--poll-interval 2s`).
@@ -251,9 +256,14 @@ merging. The designated writer can refresh
 no recorded state and closed PRs that may have reopened. Agents otherwise treat
 `work.*` as read-only on closed issues.
 
-Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate
-CLI commands, clear the state before replacing the URL so a failed update
-cannot leave the previous PR's state on the new link.
+Replace `work.pr_url` and `work.pr_state` in one metadata patch.
+
+```sh
+kata meta set abc4 --meta work.pr_url=https://example.com/pull/2 --meta work.pr_state=open
+```
+
+With separate commands, clear the state before replacing the URL so a failed
+update cannot leave the previous PR's state on the new link.
 
 Find closed issues whose PR was last reported open, or open issues whose PR
 merged or closed without merging. Each `--meta` filter matches one value, so

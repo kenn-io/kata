@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // ResetFederatedProject clears one replica projection and rewinds its pull boundary.
@@ -115,7 +116,7 @@ func rejectLegacyFederationResetTx(ctx context.Context, tx *sql.Tx, projectID in
 		return db.ErrFederationResetBlockedByExternalRoot
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return db.RequireRepresentableWorkflows(ctx, tx, projectID)
+		return feddb.RequireRepresentableWorkflows(ctx, tx, projectID)
 	}
 	return mapSQLError(err, nil)
 }
@@ -127,6 +128,12 @@ func rejectLegacyFederationResetTx(ctx context.Context, tx *sql.Tx, projectID in
 func clearRelayProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string) error {
 	// #nosec G202 -- The event-type list is fixed native SQL; the project values are bound.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND NOT (type IN (`+db.RelayResetRetainedEventTypesSQL()+`) AND issue_uid IS NULL AND issue_id IS NULL AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=$2 AND p.event_uid=events.uid))`, projectID, projectUID); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if err := db.ClearReplacedIssueMoves(ctx, tx, projectID); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if err := db.DetachProjectIssueEvents(ctx, tx, projectID); err != nil {
 		return mapSQLError(err, nil)
 	}
 	return clearFederatedProjectionTx(ctx, tx, projectID)
@@ -146,6 +153,9 @@ func clearFederatedProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, o
 }
 
 func clearFederatedProjectionTx(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	if err := feddb.SaveFederationRecurrences(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if err := publications.EnsureNoPending(ctx, tx, projectID, 0); err != nil {
 		return err
 	}

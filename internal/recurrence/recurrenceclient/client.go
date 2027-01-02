@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -48,15 +49,42 @@ func ParentsCronJob[V any](metadata map[string]V) bool {
 
 // View is a daemon recurrence row as clients read it, and the block
 // `kata show --json` adds under "recurrence". NextOccurrenceKey is the date
-// after the issue's own occurrence; it is null once the rule is exhausted.
+// after the latest occurrence; it is null once the rule is exhausted, and in
+// `kata show --json` when the shown task or a deleted latest task stopped the
+// series.
 type View struct {
-	ID                int64   `json:"id"`
-	UID               string  `json:"uid"`
-	RRule             string  `json:"rrule"`
-	DTStart           string  `json:"dtstart"`
-	Timezone          string  `json:"timezone"`
-	NextOccurrenceKey *string `json:"next_occurrence_key"`
-	Revision          int64   `json:"revision"`
+	ID                  int64   `json:"id"`
+	UID                 string  `json:"uid"`
+	RRule               string  `json:"rrule"`
+	DTStart             string  `json:"dtstart"`
+	Timezone            string  `json:"timezone"`
+	LastMaterializedUID *string `json:"-"`
+	NextOccurrenceKey   *string `json:"next_occurrence_key"`
+	Revision            int64   `json:"revision"`
+	// RestoreCommand restores the latest task. A caller sets it when that task
+	// is deleted: a deleted task still counts as the latest, so the series
+	// creates nothing until it is back.
+	RestoreCommand string `json:"-"`
+}
+
+// Stopped reports whether this close left the series without a successor.
+func (r *View) Stopped(uid, status string, reason *string) bool {
+	return r != nil && r.NextOccurrenceKey != nil && r.LastMaterializedUID != nil && *r.LastMaterializedUID == uid &&
+		status == "closed" && reason != nil && *reason != "" && *reason != "done"
+}
+
+// NextText describes when the series continues.
+func (r *View) NextText(uid, status string, reason *string) string {
+	if r.NextOccurrenceKey == nil {
+		return "next none"
+	}
+	if r.Stopped(uid, status, reason) {
+		return "stopped: closed as " + textsafe.Line(*reason) + "; reopen this task and close it as done to resume"
+	}
+	if r.RestoreCommand != "" {
+		return "stopped: the latest task was deleted; run `" + textsafe.Line(r.RestoreCommand) + "`, reopen that task if it is closed, then close it as done to resume"
+	}
+	return "next " + textsafe.Line(*r.NextOccurrenceKey) + " once the latest task is done"
 }
 
 // Zone is the recurrence's zone, or "" when there is no recurrence yet.
@@ -73,16 +101,17 @@ type Terms struct {
 }
 
 // Template is the issue a recurrence is built from: its title, body,
-// priority and labels. Owner and metadata are left out on purpose.
+// priority, labels, and checklist. It omits the owner and all other metadata.
 type Template struct {
-	Title    string
-	Body     string
-	Priority *int64
-	Labels   []string
+	Title     string
+	Body      string
+	Priority  *int64
+	Labels    []string
+	Checklist []map[string]any
 }
 
 // TemplateFromShow builds the template from a `show` response body: the
-// issue's title, body and priority and the top-level labels array. Every
+// issue's title, body, priority, reset checklist, and top-level labels. Every
 // daemon version returns that array; issue.labels only exists from API 0.24.0.
 func TemplateFromShow(showBody []byte) (Template, error) {
 	var shown struct {
@@ -90,6 +119,9 @@ func TemplateFromShow(showBody []byte) (Template, error) {
 			Title    string `json:"title"`
 			Body     string `json:"body"`
 			Priority *int64 `json:"priority"`
+			Metadata struct {
+				Checklist []map[string]any `json:"checklist"`
+			} `json:"metadata"`
 		} `json:"issue"`
 		Labels []struct {
 			Label string `json:"label"`
@@ -104,7 +136,11 @@ func TemplateFromShow(showBody []byte) (Template, error) {
 			labels = append(labels, l.Label)
 		}
 	}
-	return Template{Title: shown.Issue.Title, Body: shown.Issue.Body, Priority: shown.Issue.Priority, Labels: labels}, nil
+	checklist := shown.Issue.Metadata.Checklist
+	for _, item := range checklist {
+		item["done"] = false
+	}
+	return Template{Checklist: checklist, Title: shown.Issue.Title, Body: shown.Issue.Body, Priority: shown.Issue.Priority, Labels: labels}, nil
 }
 
 // ETag is the If-Match value for a revision.
@@ -205,27 +241,31 @@ func statusErr(status int, body []byte, httpResp *http.Response, callErr error) 
 	return e
 }
 
-// CronParent is the observed parent and its retained cron metadata.
-type CronParent struct {
+// IssueState is an issue's identity, status and metadata, read whether or not
+// the issue is deleted.
+type IssueState struct {
+	ProjectID int64                     `json:"project_id"`
+	UID       string                    `json:"uid"`
+	ShortID   string                    `json:"short_id"`
 	Status    string                    `json:"status"`
 	DeletedAt *time.Time                `json:"deleted_at"`
 	Metadata  map[string]jsontext.Value `json:"metadata"`
 }
 
-// ReadCronParent reads a parent including its deletion and checkpoint state.
-func ReadCronParent(ctx context.Context, api *generated.Client, projectID int64, uid string) (CronParent, error) {
+// ReadIssueState reads an issue, including a soft-deleted one.
+func ReadIssueState(ctx context.Context, api *generated.Client, projectID int64, uid string) (IssueState, error) {
 	response, callErr := api.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: projectID, Ref: uid}, Query: &generated.ShowIssueQuery{IncludeDeleted: new(true)}})
 	if response == nil {
-		return CronParent{}, callErr
+		return IssueState{}, callErr
 	}
 	if err := statusErr(response.StatusCode, response.Body, response.HTTPResponse, callErr); err != nil {
-		return CronParent{}, err
+		return IssueState{}, err
 	}
 	var envelope struct {
-		Issue CronParent `json:"issue"`
+		Issue IssueState `json:"issue"`
 	}
 	if err := json.Unmarshal(response.Body, &envelope); err != nil {
-		return CronParent{}, fmt.Errorf("decode cron parent: %w", err)
+		return IssueState{}, fmt.Errorf("decode issue state: %w", err)
 	}
 	return envelope.Issue, nil
 }
@@ -245,7 +285,7 @@ func List(ctx context.Context, api *generated.Client, projectID int64) ([]View, 
 	for _, rec := range response.JSON200.Recurrences {
 		rows = append(rows, View{
 			ID: rec.ID, UID: rec.UID, RRule: rec.Rrule, DTStart: rec.Dtstart,
-			Timezone: rec.Timezone, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
+			LastMaterializedUID: rec.LastMaterializedUID, Timezone: rec.Timezone, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
 		})
 	}
 	return rows, nil
@@ -275,13 +315,17 @@ func Active(ctx context.Context, api *generated.Client, projectID int64, id *int
 // revision inside the transaction that moves its date.
 func Start(ctx context.Context, api *generated.Client, projectID int64, ref string, tpl Template, terms Terms, ifMatch *string) error {
 	body := tpl.Body
+	var metadata map[string]any
+	if len(tpl.Checklist) > 0 {
+		metadata = map[string]any{"checklist": tpl.Checklist}
+	}
 	response, callErr := api.CreateRecurrenceWithResponse(ctx, &generated.CreateRecurrenceRequestOptions{
 		PathParams: &generated.CreateRecurrencePath{ProjectID: projectID},
 		Header:     &generated.CreateRecurrenceHeaders{IfMatch: ifMatch},
 		Body: &generated.CreateRecurrenceBody{
 			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: terms.Zone, InitialIssueRef: &ref,
 			Template: generated.RecurrenceTemplateInput{
-				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels,
+				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels, Metadata: metadata,
 			},
 		},
 	})

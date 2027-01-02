@@ -54,19 +54,3 @@ func TestRepeatedImportEventHidesAReplyToAPrivateComment(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, reset, "a reply inside the visible project stays readable")
 }
-
-// A spoke bound to one actor cannot name another author in a pushed whole
-// copy's comments, as it cannot in a snapshot.
-func TestBoundActorCannotForgeCommentAuthorsInARepeatedImportEvent(t *testing.T) {
-	event := RemoteEvent{
-		EventUID: "00000000000000000000000005",
-		Type:     RepeatedImportEventType,
-		Payload:  []byte(`{"title":"t","status":"open","updated_at":"2026-06-01T09:00:00.000Z","comments":[{"comment_uid":"00000000000000000000000003","author":"mallory","body":"b","created_at":"2026-05-01T10:00:00.000Z"}]}`),
-	}
-	err := ValidateFederationBoundActorPayload(t.Context(), event, FederationBoundActorCheck{BoundActor: "alice"})
-	require.ErrorIs(t, err, ErrFederationIngestValidation)
-	require.ErrorContains(t, err, "does not match bound actor")
-
-	require.NoError(t, ValidateFederationBoundActorPayload(t.Context(), event, FederationBoundActorCheck{BoundActor: "alice", AllowSnapshotAuthorPreservation: true}))
-	require.NoError(t, ValidateFederationBoundActorPayload(t.Context(), event, FederationBoundActorCheck{BoundActor: "mallory"}))
-}

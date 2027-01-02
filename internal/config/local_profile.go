@@ -74,13 +74,18 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 	dsn := cfg.Storage.DSN
 	if dsn == "" {
 		dsn = filepath.Join(entry.Home, "kata.db")
+	} else {
+		dsn, err = configuredDSN(dsn)
+		if err != nil {
+			return LocalProfileConfig{}, fmt.Errorf("daemon %q: %s: %w", entry.Name, filepath.Join(entry.Home, "config.toml"), err)
+		}
 	}
 	identity, err := localProfileStorageIdentity(dsn)
 	if err != nil {
 		return LocalProfileConfig{}, fmt.Errorf("daemon %q: %w", entry.Name, err)
 	}
 	storageID := DBHash(dsn)
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+	if IsPostgresDSN(dsn) {
 		schema := cfg.Storage.Postgres.Schema
 		if schema == "" {
 			schema = "kata"
@@ -94,12 +99,8 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 // Explicit single-target URLs allow identity inspection and child startup to
 // agree without reparsing a credential-free URL through ambient libpq settings.
 func localProfileStorageIdentity(dsn string) (string, error) {
-	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
-		path := strings.TrimPrefix(dsn, "sqlite://")
-		if !filepath.IsAbs(path) {
-			return "", fmt.Errorf("local profile SQLite storage must be an absolute path")
-		}
-		return path, nil
+	if !IsPostgresDSN(dsn) {
+		return strings.TrimPrefix(dsn, "sqlite://"), nil
 	}
 	u, err := url.Parse(dsn)
 	if err != nil || ambiguousUserinfo(u) {
@@ -166,7 +167,7 @@ func localProfileSigningReferences(profile LocalProfileConfig) ([]string, error)
 func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]string, error) {
 	values := map[string]string{}
 	copied := map[string]bool{}
-	for _, key := range []string{"PATH", "HOME", "USER", "LOGNAME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TMP", "TEMP", "TMPDIR", "XDG_RUNTIME_DIR", "LANG", "LC_ALL", "TZ", "GOCACHE", "GOMODCACHE", "GOPATH", "KATA_HTTP_TIMEOUT", "KATA_TELEMETRY_ENABLED", "TELEMETRY_ENABLED", "DO_NOT_TRACK", "CI", "SSL_CERT_FILE", "SSL_CERT_DIR", "DOCBANK_HOME"} {
+	for _, key := range []string{"PATH", "HOME", "USER", "LOGNAME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TMP", "TEMP", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "LANG", "LC_ALL", "TZ", "GOCACHE", "GOMODCACHE", "GOPATH", "KATA_HTTP_TIMEOUT", "KATA_TELEMETRY_ENABLED", "TELEMETRY_ENABLED", "DO_NOT_TRACK", "KENN_NO_PROMO", "CI", "SSL_CERT_FILE", "SSL_CERT_DIR", "DOCBANK_HOME"} {
 		if value, ok := os.LookupEnv(key); ok {
 			values[key] = value
 		}
@@ -251,7 +252,7 @@ func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]stri
 	values["KATA_HOME"] = profile.Home
 	if profile.DSN != "" {
 		values["KATA_DSN"] = profile.DSN
-		if strings.HasPrefix(profile.DSN, "postgres://") || strings.HasPrefix(profile.DSN, "postgresql://") {
+		if IsPostgresDSN(profile.DSN) {
 			schema := profile.Config.Storage.Postgres.Schema
 			if schema == "" {
 				schema = "kata"
@@ -278,4 +279,5 @@ func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]stri
 var SearchEmbeddingsEnvNames = []string{
 	"KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE",
 	"KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS",
+	"KATA_SEARCH_EMBEDDINGS_COMMENTS",
 }

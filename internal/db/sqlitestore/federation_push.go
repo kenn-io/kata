@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // KeepFederationEventLocal records a refused old-actor event.
@@ -194,7 +196,7 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 	ctx = withOwnershipFence(ctx)
 	return d.RetryTransient(ctx, func() error {
 		return d.withFederationMaterialization(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			ack, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
+			ack, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
 			if err != nil {
 				return err
 			}
@@ -223,15 +225,16 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			}
 			// Open stream clients learn of the reset from the caller after commit,
 			// and from the stored cursor on their next heartbeat.
-			if err := db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
+			if err := feddb.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
 				return err
 			}
 			if ack.FullScope || len(ack.IssueUIDs) == 0 {
 				return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)
 			}
 			return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
-				issueScope:     ack.IssueUIDs,
-				reconcileLinks: true,
+				issueScope:          ack.IssueUIDs,
+				extraParentChildren: ack.ParentChildUIDs,
+				reconcileLinks:      true,
 			})
 		})
 	})
@@ -319,7 +322,7 @@ func (d *Store) enableFederationPush(ctx context.Context, projectID int64, curso
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	existing, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, projectID))
@@ -381,7 +384,7 @@ func (d *Store) disableFederationPushWhenSettled(ctx context.Context, projectID 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	existing, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, projectID))
@@ -507,7 +510,7 @@ func (d *Store) replaceFederationBoundActorWhenSettled(ctx context.Context, proj
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	existing, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, projectID))
@@ -575,6 +578,7 @@ func (d *Store) resetFederatedProjectIfNoPendingPush(
 		return err
 	}
 
+	// #nosec G202 -- FederationResetOwedEventSQL returns fixed SQL for the constant alias "e"; every value is bound.
 	res, err := tx.ExecContext(ctx, `
 		UPDATE federation_bindings
 		   SET replay_horizon_event_id = ?,

@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,8 +18,10 @@ import (
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestRunQuitReportsSessionWhileDeliveryIsStalled(t *testing.T) {
@@ -49,7 +53,7 @@ func TestRunQuitReportsSessionWhileDeliveryIsStalled(t *testing.T) {
 		opened: make(chan struct{}), ended: make(chan map[string]any, 1), release: release,
 		finished: make(chan struct{}),
 	}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 	releaseReport := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseReport)
 	t.Setenv("KATA_SERVER", env.URL)
@@ -115,7 +119,7 @@ func TestBoot_ResolvesProject(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"issues": []map[string]any{}})
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 	bi, err := bootResolveScope(t.Context(), c, "/tmp/x")
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +141,7 @@ func TestBoot_ResolvesProject(t *testing.T) {
 	if sc.homeProjectID != 7 || sc.homeProjectName != "kata" {
 		t.Fatalf("home* not seeded: id=%d name=%q", sc.homeProjectID, sc.homeProjectName)
 	}
-	if _, err := c.ListIssues(t.Context(), sc.projectID, ListFilter{}); err != nil {
+	if _, err := c.ListIssues(t.Context(), sc.projectID, tuiclient.ListFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	if !sawList {
@@ -159,7 +163,7 @@ func TestBoot_EmptyState_NoProjectsRegistered(t *testing.T) {
 			_, _ = w.Write([]byte(`{"projects":[]}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 	bi, err := bootResolveScope(t.Context(), c, "/tmp/empty")
 	if err != nil {
 		t.Fatal(err)
@@ -182,16 +186,16 @@ func TestBoot_NonResolveErrorPropagates(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":500,"error":{"code":"internal","message":"db down"}}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 	if _, err := bootResolveScope(t.Context(), c, "/tmp/x"); err == nil {
 		t.Fatal("expected error to propagate, got nil")
 	}
 }
 
 type fakeInitialIssueAPI struct {
-	detail       *IssueDetail
+	detail       *tuiclient.IssueDetail
 	err          error
-	projects     []ProjectSummary
+	projects     []tuiclient.ProjectSummary
 	listErr      error
 	listProjects int
 	projectID    int64
@@ -200,21 +204,21 @@ type fakeInitialIssueAPI struct {
 
 func (f *fakeInitialIssueAPI) GetIssueDetail(
 	_ context.Context, projectID int64, ref string,
-) (*IssueDetail, error) {
+) (*tuiclient.IssueDetail, error) {
 	f.projectID = projectID
 	f.ref = ref
 	return f.detail, f.err
 }
 
-func (f *fakeInitialIssueAPI) ListProjects(context.Context) ([]ProjectSummary, error) {
+func (f *fakeInitialIssueAPI) ListProjects(context.Context) ([]tuiclient.ProjectSummary, error) {
 	f.listProjects++
 	return f.projects, f.listErr
 }
 
 func TestResolveInitialIssue_FetchesBareRefInWorkspaceProject(t *testing.T) {
 	api := &fakeInitialIssueAPI{
-		detail: &IssueDetail{
-			Issue: &Issue{
+		detail: &tuiclient.IssueDetail{
+			Issue: &tuiclient.Issue{
 				ProjectID: 7,
 				UID:       "01TEST00000000000000000001",
 				ShortID:   "abc4",
@@ -235,12 +239,12 @@ func TestResolveInitialIssue_FetchesBareRefInWorkspaceProject(t *testing.T) {
 
 func TestResolveInitialIssue_QualifiedRefSelectsNamedProject(t *testing.T) {
 	api := &fakeInitialIssueAPI{
-		projects: []ProjectSummary{
+		projects: []tuiclient.ProjectSummary{
 			{ID: 7, Name: "workspace"},
 			{ID: 9, Name: "other-project", UID: "01TARGETPROJECT000000000000"},
 		},
-		detail: &IssueDetail{
-			Issue: &Issue{
+		detail: &tuiclient.IssueDetail{
+			Issue: &tuiclient.Issue{
 				ProjectID: 9,
 				UID:       "01TEST00000000000000000001",
 				ShortID:   "abc4",
@@ -269,9 +273,9 @@ func TestResolveInitialIssue_QualifiedRefSelectsNamedProject(t *testing.T) {
 
 func TestResolveInitialIssue_QualifiedRefDoesNotRequireWorkspaceScope(t *testing.T) {
 	api := &fakeInitialIssueAPI{
-		projects: []ProjectSummary{{ID: 9, Name: "other-project"}},
-		detail: &IssueDetail{
-			Issue: &Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 9, Name: "other-project"}},
+		detail: &tuiclient.IssueDetail{
+			Issue: &tuiclient.Issue{
 				ProjectID: 9,
 				UID:       "01TEST00000000000000000001",
 				ShortID:   "abc4",
@@ -319,9 +323,24 @@ func TestResolveInitialIssue_RequiresProjectScope(t *testing.T) {
 	assert.Empty(t, api.ref)
 }
 
+func respondEventReset(t *testing.T, w http.ResponseWriter, id int64) {
+	t.Helper()
+	respondJSON(t, w, map[string]any{"events": []any{}, "reset_required": true, "reset_after_id": id, "next_after_id": id})
+}
+
 func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
+	var captured atomic.Bool
 	srv := mockDaemon(t, map[string]http.HandlerFunc{
+		"/api/v1/events": func(w http.ResponseWriter, r *http.Request) {
+			after, err := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
+			captured.Store(err == nil && after > 42)
+			respondEventReset(t, w, 42)
+		},
+		"/api/v1/projects/resolve": func(w http.ResponseWriter, _ *http.Request) {
+			respondJSON(t, w, map[string]any{"project": map[string]any{"id": 7, "name": "example-project"}})
+		},
 		"/api/v1/projects/7/issues/abc4": func(w http.ResponseWriter, _ *http.Request) {
+			assert.True(t, captured.Load(), "capture the stream cursor before reading the issue so concurrent edits are replayed")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"issue": map[string]any{
 					"id": 1, "project_id": 7,
@@ -332,24 +351,19 @@ func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
-	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
-		return daemonConnection{
-			api:      client,
-			sseHC:    srv.Client(),
-			endpoint: srv.URL,
-			init: bootInit{
-				scope: scope{projectID: 7, projectName: "example-project"},
-				view:  viewList,
-			},
-		}, nil
+	bootDaemonConnectionForTUI = func(ctx context.Context, _ Options) (daemonConnection, error) {
+		target := implicitDaemonTarget(srv.URL)
+		target.workspaceStart = t.TempDir()
+		target.resolved.BaseURL = srv.URL
+		return connectResolvedDaemonTarget(ctx, target, srv.URL)
 	}
 	t.Cleanup(func() { bootDaemonConnectionForTUI = old })
 
 	_, _, bi, _, _, err := bootClient(t.Context(), Options{InitialIssueRef: "abc4"})
 
 	require.NoError(t, err)
+	assert.Equal(t, int64(42), bi.eventID)
 	require.NotNil(t, bi.initialIssue)
 	assert.Equal(t, "abc4", bi.initialIssue.ShortID)
 }
@@ -373,7 +387,7 @@ func TestBootClient_QualifiedRefUsesNamedProjectOverWorkspace(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -421,7 +435,7 @@ func TestBootClient_ProjectSelectorScopesBareRef(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -456,7 +470,7 @@ func TestBootClient_WorkspaceSelectorScopesBareRef(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -495,7 +509,7 @@ func TestBootClient_QualifiedRefWorksFromUnboundWorkspace(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -540,6 +554,48 @@ func TestRun_NonFileStdout_ReturnsNotATTY(t *testing.T) {
 	}
 }
 
+func TestRunSSEStartsBeforePickerReadsAndResumesOnSwitch(t *testing.T) {
+	ch := make(chan tea.Msg, 8)
+	var state *sseRestartState
+	for i, id := range []int64{42, 73} {
+		var captured atomic.Bool
+		header := make(chan string, 1)
+		srv := mockDaemon(t, map[string]http.HandlerFunc{
+			"/api/v1/events": func(w http.ResponseWriter, _ *http.Request) {
+				captured.Store(true)
+				respondEventReset(t, w, id)
+			},
+			"/api/v1/projects/resolve": projectNotInitializedHandler,
+			"/api/v1/projects": func(w http.ResponseWriter, _ *http.Request) {
+				assert.True(t, captured.Load(), "capture the cursor before reading project counts")
+				_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example","stats":{"open":3}}]}`))
+			},
+			"/api/v1/events/stream": func(_ http.ResponseWriter, r *http.Request) {
+				header <- r.Header.Get("Last-Event-ID")
+				<-r.Context().Done()
+			},
+		})
+		target := implicitDaemonTarget(srv.URL)
+		target.workspaceStart = t.TempDir()
+		target.resolved.BaseURL = srv.URL
+		conn, err := connectResolvedDaemonTarget(t.Context(), target, srv.URL)
+		require.NoError(t, err)
+		require.Equal(t, viewProjects, conn.init.view)
+		if i == 0 {
+			state = startRunSSE(t.Context(), conn, ch, 1)
+			defer state.cancelCurrent()
+		} else {
+			state.restart(conn, 2, ch)()
+		}
+		select {
+		case got := <-header:
+			assert.Equal(t, strconv.FormatInt(id, 10), got)
+		case <-time.After(3 * time.Second):
+			t.Fatal("no stream request")
+		}
+	}
+}
+
 func TestSSERestartIgnoresStaleGeneration(t *testing.T) {
 	root, cancelRoot := context.WithCancel(t.Context())
 	t.Cleanup(cancelRoot)
@@ -548,7 +604,7 @@ func TestSSERestartIgnoresStaleGeneration(t *testing.T) {
 	var started []uint64
 	state := newSSERestartState(root, func() {
 		cancelled++
-	}, func(_ context.Context, _ *http.Client, _ string, _ *int64, _ chan tea.Msg, gen uint64) {
+	}, func(_ context.Context, _ daemonConnection, _ chan tea.Msg, gen uint64) {
 		started = append(started, gen)
 	})
 	conn := daemonConnection{
@@ -581,7 +637,7 @@ func TestBoot_UnresolvedWithProjects_LandsViewProjects(t *testing.T) {
 			]}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 
 	bi, err := bootResolveScope(t.Context(), c, "/tmp/unbound")
 	require.NoError(t, err)
@@ -601,7 +657,7 @@ func TestBootRemoteUnboundPathLandsOnProjects(t *testing.T) {
 			_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example-workspace"}]}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 
 	bi, err := bootResolveScopePathFree(t.Context(), c, t.TempDir())
 
@@ -644,14 +700,14 @@ func TestBuildRunModel_SeedsViewProjectsCacheFromBoot(t *testing.T) {
 	bi := bootInit{
 		view:  viewProjects,
 		scope: scope{},
-		projects: []ProjectSummaryWithStats{
+		projects: []tuiclient.ProjectSummaryWithStats{
 			{
 				ID: 7, Name: "kata",
-				Stats: &ProjectStatsSummary{Open: 3, Closed: 1, LastEventAt: &t1},
+				Stats: &tuiclient.ProjectStatsSummary{Open: 3, Closed: 1, LastEventAt: &t1},
 			},
 		},
 	}
-	m := buildRunModel(Options{}, NewClient("http://daemon.example", nil), bi)
+	m := buildRunModel(Options{}, tuiclient.NewClient("http://daemon.example", nil), bi)
 	assert.Equal(t, viewProjects, m.view)
 	assert.Equal(t, "kata", m.projectsByID[7])
 	assert.Equal(t, "kata", m.projectIdentByID[7])
@@ -664,7 +720,7 @@ func TestBuildRunModel_SeedsInitialIssue(t *testing.T) {
 	bi := bootInit{
 		scope: scope{projectID: 7, projectName: "example-project"},
 		view:  viewList,
-		initialIssue: &Issue{
+		initialIssue: &tuiclient.Issue{
 			ProjectID: 7,
 			UID:       "01TEST00000000000000000001",
 			ShortID:   "abc4",
@@ -672,7 +728,7 @@ func TestBuildRunModel_SeedsInitialIssue(t *testing.T) {
 		},
 	}
 
-	m := buildRunModel(Options{InitialIssueRef: "abc4"}, NewClient("http://daemon.example", nil), bi)
+	m := buildRunModel(Options{InitialIssueRef: "abc4"}, tuiclient.NewClient("http://daemon.example", nil), bi)
 
 	assert.Equal(t, viewDetail, m.view)
 	require.NotNil(t, m.detail.issue)
@@ -687,17 +743,17 @@ func TestInitialDetail_InitAddsFourDetailFetches(t *testing.T) {
 		view:  viewList,
 	}
 	directInit := baseInit
-	directInit.initialIssue = &Issue{
+	directInit.initialIssue = &tuiclient.Issue{
 		ProjectID: 7,
 		UID:       "01TEST00000000000000000001",
 		ShortID:   "abc4",
 		Title:     "Target",
 	}
 
-	baseBatch, ok := buildRunModel(Options{}, NewClient("http://daemon.example", nil), baseInit).Init()().(tea.BatchMsg)
+	baseBatch, ok := buildRunModel(Options{}, tuiclient.NewClient("http://daemon.example", nil), baseInit).Init()().(tea.BatchMsg)
 	require.True(t, ok)
 	directBatch, ok := buildRunModel(
-		Options{InitialIssueRef: "abc4"}, NewClient("http://daemon.example", nil), directInit,
+		Options{InitialIssueRef: "abc4"}, tuiclient.NewClient("http://daemon.example", nil), directInit,
 	).Init()().(tea.BatchMsg)
 	require.True(t, ok)
 	require.Len(t, directBatch, len(baseBatch)+1)
@@ -705,4 +761,55 @@ func TestInitialDetail_InitAddsFourDetailFetches(t *testing.T) {
 	detailBatch, ok := directBatch[len(directBatch)-1]().(tea.BatchMsg)
 	require.True(t, ok)
 	assert.Len(t, detailBatch, 4, "initial detail must fetch issue, comments, events, and links")
+}
+
+func TestRunWarnsOnceOnInvalidHTTPTimeout(t *testing.T) {
+	terminal, tty, err := pty.Open()
+	if errors.Is(err, pty.ErrUnsupported) {
+		t.Skip("PTYs are unsupported on this platform")
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = tty.Close()
+		_ = terminal.Close()
+	})
+	stdin := os.Stdin
+	os.Stdin = tty
+	t.Cleanup(func() { os.Stdin = stdin })
+
+	sentinel := errors.New("stop after timeout check")
+	oldBoot := bootDaemonConnectionForTUI
+	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
+		return daemonConnection{}, sentinel
+	}
+	t.Cleanup(func() { bootDaemonConnectionForTUI = oldBoot })
+
+	cases := []struct {
+		name     string
+		env      string
+		wantWarn string
+	}{
+		{
+			name:     "invalid prints warning once",
+			env:      "30",
+			wantWarn: "kata: ignoring invalid KATA_HTTP_TIMEOUT=\"30\" (expected a Go duration like 30s or 2m); using default 5s\n",
+		},
+		{
+			name: "valid prints nothing",
+			env:  "15s",
+		},
+		{
+			name: "empty prints nothing",
+			env:  "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_HTTP_TIMEOUT", tc.env)
+			var stderr bytes.Buffer
+			err := Run(t.Context(), Options{Stdout: tty, Stderr: &stderr})
+			require.ErrorIs(t, err, sentinel)
+			assert.Equal(t, tc.wantWarn, stderr.String())
+		})
+	}
 }

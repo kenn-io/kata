@@ -1,0 +1,21 @@
+# Report packages with more than 100,000 lines of Go, tests included. This runs
+# apart from .golangci.yml, because `make lint` shows only findings on changed
+# lines, and this one is on the package clause.
+version: "2"
+linters:
+  default: none
+  enable:
+    - kennlint
+  settings:
+    custom:
+      kennlint:
+        type: module
+        description: Kit's check for the size of packages.
+        original-url: go.kenn.io/kit/lint
+        settings:
+          enable: [packagesize]
+          packagesize:
+            max-lines: 100000
+          disable: [deadlinetest, errtext, interfacecheck, nohttpmux, rowserrcheck, sleeptest, sqlcheck, sqlclosecheck, testifyhelper]
+          benchtest:
+            enabled: false

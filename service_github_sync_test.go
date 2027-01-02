@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	internalconfig "go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/githubsync"
 )
 
@@ -132,8 +133,9 @@ func TestServiceRunProcessesEnabledGitHubSyncBinding(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.Fail(t, "GitHub sync worker did not process the enabled binding")
 	}
+	//nolint:kennlint // sleeptest: Run records sync status only in the store, over real I/O.
 	require.Eventually(t, func() bool {
-		status, statusErr := service.store.IssueSyncStatusByProject(t.Context(), project.ID)
+		status, statusErr := syncfixture.SingleIssueSyncStatus(t.Context(), service.store, project.ID)
 		return statusErr == nil && status.LastSuccessAt != nil
 	}, 2*time.Second, 10*time.Millisecond)
 

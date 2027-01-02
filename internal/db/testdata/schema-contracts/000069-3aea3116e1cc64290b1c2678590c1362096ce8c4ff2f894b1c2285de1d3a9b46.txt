@@ -1,0 +1,1 @@
+Index historical issue close messages for lexical search on SQLite and PostgreSQL.

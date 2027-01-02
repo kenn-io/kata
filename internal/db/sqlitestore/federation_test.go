@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -232,7 +231,7 @@ func TestFederationQuarantineRecordAndActiveRoundTrip(t *testing.T) {
 	assert.Nil(t, active.SkipReason)
 }
 
-func TestFederationQuarantineRecordIsIdempotentPerProjectDirection(t *testing.T) {
+func TestFederationQuarantineRecordIsIdempotentPerFirstEvent(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
 	// Quarantine recording is binding-guarded (leave race); seed the binding.
@@ -250,7 +249,7 @@ func TestFederationQuarantineRecordIsIdempotentPerProjectDirection(t *testing.T)
 	second, err := d.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID:    p.ID,
 		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 10,
+		FirstEventID: 7,
 		LastEventID:  12,
 		EventUIDs:    []string{"evt-10"},
 		Error:        "second error",
@@ -276,16 +275,19 @@ func TestSkipFederationQuarantineAdvancesPushCursor(t *testing.T) {
 		ReplayHorizonEventID: 1,
 		PushEnabled:          true,
 		Actor:                "bound-actor",
-		PushCursorEventID:    3,
 		Enabled:              true,
 	})
+	require.NoError(t, err)
+	_, first, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "first", Author: "bound-actor"})
+	require.NoError(t, err)
+	_, last, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "last", Author: "bound-actor"})
 	require.NoError(t, err)
 	recorded, err := d.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID:    p.ID,
 		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 7,
-		LastEventID:  9,
-		EventUIDs:    []string{"evt-7", "evt-8", "evt-9"},
+		FirstEventID: first.ID,
+		LastEventID:  last.ID,
+		EventUIDs:    []string{first.UID, last.UID},
 		Error:        "hub rejected batch",
 		CreatedAt:    time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC),
 	})
@@ -311,7 +313,7 @@ func TestSkipFederationQuarantineAdvancesPushCursor(t *testing.T) {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	binding, err := d.FederationBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), binding.PushCursorEventID)
+	assert.Equal(t, last.ID, binding.PushCursorEventID)
 }
 
 func TestRetryFederationQuarantineLeavesPushCursorUnchanged(t *testing.T) {
@@ -625,16 +627,6 @@ func TestResetFederatedProjectIfNoPendingPushRejectsPendingLocalEvents(t *testin
 	require.Len(t, events, 2)
 	assert.Equal(t, "project.created", events[0].Type)
 	assert.Equal(t, evt.ID, events[1].ID)
-}
-
-func TestResetFederatedProjectIgnoresRejectedPendingClaims(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	dbtest.RunFederationResetIgnoresRejectedPendingClaims(t, d)
-}
-
-func TestFederationClaimCleanupUpdatesSnapshot(t *testing.T) {
-	dbtest.RunFederationClaimCleanupUpdatesSnapshot(t, openTestDB(t))
 }
 
 func TestResetFederatedProjectIfNoPendingPushIgnoresUnsupportedLocalEvents(t *testing.T) {
@@ -1628,8 +1620,9 @@ func TestEnableProjectFederationEmitsBaselineSnapshotsAtHorizon(t *testing.T) {
 	})
 	require.NoError(t, err)
 	p = projectMetaOut.Project
-	deleted, _, _, err = d.SoftDeleteIssue(ctx, deleted.ID, "bob", "")
+	deleted, deleteEvent, _, err := d.SoftDeleteIssue(ctx, deleted.ID, "bob", "")
 	require.NoError(t, err)
+	require.NotNil(t, deleteEvent)
 
 	binding, err := d.EnableProjectFederation(ctx, p.ID, "federation")
 	require.NoError(t, err)
@@ -1662,9 +1655,10 @@ func TestEnableProjectFederationEmitsBaselineSnapshotsAtHorizon(t *testing.T) {
 	assert.Equal(t, binding.ReplayHorizonEventID, enableEvent.ID)
 	require.Len(t, snapshots, 2)
 
-	for _, snapshot := range snapshots {
-		assert.Equal(t, enableEvent.HLCPhysicalMS, snapshot.HLCPhysicalMS)
-		assert.Equal(t, enableEvent.HLCCounter, snapshot.HLCCounter)
+	// A snapshot is dated at its issue's last change.
+	for issueUID, change := range map[string]db.Event{active.UID: metaOut.Event, deleted.UID: *deleteEvent} {
+		assert.Equal(t, change.HLCPhysicalMS, snapshots[issueUID].HLCPhysicalMS)
+		assert.Equal(t, change.HLCCounter, snapshots[issueUID].HLCCounter)
 	}
 
 	activePayload := unmarshalPayload[federationSnapshotPayload](t, snapshots[active.UID].Payload)
@@ -5154,6 +5148,29 @@ func TestFederatedSpokeWriteGatePushDisabledRejectsAndPushEnabledPermits(t *test
 	})
 }
 
+func TestFederatedSpokeRestartStoppedRecurrence(t *testing.T) {
+	t.Parallel()
+	d, ctx, p := setupTestProject(t)
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "review", Author: "tester"})
+	require.NoError(t, err)
+	in := db.CreateRecurrenceForIssueIn{
+		IssueID: issue.ID,
+		Recurrence: db.CreateRecurrenceIn{
+			ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2027-02-01", Timezone: "UTC",
+			Template: db.RecurrenceTemplate{Title: issue.Title},
+		},
+	}
+	out, err := d.CreateRecurrenceForIssue(ctx, in)
+	require.NoError(t, err)
+	upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, true)
+	_, err = d.SoftDeleteRecurrence(ctx, db.SoftDeleteRecurrenceIn{
+		RecurrenceID: out.Recurrence.ID, IfMatchRev: out.Recurrence.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	_, err = d.CreateRecurrenceForIssue(ctx, in)
+	require.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+}
+
 func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(context.Context, *sqlitestore.Store, db.Project, db.Recurrence) error{
@@ -5192,6 +5209,7 @@ func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 		},
 	}
 
+	cases["patch pull-only recurrence"] = cases["patch recurrence"]
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
 			d, ctx, p := setupTestProject(t)
@@ -5210,13 +5228,14 @@ func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, true)
+			unsupported := name == "create recurrence" || name == "patch recurrence"
+			upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, unsupported)
 
 			err = run(ctx, d, p, rec)
 
 			require.Error(t, err)
 			assert.ErrorIs(t, err, db.ErrFederatedReadOnly)
-			assert.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+			assert.Equal(t, unsupported, errors.Is(err, db.ErrFederatedSpokeUnsupported))
 		})
 	}
 }

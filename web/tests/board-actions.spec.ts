@@ -35,6 +35,29 @@ async function openBoard(page: Page, kata: KataFixture): Promise<void> {
   await expect(column(page, 'Open')).toBeVisible()
 }
 
+test('keeps board parents and columns collapsed across tabs', async ({ page, context, kata }) => {
+  const credentials = await kata.launch(page)
+  const parent = await kata.seedIssue(page, credentials, { title: 'Open task' })
+  await kata.seedIssue(page, credentials, {
+    title: 'Subtask',
+    links: [{ type: 'parent', to_ref: parent.short_id }],
+  })
+  await openBoard(page, kata)
+  const other = await context.newPage()
+  await openBoard(other, kata)
+
+  await page.getByRole('button', { name: 'Collapse Closed' }).click()
+  await expect(other.getByRole('button', { name: 'Expand Closed' })).toBeVisible()
+  await page.getByRole('button', { name: 'Hide subtasks of Open task' }).click()
+  await expect(other.getByRole('button', { name: 'Show 1 subtask of Open task' })).toBeVisible()
+  await other.getByRole('button', { name: 'Collapse In progress' }).click()
+  await expect(page.getByRole('button', { name: 'Expand In progress' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Show 1 subtask of Open task' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Expand Closed' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Expand In progress' })).toBeVisible()
+})
+
 test('claims an Open card from the keyboard, and the daemon records the owner', async ({
   page,
   kata,
@@ -157,6 +180,29 @@ test('Closed closes a card with no note or evidence in a local session', async (
   ).toBeVisible()
   await expect
     .poll(async () => (await issueState(page, kata, credentials, issue.uid)).status)
+    .toBe('closed')
+})
+
+test('the board close form finds a duplicate target', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  const target = await kata.seedIssue(page, credentials, { title: 'Canonical board task' })
+  const source = await kata.seedIssue(page, credentials, { title: 'Repeated board task' })
+  await openBoard(page, kata)
+
+  await page.getByRole('button', { name: `Actions for ${source.title}` }).click()
+  await page.getByRole('menuitem', { name: 'Move to Closed' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Complete task' })
+  await dialog.getByRole('radio', { name: /Duplicate/ }).click()
+  await dialog.getByRole('button', { name: /^Target issue/ }).click()
+  await dialog
+    .getByRole('combobox', { name: 'Target issue' })
+    .fill(`example-project#${target.short_id}`)
+  await dialog.getByRole('option', { name: /Canonical board task/ }).click()
+  await dialog.getByLabel('Completion note').fill('The canonical board task tracks this work.')
+  await dialog.getByRole('button', { name: 'Complete' }).click()
+
+  await expect
+    .poll(async () => (await issueState(page, kata, credentials, source.uid)).status)
     .toBe('closed')
 })
 

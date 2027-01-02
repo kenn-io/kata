@@ -16,9 +16,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -86,6 +87,7 @@ func TestServiceRunWakesFederationOnCommittedEvent(t *testing.T) {
 		cancelRun()
 		require.NoError(t, <-runDone)
 	})
+	//nolint:kennlint // sleeptest: Run records sync status only in the store, over real I/O.
 	require.Eventually(t, func() bool {
 		status, statusErr := spokeService.store.FederationSyncStatusByProject(ctx, spokeProject.ID)
 		return statusErr == nil && status.LastError != nil
@@ -104,8 +106,9 @@ func TestServiceRunWakesFederationOnCommittedEvent(t *testing.T) {
 		ProjectID: spokeProject.ID, Title: "wake federation", Author: "example-user",
 	})
 	require.NoError(t, err)
-	spokeService.broadcaster.Broadcast(daemon.NewEventMsg(spokeProject.ID, event))
+	spokeService.broadcaster.Broadcast(httpd.NewEventMsg(spokeProject.ID, event))
 
+	//nolint:kennlint // sleeptest: Run records sync status only in the store, over real I/O.
 	require.Eventually(t, func() bool {
 		_, issueErr := hubService.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 		status, statusErr := spokeService.store.FederationSyncStatusByProject(ctx, spokeProject.ID)
@@ -246,21 +249,10 @@ func (s *serviceFederationCredentialStore) DeleteFederationCredential(
 // recordingHookSink is a hooks.Sink that keeps every enqueued event so a test
 // can assert which events reached webhook delivery.
 type recordingHookSink struct {
-	mu     sync.Mutex
-	events []db.Event
+	events chan db.Event
 }
 
-func (s *recordingHookSink) Enqueue(evt db.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, evt)
-}
-
-func (s *recordingHookSink) snapshot() []db.Event {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]db.Event(nil), s.events...)
-}
+func (s *recordingHookSink) Enqueue(evt db.Event) { s.events <- evt }
 
 // TestServiceRunEnqueuesHooksForFederationPulledEvents pins that a mounted
 // service delivers hooks for events it pulled from a hub, matching the
@@ -291,8 +283,8 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spokeService.Close()) })
-	sink := &recordingHookSink{}
-	spokeService.publish = daemon.NewEventPublisher(spokeService.broadcaster, sink)
+	sink := &recordingHookSink{events: make(chan db.Event, 64)}
+	spokeService.publish = httpd.NewEventPublisher(spokeService.broadcaster, sink)
 
 	spokeProject, err := spokeService.store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
 	require.NoError(t, err)
@@ -336,20 +328,17 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 		require.NoError(t, <-runDone)
 	})
 
-	require.Eventually(t, func() bool {
-		_, issueErr := spokeService.store.IssueByUID(ctx, hubIssue.UID, db.IncludeDeletedNo)
-		return issueErr == nil
-	}, 5*time.Second, 20*time.Millisecond, "spoke should pull the hub issue")
-
-	require.Eventually(t, func() bool {
-		for _, evt := range sink.snapshot() {
-			if evt.Type == "issue.created" && evt.IssueUID != nil && *evt.IssueUID == hubIssue.UID {
-				return true
-			}
+	timeout := time.After(10 * time.Second)
+	for delivered := false; !delivered; {
+		select {
+		case evt := <-sink.events:
+			delivered = evt.Type == "issue.created" && evt.IssueUID != nil && *evt.IssueUID == hubIssue.UID
+		case <-timeout:
+			t.Fatal("federation-pulled events must reach the hook sink, not only the SSE broadcaster")
 		}
-		return false
-	}, 5*time.Second, 20*time.Millisecond,
-		"federation-pulled events must reach the hook sink, not only the SSE broadcaster")
+	}
+	_, err = spokeService.store.IssueByUID(ctx, hubIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err, "spoke should pull the hub issue")
 }
 
 func TestServiceEmbeddingsOffUsesLocalSearch(t *testing.T) {

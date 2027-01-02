@@ -1,9 +1,12 @@
 package hooks
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -253,13 +256,21 @@ func TestRunner_TimedOut_TermIgnore_Killed(t *testing.T) {
 func TestRunner_DaemonShutdown_BeforeWait(t *testing.T) {
 	rs := newRunnerSetup(t)
 	done := make(chan struct{})
+	ready, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ready.Close() })
 	go func() {
-		time.Sleep(50 * time.Millisecond)
-		close(done)
+		defer close(done)
+		if conn, err := ready.Accept(); err == nil {
+			_, _ = bufio.NewReader(conn).ReadString('\n')
+			_ = conn.Close()
+		}
 	}()
 	got := rs.runProbeWithDone(done, func(h *ResolvedHook) {
-		h.Args = []string{"sleep", "1s"}
-		h.Timeout = 5 * time.Second
+		h.Args = []string{"sleep", "30s", ready.Addr().String()}
+		h.Timeout = 20 * time.Second
 	})
 	if got.Result != "daemon_shutdown" {
 		t.Fatalf("result = %q, want daemon_shutdown", got.Result)
@@ -317,6 +328,41 @@ func TestRunner_EnvKataVars(t *testing.T) {
 	}
 }
 
+func TestRunnerReportsTheSameProjectNameInJSONAndEnv(t *testing.T) {
+	failing := func(context.Context, int64) (ProjectSnapshot, error) {
+		return ProjectSnapshot{}, errors.New("db down")
+	}
+	for name, tc := range map[string]struct {
+		resolver projectResolver
+		want     string
+	}{
+		"current name":                 {okProject, "kata"},
+		"event name when lookup fails": {failing, "github.com/wesm/kata"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rs := newRunnerSetup(t)
+			rs.deps.Project = tc.resolver
+			env := rs.runProbe(func(h *ResolvedHook) { h.Args = []string{"env", "KATA_PROJECT_NAME"} })
+			if got := strings.TrimSpace(readRecordOut(t, env.StdoutPath)); got != tc.want {
+				t.Fatalf("KATA_PROJECT_NAME = %q, want %q", got, tc.want)
+			}
+			stdin := rs.runProbe(func(h *ResolvedHook) { h.Args = []string{"stdin"} })
+			var envelope struct {
+				Project struct {
+					ID   int64  `json:"id"`
+					Name string `json:"name"`
+				} `json:"project"`
+			}
+			if err := json.Unmarshal([]byte(readRecordOut(t, stdin.StdoutPath)), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Project.ID != 3 || envelope.Project.Name != tc.want {
+				t.Fatalf("project = %+v, want id 3 and name %q", envelope.Project, tc.want)
+			}
+		})
+	}
+}
+
 func TestBuildEnvUsesTheConfiguredDaemonChildEnvironment(t *testing.T) {
 	env := buildEnv(
 		[]string{"PATH=/example/bin", "KATA_HOME=/example/home"},
@@ -343,5 +389,13 @@ func TestRunner_EnvUserOverridable_NotForKata(t *testing.T) {
 	out := readRecordOut(t, got.StdoutPath)
 	if strings.TrimSpace(out) != "visible" {
 		t.Fatalf("user env not visible: %q", out)
+	}
+}
+
+func TestBuildEnvDropsDaemonSession(t *testing.T) {
+	base := []string{"KATA_TRANSCRIPT_AGENT=starter", "KATA_TRANSCRIPT_SESSION_ID=starter", "CLAUDE_CODE_SESSION_ID=starter", "CODEX_THREAD_ID=starter", "codex_session_id=starter", "PATH=example"}
+	env := buildEnv(base, []string{"CODEX_THREAD_ID=hook"}, db.Event{}, AliasSnapshot{}, false)
+	if got := strings.Join(env, "\n"); strings.Contains(got, "=starter") || !strings.Contains(got, "CODEX_THREAD_ID=hook") || !strings.Contains(got, "PATH=example") {
+		t.Fatalf("unexpected hook environment: %v", env)
 	}
 }

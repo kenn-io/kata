@@ -724,3 +724,189 @@ indexes reads both tables once and blocks writes to them. Existing runtime
 grants remain sufficient; runtime credentials cannot migrate. Start the
 matching schema 65 binary after migration. Older binaries cannot open schema
 65; rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 66: GitHub issue snapshots
+
+The 65→66 migration adds a nullable `source_snapshot` column to `import_mappings`.
+The migration checks owner events and records the first assignee when GitHub last set the current owner and the assignment has no expiry. SQLite upgrades in place.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Adding the column locks
+the table while the migration reads events and updates matching rows. Existing runtime grants suffice.
+Restart with the schema 66 binary. To roll back, restore the backup and
+restart the matching older binary.
+
+## Schema 67: Import owner snapshots
+
+The 66→67 migration records the current owner for non-GitHub issues when the last assignment came from the importer and no snapshot exists. It reads issue events and updates import mappings. No new grants are required.
+
+Stop daemons and imports, back up the database, and run `kata storage postgres migrate` as the schema owner. Restart with the schema 67 binary. To roll back, restore the backup and the matching older binary.
+
+## Schema 68: file name search
+
+The 67→68 migration replaces ASCII punctuation with spaces when indexing
+titles, bodies, and comments. It stores comment search data in a new `tsv`
+column, which rewrites the comments table, rebuilds the comment index, and
+updates every issue search document. Allow time for both scans and the index
+build.
+
+Back up the database, stop daemons and imports, and run
+`kata storage postgres migrate` as the schema owner. No new grants are needed.
+Restart with a schema 68 binary. To roll back, restore the backup and use
+the matching older binary.
+
+## Schema 69: close message search
+
+`kata search` can find words that appear only in the message written when an
+issue was closed. The 68→69 migration raises the planner cost of
+`kata_search_vector`, builds the partial GIN index
+`idx_events_close_message_search` on `issue.closed` events, and runs
+`ANALYZE events`. Fresh installs get the same cost and index. The index covers
+the complete words in each message's first 100,000 characters, to stay under
+PostgreSQL's 1 MiB limit for one search document.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+index scans the event log and blocks event writes, so allow an offline window
+that fits the table's size. Existing runtime grants remain sufficient; runtime
+credentials cannot migrate. Start the matching schema 69 binary after
+migration. Older binaries cannot open schema 69; rollback requires the
+pre-upgrade backup and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 70: SQLite link history
+
+Schema 70 advances the version without changing the PostgreSQL schema or data.
+
+## Schema 71: issue sync binding identity
+
+Schema 71 replaces the project-only uniqueness constraint on issue sync
+bindings with two unique indexes. The index on project and provider lets a
+project hold one binding for each provider. The index on project and source key
+stops two bindings from sharing a source key, because import mappings name a
+source by project and source key only. Existing data cannot break either index,
+because earlier schemas allowed one binding per project.
+
+Stop the daemon and back up the database. On PostgreSQL, run the forward
+migration as the schema owner before starting the matching binary. The
+migration locks the binding table while replacing the constraint and creating
+the indexes. Existing grants suffice. SQLite rebuilds the binding table in one
+transaction on first start. Older binaries cannot open schema 71. To roll back,
+restore the backup and use the matching older binary.
+
+## Schema 72: comment vectors
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+for creating four empty `comment_vector_*` tables, their indexes and the
+generation sequence when the issue vector catalog exists. Existing issue
+vectors stay intact. Without pgvector the migration advances the version
+alone. Preparing the schema after installing pgvector creates both catalogs.
+
+Apply the [runtime role grants](../operations/postgres.md) to the new tables
+and sequence before restarting. Older binaries cannot open schema 72.
+Rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 74: search folding
+
+Board search and task pickers ignore the same
+[case and accent differences](../reference/cli.md#case-and-accents) on
+PostgreSQL and SQLite. The 73→74 migration adds the function `kata_fold(text)`,
+which removes those differences from text before it is stored or compared. The
+function requires a database with `UTF8` encoding and a PostgreSQL build with
+ICU support (PostgreSQL's default). The migration refuses a database with
+another encoding, and operators
+[convert it to UTF-8](../operations/postgres.md#convert-a-database-to-utf-8).
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+that grows with the amount of issue and comment text. The migration stores
+folded titles, bodies, and comments in new columns and rewrites the `comments`
+table. Full-text search (`kata search`) keeps using PostgreSQL's `unaccent`
+configuration without rebuilding search vectors or the close message index.
+
+No new grants are needed unless you revoked the default `EXECUTE` privilege on
+functions. If you did, grant the runtime role `EXECUTE` on `kata_fold(text)`
+before restarting. Older binaries cannot open schema 74. Rollback requires the
+pre-upgrade backup and matching older binary.
+
+SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 75: several quarantines in one project
+
+The 74→75 migration replaces the unique index
+`uniq_federation_quarantine_active`. It now covers the project, the direction,
+and the first event, so a direct spoke can hold each task the hub refused in its
+own [quarantine](../operations/federation.md#quarantine). Existing rows satisfy
+the new index, because earlier schemas allowed one active quarantine for each
+project and direction. The migration changes no data.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+## Schema 76: issue status history index
+
+The 75→76 migration adds the partial index `idx_events_issue_status` on
+`events(issue_uid, id)`. It covers creates, closes, reopens, moves, snapshots,
+and updates that set the status or closing time. Kata uses it to find the close
+behind a closed issue without reading the issue's other edits.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner before starting the matching
+binary. Building the index reads every `events` row once and blocks event writes
+until it finishes. The migration adds no tables or columns, so existing grants
+suffice. Older binaries cannot open schema 76. Rollback requires the pre-upgrade
+backup and matching older binary.
+
+SQLite builds the index
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup)
+on first start.
+
+## Schema 77: search data size
+
+PostgreSQL refuses search data over 1 MiB for one text, which a list of about
+10,500 links exceeds. The 76→77 migration replaces the function
+`kata_search_vector(text)`. A text that is too long is now saved with the
+separated words of its first 100,000 characters indexed, where the save used to
+fail with SQLSTATE 54000. If even those exceed the limit, for example because
+the server's `unaccent` rules expand the text, the text is saved without search
+data.
+
+The function returns the same result as before for every text already stored, so
+the migration rewrites no rows and rebuilds no index. It finishes at once.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 77. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite has no such limit and only records the new
+version, [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 78: batch-scaled federation link and project event indexes
+
+Scoped federation pushes, spoke pulls, and relay deliveries previously scanned
+each project's event log for `project.%` records and replayed link-affecting
+events across the entire binding group. The 77→78 migration adds the partial
+index `idx_events_project_events` on `events(project_id, id)` for `project.%`
+rows, the immutable SQL function `kata_event_link_uids(text, text, text)`, and
+the partial GIN index `idx_events_link_uids` (`WITH (fastupdate = off)` so
+pending-list writes do not stall zero-match probes) over link-bearing event
+endpoints, then runs `ANALYZE events`. Events without links are excluded from
+the GIN index. Fresh PostgreSQL databases include the same function and indexes.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Building both indexes
+reads `events` and blocks event writes while it runs, so allow an offline
+window sized for the event log. No new table grants are needed unless you
+revoked the default `EXECUTE` privilege on functions; if you did, grant the
+runtime role `EXECUTE` on `kata_event_link_uids(text, text, text)` before
+restarting. Older binaries cannot open schema 78. Rollback requires the
+pre-upgrade backup and matching older binary.
+
+SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup):
+it adds `idx_events_project_events`, the derived `event_link_refs` lookup table
+and its triggers on `events`, and backfills existing link-bearing events in the
+same transaction.

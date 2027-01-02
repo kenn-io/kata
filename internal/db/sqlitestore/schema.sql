@@ -233,10 +233,130 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_project_events ON events(project_id, id) WHERE type LIKE 'project.%';
+CREATE INDEX idx_events_link_history ON events(
+  project_id, id, uid, origin_instance_uid, issue_uid, related_issue_uid, type, actor,
+  hlc_physical_ms, hlc_counter, created_at
+) WHERE type IN ('issue.created','issue.linked','issue.links_changed','issue.moved','issue.restored','issue.snapshot','issue.soft_deleted','issue.unlinked','project.author_rewritten');
+CREATE TABLE event_link_refs (
+  issue_uid TEXT NOT NULL,
+  event_id  INTEGER NOT NULL,
+  PRIMARY KEY (issue_uid, event_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_event_link_refs_event ON event_link_refs(event_id);
+CREATE TRIGGER events_ai_link_refs AFTER INSERT ON events
+WHEN NEW.type IN ('issue.linked','issue.unlinked','issue.links_changed','issue.created','issue.snapshot','issue.moved')
+BEGIN
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.from_uid') = 'text' THEN json_extract(NEW.payload, '$.from_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.to_uid') = 'text' THEN json_extract(NEW.payload, '$.to_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.link_from_uid') = 'text' THEN json_extract(NEW.payload, '$.link_from_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.link_to_uid') = 'text' THEN json_extract(NEW.payload, '$.link_to_uid') END
+  ) WHERE NEW.type IN ('issue.linked','issue.unlinked') AND typeof(uid) = 'text' AND uid <> '';
+
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.parent_set_uid') = 'text' THEN json_extract(NEW.payload, '$.parent_set_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.parent_removed_uid') = 'text' THEN json_extract(NEW.payload, '$.parent_removed_uid') END
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocks_added_uids') = 'array' THEN json_extract(NEW.payload, '$.blocks_added_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocks_removed_uids') = 'array' THEN json_extract(NEW.payload, '$.blocks_removed_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocked_by_added_uids') = 'array' THEN json_extract(NEW.payload, '$.blocked_by_added_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocked_by_removed_uids') = 'array' THEN json_extract(NEW.payload, '$.blocked_by_removed_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.related_added_uids') = 'array' THEN json_extract(NEW.payload, '$.related_added_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.related_removed_uids') = 'array' THEN json_extract(NEW.payload, '$.related_removed_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+  ) WHERE NEW.type = 'issue.links_changed' AND typeof(uid) = 'text' AND uid <> '';
+
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL
+    SELECT json_extract(j.value, '$.to_issue_uid')
+      FROM json_each(CASE WHEN json_type(NEW.payload, '$.links') = 'array' THEN json_extract(NEW.payload, '$.links') ELSE '[]' END) AS j
+     WHERE j.type = 'object' AND json_type(j.value, '$.to_issue_uid') = 'text'
+  ) WHERE NEW.type IN ('issue.created','issue.snapshot')
+      AND json_type(NEW.payload, '$.links') = 'array'
+      AND json_array_length(NEW.payload, '$.links') > 0
+      AND typeof(uid) = 'text' AND uid <> '';
+
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL
+    SELECT json_extract(j.value, '$.to_issue_uid')
+      FROM json_each(CASE WHEN json_type(NEW.payload, '$.snapshot') = 'object' AND json_type(NEW.payload, '$.snapshot.links') = 'array' THEN json_extract(NEW.payload, '$.snapshot.links') ELSE '[]' END) AS j
+     WHERE j.type = 'object' AND json_type(j.value, '$.to_issue_uid') = 'text'
+  ) WHERE NEW.type = 'issue.moved'
+      AND json_type(NEW.payload, '$.snapshot') = 'object'
+      AND json_type(NEW.payload, '$.snapshot.links') = 'array'
+      AND json_array_length(NEW.payload, '$.snapshot.links') > 0
+      AND typeof(uid) = 'text' AND uid <> '';
+END;
+CREATE TRIGGER events_au_link_refs AFTER UPDATE OF type, issue_uid, payload ON events
+WHEN OLD.type IN ('issue.linked','issue.unlinked','issue.links_changed','issue.created','issue.snapshot','issue.moved')
+  OR NEW.type IN ('issue.linked','issue.unlinked','issue.links_changed','issue.created','issue.snapshot','issue.moved')
+BEGIN
+  DELETE FROM event_link_refs WHERE event_id = OLD.id;
+
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.from_uid') = 'text' THEN json_extract(NEW.payload, '$.from_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.to_uid') = 'text' THEN json_extract(NEW.payload, '$.to_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.link_from_uid') = 'text' THEN json_extract(NEW.payload, '$.link_from_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.link_to_uid') = 'text' THEN json_extract(NEW.payload, '$.link_to_uid') END
+  ) WHERE NEW.type IN ('issue.linked','issue.unlinked') AND typeof(uid) = 'text' AND uid <> '';
+
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.parent_set_uid') = 'text' THEN json_extract(NEW.payload, '$.parent_set_uid') END
+    UNION ALL SELECT CASE WHEN json_type(NEW.payload, '$.parent_removed_uid') = 'text' THEN json_extract(NEW.payload, '$.parent_removed_uid') END
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocks_added_uids') = 'array' THEN json_extract(NEW.payload, '$.blocks_added_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocks_removed_uids') = 'array' THEN json_extract(NEW.payload, '$.blocks_removed_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocked_by_added_uids') = 'array' THEN json_extract(NEW.payload, '$.blocked_by_added_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.blocked_by_removed_uids') = 'array' THEN json_extract(NEW.payload, '$.blocked_by_removed_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.related_added_uids') = 'array' THEN json_extract(NEW.payload, '$.related_added_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+    UNION ALL SELECT j.value FROM json_each(CASE WHEN json_type(NEW.payload, '$.related_removed_uids') = 'array' THEN json_extract(NEW.payload, '$.related_removed_uids') ELSE '[]' END) AS j WHERE j.type = 'text'
+  ) WHERE NEW.type = 'issue.links_changed' AND typeof(uid) = 'text' AND uid <> '';
+
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL
+    SELECT json_extract(j.value, '$.to_issue_uid')
+      FROM json_each(CASE WHEN json_type(NEW.payload, '$.links') = 'array' THEN json_extract(NEW.payload, '$.links') ELSE '[]' END) AS j
+     WHERE j.type = 'object' AND json_type(j.value, '$.to_issue_uid') = 'text'
+  ) WHERE NEW.type IN ('issue.created','issue.snapshot')
+      AND json_type(NEW.payload, '$.links') = 'array'
+      AND json_array_length(NEW.payload, '$.links') > 0
+      AND typeof(uid) = 'text' AND uid <> '';
+
+  INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+  SELECT uid, NEW.id FROM (
+    SELECT NEW.issue_uid AS uid
+    UNION ALL
+    SELECT json_extract(j.value, '$.to_issue_uid')
+      FROM json_each(CASE WHEN json_type(NEW.payload, '$.snapshot') = 'object' AND json_type(NEW.payload, '$.snapshot.links') = 'array' THEN json_extract(NEW.payload, '$.snapshot.links') ELSE '[]' END) AS j
+     WHERE j.type = 'object' AND json_type(j.value, '$.to_issue_uid') = 'text'
+  ) WHERE NEW.type = 'issue.moved'
+      AND json_type(NEW.payload, '$.snapshot') = 'object'
+      AND json_type(NEW.payload, '$.snapshot.links') = 'array'
+      AND json_array_length(NEW.payload, '$.snapshot.links') > 0
+      AND typeof(uid) = 'text' AND uid <> '';
+END;
+CREATE TRIGGER events_ad_link_refs AFTER DELETE ON events
+WHEN OLD.type IN ('issue.linked','issue.unlinked','issue.links_changed','issue.created','issue.snapshot','issue.moved')
+BEGIN
+  DELETE FROM event_link_refs WHERE event_id = OLD.id;
+END;
 CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NULL;
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
+CREATE INDEX idx_events_issue_status ON events(issue_uid, id) WHERE type IN ('issue.created','issue.snapshot','issue.restated','issue.closed','issue.reopened','issue.moved') OR (type = 'issue.updated' AND (json_type(payload, '$.status') IS NOT NULL OR json_type(payload, '$.closed_at') IS NOT NULL));
 CREATE INDEX idx_events_moved_from ON events(json_extract(payload, '$.from_project_uid'), json_extract(payload, '$.from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events(json_extract(payload, '$.from_project_uid'), id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
@@ -393,7 +513,7 @@ CREATE TABLE federation_sync_status (
 
 CREATE TABLE issue_sync_bindings (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id       INTEGER NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  project_id       INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   provider         TEXT NOT NULL,
   source_key       TEXT NOT NULL,
   remote_id        TEXT NOT NULL,
@@ -410,6 +530,10 @@ CREATE TABLE issue_sync_bindings (
   CHECK (length(trim(display_name)) > 0),
   CHECK (interval_seconds > 0)
 );
+CREATE UNIQUE INDEX idx_issue_sync_bindings_identity
+  ON issue_sync_bindings(project_id, source_key);
+CREATE UNIQUE INDEX idx_issue_sync_bindings_provider
+  ON issue_sync_bindings(project_id, provider);
 CREATE INDEX idx_issue_sync_bindings_due
   ON issue_sync_bindings(enabled, project_id, interval_seconds);
 
@@ -460,7 +584,7 @@ CREATE TABLE federation_quarantine (
   CHECK (skipped_at IS NULL OR length(trim(skipped_by)) > 0)
 );
 CREATE UNIQUE INDEX uniq_federation_quarantine_active
-  ON federation_quarantine(project_id, direction)
+  ON federation_quarantine(project_id, direction, first_event_id)
   WHERE skipped_at IS NULL;
 
 CREATE TABLE federation_enrollments (
@@ -559,37 +683,57 @@ CREATE TABLE meta (
 );
 INSERT INTO meta(key, value) VALUES ('created_by_version', '0.1.0');
 
--- Index each issue and comment independently so writes only touch their document.
+-- Index each issue, comment, and close message independently so writes only touch their document.
 CREATE VIRTUAL TABLE issues_fts USING fts5(
   title, body,
-  content='', tokenize='unicode61 remove_diacritics 2'
+  content='', tokenize='unicode61 remove_diacritics 0'
 );
 CREATE VIRTUAL TABLE comments_fts USING fts5(
   body,
-  content='', tokenize='unicode61 remove_diacritics 2'
+  content='', tokenize='unicode61 remove_diacritics 0'
 );
 
--- Contentless FTS5 deletes require the previously indexed values.
+CREATE VIRTUAL TABLE close_messages_fts USING fts5(
+  message,
+  content='', tokenize='unicode61 remove_diacritics 0'
+);
+
+-- Contentless FTS5 deletes require the previously indexed values, so a change
+-- to what kata_fold returns needs a schema step that rebuilds these tables.
 -- Soft-deleted issues remain indexed for include-deleted searches.
 CREATE TRIGGER issues_ai_fts AFTER INSERT ON issues BEGIN
-  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, NEW.title, NEW.body);
+  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, kata_fold(NEW.title), kata_fold(NEW.body));
 END;
 CREATE TRIGGER issues_au_fts AFTER UPDATE OF title, body ON issues BEGIN
-  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, OLD.title, OLD.body);
-  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, NEW.title, NEW.body);
+  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, kata_fold(OLD.title), kata_fold(OLD.body));
+  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, kata_fold(NEW.title), kata_fold(NEW.body));
 END;
 CREATE TRIGGER issues_ad_fts AFTER DELETE ON issues BEGIN
-  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, OLD.title, OLD.body);
+  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, kata_fold(OLD.title), kata_fold(OLD.body));
 END;
 CREATE TRIGGER comments_ai_fts AFTER INSERT ON comments BEGIN
-  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, NEW.body);
+  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, kata_fold(NEW.body));
 END;
 CREATE TRIGGER comments_au_fts AFTER UPDATE OF body ON comments BEGIN
-  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
-  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, NEW.body);
+  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, kata_fold(OLD.body));
+  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, kata_fold(NEW.body));
 END;
 CREATE TRIGGER comments_ad_fts AFTER DELETE ON comments BEGIN
-  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
+  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, kata_fold(OLD.body));
+END;
+
+CREATE TRIGGER events_ai_close_fts AFTER INSERT ON events
+WHEN NEW.type = 'issue.closed' AND json_type(NEW.payload, '$.message') = 'text'
+  AND json_extract(NEW.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(rowid, message) VALUES (NEW.id, kata_fold(json_extract(NEW.payload, '$.message')));
+END;
+CREATE TRIGGER events_ad_close_fts AFTER DELETE ON events
+WHEN OLD.type = 'issue.closed' AND json_type(OLD.payload, '$.message') = 'text'
+  AND json_extract(OLD.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(close_messages_fts, rowid, message)
+    VALUES ('delete', OLD.id, kata_fold(json_extract(OLD.payload, '$.message')));
 END;
 
 CREATE TABLE import_mappings (
@@ -608,6 +752,7 @@ CREATE TABLE import_mappings (
   observed_status_at DATETIME,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),
@@ -929,3 +1074,5 @@ CREATE TABLE mcp_event_subscriptions (
 CREATE INDEX idx_mcp_event_subscriptions_due ON mcp_event_subscriptions(state, next_attempt_at);
 CREATE INDEX idx_mcp_event_subscriptions_principal_callback ON mcp_event_subscriptions(principal_key, callback_url);
 CREATE INDEX idx_mcp_event_subscriptions_ended ON mcp_event_subscriptions(state, ended_at);
+
+CREATE INDEX idx_events_next_claim ON events(project_id, json_extract(payload, '$.idempotency_key'), id DESC) WHERE type = 'issue.assigned';

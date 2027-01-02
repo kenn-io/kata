@@ -10,19 +10,21 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
+	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/tui/termtext"
 )
 
 // moveAPI moves an issue and its descendants to another project, or previews
 // the move. A client that cannot is refused with a message when M is pressed.
 type moveAPI interface {
-	MoveIssue(ctx context.Context, projectID int64, ref string, in MoveInput) (*MutationResp, error)
+	MoveIssue(ctx context.Context, projectID int64, ref string, in tuiclient.MoveInput) (*tuiclient.MutationResp, error)
 }
 
 // moveChoice is one project the picker offers; label tells same-named
 // projects apart.
 type moveChoice struct {
-	project ProjectSummary
+	project tuiclient.ProjectSummary
 	label   string
 }
 
@@ -54,7 +56,7 @@ type moveState struct {
 	loading bool
 
 	filter   textinput.Model
-	projects []ProjectSummary
+	projects []tuiclient.ProjectSummary
 	cursor   int
 	// nameContext maps a project UID to the area or UID shown beside a
 	// name another project shares.
@@ -63,7 +65,7 @@ type moveState struct {
 	// previewed descendant lives.
 	projectNames map[int64]string
 
-	chosen  ProjectSummary
+	chosen  tuiclient.ProjectSummary
 	preview *movePreview
 	err     string
 	note    string
@@ -101,7 +103,7 @@ func (m Model) closeMoveForm() Model {
 type moveProjectsMsg struct {
 	connGen  uint64
 	formGen  int64
-	projects []ProjectSummary
+	projects []tuiclient.ProjectSummary
 	err      error
 }
 
@@ -110,7 +112,7 @@ type movePreviewMsg struct {
 	connGen uint64
 	formGen int64
 	seq     int
-	resp    *MutationResp
+	resp    *tuiclient.MutationResp
 	err     error
 }
 
@@ -136,9 +138,9 @@ func (m Model) moveWaiting() bool { return m.undoInFlight || m.reopenLookupPendi
 
 // moveTarget is the issue M acts on: the selected row of the plain issue list,
 // and nothing in any other view, pane or context.
-func (m Model) moveTarget() (formTarget, Issue, bool) {
+func (m Model) moveTarget() (formTarget, tuiclient.Issue, bool) {
 	if (m.view != viewList && m.view != viewDetail) || !m.listIsActive() || m.moveBlockedByContext() || m.moveWaiting() {
-		return formTarget{}, Issue{}, false
+		return formTarget{}, tuiclient.Issue{}, false
 	}
 	return m.activeIssueTarget()
 }
@@ -175,7 +177,7 @@ func (m Model) routeMoveKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 func (m Model) fetchMoveProjects() tea.Cmd {
 	apiClient, connGen, formGen := m.api, m.connGen, m.move.formGen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(apiClient)
+		ctx, cancel := tuiclient.RequestContext(apiClient)
 		defer cancel()
 		projects, err := apiClient.ListProjects(ctx)
 		return moveProjectsMsg{connGen: connGen, formGen: formGen, projects: projects, err: err}
@@ -203,7 +205,7 @@ func (m Model) handleMoveProjects(msg moveProjectsMsg) Model {
 		}
 		s.projects = append(s.projects, p)
 	}
-	slices.SortFunc(s.projects, func(a, b ProjectSummary) int {
+	slices.SortFunc(s.projects, func(a, b tuiclient.ProjectSummary) int {
 		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
 			return c
 		}
@@ -217,8 +219,8 @@ func (m Model) handleMoveProjects(msg moveProjectsMsg) Model {
 // moveDestinationContexts names what tells same-named projects apart, as the
 // web's move dialog does: the project's area when no other project of that
 // name shares it, otherwise its UID. A project with a unique name needs none.
-func moveDestinationContexts(projects []ProjectSummary) map[string]string {
-	groups := map[string][]ProjectSummary{}
+func moveDestinationContexts(projects []tuiclient.ProjectSummary) map[string]string {
+	groups := map[string][]tuiclient.ProjectSummary{}
 	for _, p := range projects {
 		key := strings.ToLower(strings.TrimSpace(p.Name))
 		groups[key] = append(groups[key], p)
@@ -245,16 +247,18 @@ func moveDestinationContexts(projects []ProjectSummary) map[string]string {
 	return nameContext
 }
 
-// choices are the projects whose name or context contains the filter text,
-// in any case.
+// choices matches each word against the project name or displayed context, ignoring order, case, and accents.
 func (s moveState) choices() []moveChoice {
-	query := strings.ToLower(strings.TrimSpace(s.filter.Value()))
+	words := strings.Fields(textmatch.Fold(s.filter.Value()))
 	var out []moveChoice
+projects:
 	for _, p := range s.projects {
 		extra := s.nameContext[p.UID]
-		if query != "" && !strings.Contains(strings.ToLower(p.Name), query) &&
-			!strings.Contains(strings.ToLower(extra), query) {
-			continue
+		name, detail := textmatch.Fold(p.Name), textmatch.Fold(extra)
+		for _, word := range words {
+			if !strings.Contains(name, word) && !strings.Contains(detail, word) {
+				continue projects
+			}
 		}
 		label := p.Name
 		if extra != "" {
@@ -337,7 +341,7 @@ func (m Model) dispatchMovePreview() (Model, tea.Cmd) {
 	s.seq++
 	s.sending, s.err = true, ""
 	m.move = s
-	in := MoveInput{Actor: m.list.actor, ToProjectUID: s.chosen.UID, DryRun: true}
+	in := tuiclient.MoveInput{Actor: m.list.actor, ToProjectUID: s.chosen.UID, DryRun: true}
 	connGen, formGen, seq := m.connGen, s.formGen, s.seq
 	request := m.moveRequest(in)
 	return m, func() tea.Msg {
@@ -348,10 +352,10 @@ func (m Model) dispatchMovePreview() (Model, tea.Cmd) {
 
 // moveRequest is the daemon call for the open form's issue, shared by the
 // preview and the move itself.
-func (m Model) moveRequest(in MoveInput) func() (*MutationResp, error) {
+func (m Model) moveRequest(in tuiclient.MoveInput) func() (*tuiclient.MutationResp, error) {
 	mover, target := m.move.mover, m.move.target
-	return func() (*MutationResp, error) {
-		ctx, cancel := requestContext(mover)
+	return func() (*tuiclient.MutationResp, error) {
+		ctx, cancel := tuiclient.RequestContext(mover)
 		defer cancel()
 		return mover.MoveIssue(ctx, target.projectID, target.issueShortID, in)
 	}
@@ -365,7 +369,7 @@ func (m Model) handleMovePreview(msg movePreviewMsg) Model {
 	s := m.move
 	s.sending = false
 	if msg.err != nil {
-		s.preview = nil
+		s.preview, s.note = nil, ""
 		s.err = sanitizeForDisplay(msg.err.Error())
 		m.move = s
 		return m
@@ -385,7 +389,7 @@ func (m Model) handleMovePreview(msg movePreviewMsg) Model {
 		if name := s.projectNames[issue.ProjectID]; name != "" {
 			ref = name + ref
 		}
-		preview.descendants = append(preview.descendants, sanitizeForLine(ref+" "+issue.Title))
+		preview.descendants = append(preview.descendants, sanitizeForLine(ref)+" "+sanitizeProseLine(issue.Title))
 	}
 	s.preview = preview
 	m.move = s
@@ -403,7 +407,7 @@ func (m Model) dispatchMove() (Model, tea.Cmd) {
 	}
 	s.sending, s.err, s.note = true, "", ""
 	m.move = s
-	in := MoveInput{Actor: m.list.actor, ToProjectUID: s.chosen.UID, IfMatchRevision: s.preview.revision}
+	in := tuiclient.MoveInput{Actor: m.list.actor, ToProjectUID: s.chosen.UID, IfMatchRevision: s.preview.revision}
 	formGen := s.formGen
 	request := m.moveRequest(in)
 	return m, withConnGen(func() tea.Msg {
@@ -498,9 +502,9 @@ func (m Model) dropMovedIssues(anchor string, gone []string) (Model, tea.Cmd) {
 // child, or a Back entry, or that shows no issue yet. A pane inspecting an
 // unrelated issue keeps it and its Back history.
 func (dm detailModel) withoutIssues(gone ...string) detailModel {
-	shows := func(issue *Issue) bool { return issue != nil && slices.Contains(gone, issue.UID) }
+	shows := func(issue *tuiclient.Issue) bool { return issue != nil && slices.Contains(gone, issue.UID) }
 	if dm.issue != nil && !shows(dm.issue) &&
-		!slices.ContainsFunc(dm.children, func(child Issue) bool { return shows(&child) }) &&
+		!slices.ContainsFunc(dm.children, func(child tuiclient.Issue) bool { return shows(&child) }) &&
 		!slices.ContainsFunc(dm.navStack, func(prev detailModel) bool { return shows(prev.issue) }) {
 		return dm
 	}

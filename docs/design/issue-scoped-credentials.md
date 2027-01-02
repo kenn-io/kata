@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-18
+last_edited: 2026-12-24
 ---
 
 # Issue-scoped credentials
@@ -185,7 +185,8 @@ Unknown routes deny scoped callers.
 | --- | --- |
 | Show/list/search/ready/next and bounded issue graphs | Restrict to accessible issues before counts, ordering, pagination, snippets, or candidate expansion. |
 | Project catalog and lookup | Return only `P`, with the identity fields needed by CLI/MCP: ID, UID, name, revision, and active status. Return empty metadata and zero creation timestamps in required response fields; redact aliases, host paths, integration state, and project-wide aggregates. |
-| Issue fields, comments, labels, metadata, priority, assignment, claim/unassign | Permit existing ordinary operations on accessible targets with existing validation and actor rules. Label discovery contains only labels on accessible issues. |
+| Issue fields, comments, labels, metadata, priority, assignment, claim/unassign | Permit existing ordinary operations on accessible targets with existing validation and actor rules. Label discovery contains only labels on accessible issues. Non-null `attachment.*` metadata writes are denied (`403 scoped_operation_forbidden`); setting an `attachment.*` key to `null` to unlink an attachment stays permitted. |
+| Attachments | Permit uploading new attachments to accessible issues, downloading existing attachments on accessible issues, and unlinking attachments (`attachment.*` set to `null`). Linking existing Docbank files (`POST .../attachments/links`) is denied (`403 scoped_operation_forbidden`) so a scoped token cannot read files from unrelated issues or elsewhere in the shared vault. |
 | Issue creation | Require an accessible parent and create the child plus parent link in one transaction. |
 | Close and reopen | Permit normal evidenced transitions; every referenced issue must be accessible. Preserve all real blocker, child, revision, and completion checks. |
 | Related and dependency links | Permit ordinary changes only when both endpoints are accessible. No change may modify an inaccessible peer. |
@@ -337,8 +338,16 @@ Web token exchange accepts a scoped credential without widening it. Sessions
 retain its token ID and effective scope, expire no later than the token, and
 revalidate the live token on requests and streaming frames. Preserve cookie plus
 tab-header authority, CSRF checks, per-tab isolation, and rejection handling.
-On expiry/revocation the browser clears writable drafts/authority and requires
-fresh authentication; it must not silently acquire owner-local authority.
+On expiry or revocation the browser drops its authority and requires fresh
+authentication; it must not silently acquire owner-local authority. It clears
+unsaved edits except description, comment, title, completion note, new task, and
+board question drafts, which stay in the tab's session storage. Drafts typed
+under an account come back only for that account, whichever token it signs in
+with. A shared token names no account, so drafts typed under one come back to
+anyone who signs in with the server's shared token in that tab, until the server
+switches to per-person tokens. On a remote daemon, no new token sign-in brings
+drafts back, even for the same account. After a session is rejected, a kept
+comment can't be posted until it's edited.
 
 Expose the effective root/project and fixed allowed actions through existing
 caller capability metadata, so TUI, browser, CLI, and MCP can present the same
@@ -403,15 +412,16 @@ per-token trees or duplicate policy in clients.
 
 The main implementation locations are:
 
-- `internal/daemon/handlers_tokens.go`, `identity.go`, and `auth.go` for token
-  issuance and principal resolution; `claims_auth.go` also handles lease auth.
-- `internal/daemon/host_operation_policy*.go` for route classifications, with
+- `internal/daemon/projectapi/handlers_tokens.go` for token issuance.
+- `internal/daemon/httpd/identity.go` and `auth.go` for principal resolution;
+  `claims_auth.go` also handles lease auth.
+- `internal/daemon/httpd/host_operation_policy*.go` for route classifications, with
   explicit scoped decisions added rather than assuming a whole class is safe.
 - `internal/db/storage.go` and both storage implementations for scoped reads,
   atomic authorization, lifecycle persistence, replay, and migration support.
-- `internal/daemon/handlers_events.go` and UI snapshot/session code for shared
+- `internal/daemon/eventapi/handlers_events.go` and UI snapshot/session code for shared
   projections, stream revalidation, authority-aware caching, and browser scope.
-- `internal/api`, generated clients, `cmd/kata/tokens.go`, and
+- `internal/api`, generated clients, `internal/cli/projectcmd/tokens.go`, and
   `internal/mcp/tokens.go` for the common issuance contract and safe file output.
 
 These responsibilities use existing daemon and storage interfaces.

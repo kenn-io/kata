@@ -1,7 +1,7 @@
 ---
 title: Hosted mode
 description: Run the Kata daemon on hosted platforms that provide a Heroku-style PORT environment variable.
-last_edited: 2026-11-20
+last_edited: 2026-12-27
 ---
 
 # Hosted mode
@@ -81,6 +81,15 @@ discover it. Route the SPA, hashed assets, browser-session routes, data API, and
 `/api/v1/events/stream` to the same daemon, and disable response buffering for
 the event stream so authenticated invalidations flush immediately.
 
+Without `KATA_WEB_PUBLIC_ORIGIN`, a non-loopback listener, including the one from
+`PORT`, also opens a loopback browser address that needs no token. Anyone who can
+connect from inside the same container, or from the same host when Kata runs
+without a container or with host networking, can use Kata there as the daemon
+owner. Visitors to the network address still need its configured sign-in. Setting
+`KATA_WEB_PUBLIC_ORIGIN` turns the loopback address off; see
+[Configuration](../reference/configuration.md#daemon-config) for the other
+settings that do.
+
 If you open a hosted deep link without browser authority, Kata shows token login
 and returns you to that path after exchange. The browser retains only its paired
 cookie and session-header credentials along with its CSRF value; a fresh tab
@@ -109,6 +118,10 @@ authority.
 The daemon handles `SIGTERM` gracefully. HTTP handlers get up to 10 seconds to
 drain, within a shared 25-second budget for handlers, background workers, and
 hooks before the process exits.
+
+As soon as shutdown starts, Kata cancels requests that are still running. They
+return `503` with code `shutting_down`. A write that gets this response may
+already have been saved, so check before you repeat it.
 
 ## Single-instance assumption
 

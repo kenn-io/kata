@@ -25,9 +25,9 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/lazyre"
-	"go.kenn.io/kata/internal/processtree"
 	protocol "go.kenn.io/kata/pkg/connector"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/processtree"
 )
 
 const (
@@ -841,7 +841,7 @@ func awaitCommandOutcome(
 		timer := time.NewTimer(connectorProcessCleanupGrace)
 		defer timer.Stop()
 		select {
-		case <-waitResult:
+		case <-waitResult: //nolint:errcheck // kill caused this exit; contextCause is the reason to report, not the exit status
 			if terminationErr != nil {
 				return terminationErr, contextCause
 			}

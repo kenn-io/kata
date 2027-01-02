@@ -133,6 +133,14 @@ func TestReadTUIConfig(t *testing.T) {
 	}
 }
 
+func clearEmbeddingEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
+	for _, key := range config.SearchEmbeddingsEnvNames {
+		t.Setenv(key, "")
+	}
+}
+
 func TestReadSearchConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name, content, wantError string
@@ -187,10 +195,7 @@ func TestReadSearchConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("KATA_HOME", home)
-			t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
-			for _, key := range []string{"KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS"} {
-				t.Setenv(key, "")
-			}
+			clearEmbeddingEnv(t)
 			for key, value := range tc.env {
 				t.Setenv(key, value)
 			}
@@ -462,6 +467,83 @@ func TestReadDaemonConfigWebAllowedHostsEnvironment(t *testing.T) {
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"spoke-a:7374", "daemon.example"}, cfg.Web.AllowedHosts)
+}
+
+func TestReadDaemonConfigWebLocalHostnames(t *testing.T) {
+	const local = "[web]\npublic_origin = \"http://kata.example\"\nlocal_hostnames = [\" Kata.Example \"]\n"
+	for _, tt := range []struct {
+		name    string
+		content string
+		env     map[string]string
+		wantErr string
+	}{
+		{name: "plain HTTP needs no network trust", content: local},
+		{name: "keeps network trust for other targets", content: local + "[auth]\ntrust_private_network = true\n"},
+		{name: "no public origin", content: "[web]\nlocal_hostnames = [\"kata.example\"]\n", wantErr: "web.public_origin"},
+		{
+			name:    "hostname does not match origin",
+			content: "[web]\npublic_origin = \"https://daemon.example\"\nlocal_hostnames = [\"kata.example\"]\n",
+			wantErr: "web.public_origin",
+		},
+		{
+			name: "environment origin does not match", content: local,
+			env: map[string]string{"KATA_WEB_PUBLIC_ORIGIN": "https://daemon.example"}, wantErr: "web.public_origin",
+		},
+		{name: "allowed hosts", content: local + "allowed_hosts = [\"backend.example\"]\n", wantErr: "web.allowed_hosts"},
+		{
+			name: "environment allowed hosts", content: local,
+			env: map[string]string{"KATA_WEB_ALLOWED_HOSTS": "backend.example"}, wantErr: "web.allowed_hosts",
+		},
+		{
+			name:    "trusted proxy",
+			content: local + "[auth.proxy]\ntrusted_actor_header = \"X-Actor\"\ntrusted_proxy_listeners = [\"127.0.0.1:7777\"]\n",
+			wantErr: "auth.proxy",
+		},
+		{
+			name:    "unauthenticated network writes",
+			content: local + "[auth]\nallow_unauthenticated_private_network_writes = true\n",
+			wantErr: "auth.allow_unauthenticated_private_network_writes",
+		},
+		{
+			name:    "token identity keeps the plain HTTP rule",
+			content: local + "[auth]\nrequire_token_identity = true\n",
+			wantErr: "auth.trust_private_network",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tt.content), 0o600))
+
+			cfg, err := config.ReadDaemonConfig()
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []string{"kata.example"}, cfg.Web.LocalHostnames)
+		})
+	}
+}
+
+func TestReadDaemonConfigWebRejectsInvalidLocalHostname(t *testing.T) {
+	for _, host := range []string{
+		"", "http://kata.example", "kata.example:8080", "*.example", ".example", "192.0.2.10", "[2001:db8::1]",
+	} {
+		t.Run(host, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(
+				"[web]\npublic_origin = \"https://daemon.example\"\nlocal_hostnames = [\"daemon.example\", \""+host+"\"]\n",
+			), 0o600))
+
+			_, err := config.ReadDaemonConfig()
+			require.ErrorContains(t, err, "web.local_hostnames")
+		})
+	}
 }
 
 func TestReadDaemonConfigWebRejectsInvalidPublicOrigin(t *testing.T) {

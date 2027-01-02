@@ -1,6 +1,15 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { Avatar, Button, CopyValue, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
+  import {
+    Avatar,
+    Button,
+    CopyValue,
+    escapeLayer,
+    isComposingKey,
+    Markdown,
+    Notice,
+    overlayScrollbars,
+  } from '@kenn-io/kit-ui'
   import { CreationAttribution, IssueAttachments, projectIssueDetail } from '@kenn-io/kata-ui'
   import NetworkIcon from '@lucide/svelte/icons/network'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
@@ -18,8 +27,8 @@
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
   import { createKataLinkFilters } from '../lib/kata/linkFilters'
-  import type { BodyDraft } from '../lib/kata/taskDrafts'
-  import type { KataTaskEvent } from '../lib/kata/types'
+  import type { BodyDraft, TitleDraft } from '../lib/kata/taskDrafts'
+  import type { KataRecurrence, KataTaskEvent } from '../lib/kata/types'
   import Checklist from './Checklist.svelte'
   import Comments from './Comments.svelte'
   import IssueHistory from './IssueHistory.svelte'
@@ -36,6 +45,7 @@
     issue,
     selfActor = undefined,
     attachmentsEnabled = false,
+    daemonName = undefined,
     onUploadAttachment,
     docbankMissing,
     selectedCommentUID,
@@ -112,8 +122,12 @@
   let bodyTitleStart = $state('')
   let bodyStart = $state('')
   let titleInput: HTMLInputElement | null = $state(null)
+  let discardTitleButton: HTMLButtonElement | null = $state(null)
   let bodyTextarea: HTMLTextAreaElement | null = $state(null)
   let cancelingTitle = $state(false)
+  // Unsaved text from an editor the user closed, until they open it again.
+  let dismissedTitle = $state.raw<TitleDraft | undefined>()
+  let dismissedBody = $state.raw<BodyDraft | undefined>()
   let lastIssueUID = $state<string | null>(null)
   let lastDraftResetGeneration = $state<number | null>(null)
   let lastDraftFenceGeneration = $state<number | null>(null)
@@ -163,8 +177,21 @@
     return []
   })
 
+  // Only closing as done creates the next task, so closing the latest one for
+  // any other reason leaves the series with a date that never arrives.
+  function seriesStopped(recurrence: KataRecurrence): boolean {
+    const { uid, status, closed_reason: reason } = issue.issue
+    return (
+      !!recurrence.next_occurrence_key &&
+      recurrence.last_materialized_uid === uid &&
+      status === 'closed' &&
+      !!reason &&
+      reason !== 'done'
+    )
+  }
+
   function bodySnapshot(uid: string): BodyDraft | undefined {
-    if (!editingBody) return undefined
+    if (!editingBody) return dismissedBody
     const posted = pendingBodyResetUID === uid && pendingBodyResetValue !== undefined
     const start = posted ? pendingBodyResetValue! : bodyStart
     if (bodyDraft === start) return undefined
@@ -174,7 +201,42 @@
       titleStart: bodyTitleStart,
       revision: posted ? undefined : bodyRevision,
       conflict: bodyConflict,
-      fromWrite: savingBody,
+    }
+  }
+
+  function titleSnapshot(uid: string): TitleDraft | undefined {
+    if (!editingTitle) return dismissedTitle
+    if (pendingTitleResetUID === uid || titleDraft === titleStart) return undefined
+    return {
+      text: titleDraft,
+      start: titleStart,
+      bodyStart: titleBodyStart,
+      revision: titleRevision,
+      conflict: titleConflict,
+    }
+  }
+
+  // The field stays unfocused, so leaving it cannot save text the user has not returned to.
+  function restoreTitle(draft: TitleDraft): void {
+    const uid = issue.issue.uid
+    titleDraft = draft.text
+    titleStart = draft.start
+    titleBodyStart = draft.bodyStart
+    titleRevision = draft.revision
+    titleConflict = draft.conflict
+    editingTitle = true
+    void tick().then(() => checkTitleConflict(uid))
+  }
+
+  function checkTitleConflict(uid: string): void {
+    if (
+      issue.issue.uid === uid &&
+      (issue.issue.content_revision !== titleRevision ||
+        issue.issue.title !== titleStart ||
+        issue.issue.body !== titleBodyStart)
+    ) {
+      titleConflict = true
+      titleRevision = issue.issue.content_revision
     }
   }
 
@@ -200,10 +262,10 @@
       bodyRevision = issueNow.content_revision
     }
     editingBody = true
-    if (draft.fromWrite) void tick().then(() => checkBodyConflict(uid))
+    void tick().then(() => checkBodyConflict(uid))
   }
 
-  // A failed save may have been a conflict: compare the refreshed task with
+  // A failed save may have been a conflict, and a returned draft may be old: compare the refreshed task with
   // what the edit began from.
   function checkBodyConflict(uid: string): void {
     if (
@@ -245,7 +307,13 @@
       pendingBodyResetGeneration = null
       pendingBodyResetValue = undefined
       const draft = drafts.bodies.take(uid, bodyFailed(uid))
-      if (draft) restoreBody(draft)
+      dismissedBody = draft?.dismissed ? draft : undefined
+      if (draft && !draft.dismissed) restoreBody(draft)
+      const title = drafts.form('title', uid)
+      // A title saved just before its reply was lost isn't an unsent edit.
+      const unsent = title && title.text.trim() !== issue.issue.title ? title : undefined
+      dismissedTitle = unsent?.dismissed ? unsent : undefined
+      if (unsent && !unsent.dismissed) restoreTitle(unsent)
     })
   })
 
@@ -263,7 +331,11 @@
     const uid = issue.issue.uid
     if (uid !== lastIssueUID) return
     const draft = bodySnapshot(uid)
-    untrack(() => drafts.sync('body', uid, draft))
+    const title = titleSnapshot(uid)
+    untrack(() => {
+      drafts.sync('body', uid, draft)
+      drafts.keepForm('title', uid, title)
+    })
   })
 
   $effect(() => {
@@ -274,8 +346,6 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
-    resetTitleDraft()
-    resetBodyDraft()
     recurrenceDialogs?.closeAll()
   })
 
@@ -315,7 +385,6 @@
       start: posted,
       titleStart: bodyTitleStart,
       conflict: false,
-      fromWrite: false,
     })
   }
 
@@ -392,6 +461,13 @@
   function startEditingTitle(): void {
     if (actionsDisabled) return
     cancelingTitle = false
+    const kept = dismissedTitle
+    dismissedTitle = undefined
+    if (kept && kept.text.trim() !== issue.issue.title) {
+      restoreTitle(kept)
+      queueMicrotask(() => titleInput?.focus())
+      return
+    }
     titleDraft = issue.issue.title
     titleStart = issue.issue.title
     titleBodyStart = issue.issue.body
@@ -418,6 +494,7 @@
     }
     const mutationUID = issue.issue.uid
     const resetGeneration = draftResetGeneration
+    const sent = titleDraft
     savingTitle = true
     try {
       const result = await onEditIssue(mutationUID, {
@@ -425,6 +502,8 @@
         ...(titleRevision === undefined ? {} : { expected_content_revision: titleRevision }),
       })
       if (result === true) {
+        // This editor may be gone by now; a saved title must not return as unsent.
+        drafts.saved('title', mutationUID, sent)
         if (issue.issue.uid !== mutationUID) return
         if (draftResetGeneration !== resetGeneration) {
           resetTitleDraft()
@@ -434,15 +513,7 @@
         }
       } else {
         await tick()
-        if (
-          issue.issue.uid === mutationUID &&
-          (issue.issue.content_revision !== titleRevision ||
-            issue.issue.title !== titleStart ||
-            issue.issue.body !== titleBodyStart)
-        ) {
-          titleConflict = true
-          titleRevision = issue.issue.content_revision
-        }
+        checkTitleConflict(mutationUID)
       }
     } finally {
       savingTitle = false
@@ -450,21 +521,40 @@
   }
 
   function handleTitleKeydown(event: KeyboardEvent): void {
+    if (isComposingKey(event)) return
     if (event.key === 'Enter') {
       event.preventDefault()
       void commitTitle()
     } else if (event.key === 'Escape') {
       event.preventDefault()
-      cancelingTitle = true
-      editingTitle = false
-      titleConflict = false
+      dismissTitle()
     }
+  }
+
+  function closeTitle(kept: TitleDraft | undefined): void {
+    if (savingTitle || actionsDisabled) return
+    dismissedTitle = kept
+    cancelingTitle = true
+    editingTitle = false
+    titleConflict = false
+  }
+
+  function dismissTitle(): void {
+    const draft = titleDraft.trim() ? titleSnapshot(issue.issue.uid) : undefined
+    closeTitle(draft && { ...draft, dismissed: true })
   }
 
   function startEditingBody(): void {
     if (actionsDisabled) return
     drafts.bodies.discard(issue.issue.uid)
-    bodyDraft = pendingBodyResetValue ?? issue.issue.body
+    const kept = dismissedBody
+    dismissedBody = undefined
+    if (kept && pendingBodyResetValue === undefined && kept.text !== issue.issue.body) {
+      restoreBody(kept)
+      queueMicrotask(() => bodyTextarea?.focus())
+      return
+    }
+    bodyDraft = kept?.text ?? pendingBodyResetValue ?? issue.issue.body
     bodyStart = issue.issue.body
     bodyTitleStart = issue.issue.title
     bodyRevision = issue.issue.content_revision
@@ -512,12 +602,25 @@
     }
   }
 
+  function closeBody(kept: BodyDraft | undefined): void {
+    if (savingBody || actionsDisabled) return
+    dismissedBody = kept
+    editingBody = false
+    bodyConflict = false
+  }
+
+  function dismissBody(): void {
+    const draft = bodySnapshot(issue.issue.uid)
+    closeBody(draft && { ...draft, dismissed: true })
+  }
+
   let detailFrame: HTMLDivElement | null = $state(null)
 
   function handleBodyKeydown(event: KeyboardEvent): void {
+    if (isComposingKey(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
-      editingBody = false
+      dismissBody()
     } else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
       void commitBody()
@@ -554,9 +657,11 @@
                 ><NetworkIcon size={14} strokeWidth={1.9} aria-hidden="true" />Graph</button
               >
             {/if}
-            {#key draftFenceGeneration}<IssueStateDialog
+            {#key issue.issue.uid}<IssueStateDialog
                 bind:this={stateDialog}
                 {issue}
+                {drafts}
+                {searchReferences}
                 disabled={actionsDisabled || detailInert}
                 {onCloseIssue}
                 {onReopenIssue}
@@ -567,17 +672,32 @@
         </div>
         <h2 aria-label={issue.issue.title}>
           {#if editingTitle}
-            <input
-              class="title-edit"
-              aria-label="Edit title"
-              bind:this={titleInput}
-              bind:value={titleDraft}
-              disabled={savingTitle || actionsDisabled}
-              onkeydown={handleTitleKeydown}
-              onblur={() => {
-                if (!titleConflict) void commitTitle()
-              }}
-            />
+            <span class="title-editor">
+              <input
+                class="title-edit"
+                aria-label="Edit title"
+                bind:this={titleInput}
+                bind:value={titleDraft}
+                disabled={savingTitle || actionsDisabled}
+                onkeydown={handleTitleKeydown}
+                onblur={(event) => {
+                  const discarding =
+                    event.relatedTarget !== null && event.relatedTarget === discardTitleButton
+                  if (!titleConflict && !discarding) void commitTitle()
+                }}
+                {@attach (input: HTMLInputElement) => escapeLayer(dismissTitle, input)}
+              />
+              {#if titleSnapshot(issue.issue.uid)}
+                <button
+                  type="button"
+                  class="ghost-button"
+                  bind:this={discardTitleButton}
+                  disabled={savingTitle || actionsDisabled}
+                  onmousedown={(event) => event.preventDefault()}
+                  onclick={() => closeTitle(undefined)}>Discard</button
+                >
+              {/if}
+            </span>
           {:else}
             <button
               type="button"
@@ -613,8 +733,8 @@
             {#snippet icon()}<CircleAlertIcon size={14} aria-hidden="true" />{/snippet}
             {issue.issue.title !== titleStart
               ? `Someone renamed this to "${issue.issue.title}" while you were editing.`
-              : 'Someone changed this task while you were editing.'} Press Enter to save yours, or Esc
-            to keep theirs.
+              : 'Someone changed this task while you were editing.'} Press Enter to save yours, or discard
+            it to keep theirs.
           </Notice>
         {/if}
         {#if issue.issue.status === 'closed'}
@@ -718,7 +838,7 @@
             <Notice tone="error" class="detail-conflict">
               {#snippet icon()}<CircleAlertIcon size={14} aria-hidden="true" />{/snippet}
               Someone changed this task while you were editing. Save again to keep your description, or
-              cancel to keep the current version.
+              discard it to keep the current version.
             </Notice>
           {/if}
           <textarea
@@ -729,18 +849,24 @@
             bind:value={bodyDraft}
             disabled={savingBody || actionsDisabled}
             onkeydown={handleBodyKeydown}
+            {@attach (textarea: HTMLTextAreaElement) => escapeLayer(dismissBody, textarea)}
           ></textarea>
           <div class="body-edit-actions">
             <span>Cmd/Ctrl+Enter saves</span>
             <div>
+              {#if bodySnapshot(issue.issue.uid)}
+                <button
+                  type="button"
+                  class="ghost-button"
+                  disabled={savingBody || actionsDisabled}
+                  onclick={() => closeBody(undefined)}>Discard</button
+                >
+              {/if}
               <button
                 type="button"
                 class="ghost-button"
                 disabled={savingBody || actionsDisabled}
-                onclick={() => {
-                  editingBody = false
-                  bodyConflict = false
-                }}>Cancel</button
+                onclick={dismissBody}>Cancel</button
               >
               <button
                 type="button"
@@ -786,6 +912,7 @@
           showEmpty
           baseURL={`/api/v1/projects/${issue.issue.project_id}/issues/${issue.issue.uid}/attachments`}
           issueRef={issue.issue.qualified_id}
+          {daemonName}
           fetchAttachment={fetchAttachmentBlob}
           uploadAttachment={onUploadAttachment
             ? (file: File) => onUploadAttachment(issue.issue.uid, file)
@@ -823,7 +950,10 @@
 
 {#snippet repeats()}
   {#each visibleRecurrences as recurrence (recurrence.uid)}
-    <span>{recurrence.template_title} · {formatRRule(recurrence.rrule)}</span>
+    <span class="rule">{recurrence.template_title} · {formatRRule(recurrence.rrule)}</span>
+    {#if seriesStopped(recurrence)}
+      <span class="stopped">Stopped. Reopen this task and mark it done to continue.</span>
+    {/if}
   {/each}
 {/snippet}
 
@@ -848,6 +978,14 @@
 />
 
 <style>
+  /* A 24px line centers the rule on the row label, like the other values. */
+  .rule {
+    line-height: 24px;
+  }
+  .stopped {
+    flex-basis: 100%;
+    color: var(--text-muted);
+  }
   .kata-detail-frame {
     display: flex;
     flex: 1 1 auto;
@@ -975,7 +1113,14 @@
   .title-button:hover:not(:disabled) {
     background: var(--bg-surface-hover);
   }
+  .title-editor {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
   .title-edit {
+    flex: 1;
+    min-width: 0;
     border-color: var(--border-default);
     background: var(--bg-primary);
     color: var(--text-primary);
@@ -1064,6 +1209,10 @@
     font-size: var(--font-size-md);
     padding: 6px 8px;
   }
+  /* Without this the field's upward pull covers the warning above it. */
+  :global(.detail-conflict + .body-edit) {
+    margin-top: 8px;
+  }
   .body-edit-actions {
     display: flex;
     align-items: center;
@@ -1089,6 +1238,9 @@
     font-size: var(--font-size-md);
     padding: 0 12px;
     cursor: pointer;
+  }
+  .title-editor .ghost-button {
+    font-weight: var(--font-weight-normal);
   }
   .ghost-button:hover:not(:disabled) {
     background: var(--bg-surface-hover);

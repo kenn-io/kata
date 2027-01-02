@@ -1,18 +1,22 @@
 # Notion task sync
 
 **Status: implemented v1.** The daemon-owned Notion adapter uses the shared
-issue-sync lifecycle, existing persisted storage, and native import timestamp
+issue-sync lifecycle, existing persisted storage, and native import
 rules. Commands and the shipped operating contract are documented in the
 [Notion sync guide](../operations/notion-sync.md). No database schema change was
-required. Completion write-back and the future assessment below remain deferred.
+required. Status sync is one-way by default; optional two-way status write-back
+(`--status-sync=two-way`) is now implemented (see
+[issue status sync](issue-status-sync.md)).
 
 ## Purpose and assumptions
 
 Mirror one Notion task data source into one Kata project. A task created,
 reassigned, edited, completed, or reopened in Notion becomes a native Kata issue
 on the next successful sync, subject to the existing import timestamp rules.
-An agent can work with those issues using normal Kata commands. Closing an
-issue locally does **not** complete the Notion task in v1.
+An agent can work with those issues using normal Kata commands. Status sync is
+one-way by default (closing an issue locally does not update the Notion task);
+optional two-way status (`--status-sync=two-way`) writes local close and reopen
+actions back to Notion.
 
 The requested behavior is the current [GitHub mirror](github-sync.md): Notion
 owns upstream state; Kata polls from the daemon and stores native issues,
@@ -27,8 +31,9 @@ Operating assumptions:
   guess completion from English names, colors, group order, or a localized UI.
 - A data source fits the bounded read limits below. Very large collections need
   a later partitioning or webhook design.
-- Matching GitHub's one-way behavior matters more than covering every Notion
-  feature. Comments, native due dates, relations, and write-back are deferred.
+- Matching GitHub's one-way default matters more than covering every Notion
+  feature. Comments, native due dates, and relations remain deferred; optional
+  two-way status write-back is supported via `--status-sync=two-way`.
 
 ## Existing mechanisms and choice
 
@@ -70,7 +75,7 @@ adapter interface, not a registration framework.
 
 `internal/notionsync` owns canonical config, Notion reads, property resolution,
 mapping, and safe error translation. Both the CLI-started daemon
-(`cmd/kata/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
+(`internal/cli/daemoncmd/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
 Notion runs. HTTP/manual and scheduled runners share their daemon's progress
 tracker and credential-aware HTTP client. Both entry points retain activity
 admission, event forking, shutdown cancellation, and shared scheduled/manual
@@ -224,9 +229,10 @@ interval cannot overwrite a concurrent interval change with a stale value.
 A stale enable returns 409 without overwriting accepted mappings or scheduling. This is no
 schema change. GitHub callers omit it and retain their current behavior.
 
-One project still has at most one external issue source, including disabled
-bindings. A GitHub binding cannot be replaced with Notion, nor can a Notion
-binding be retargeted to a different source. Use another Kata project. `once`
+A project can have one binding per provider, including disabled bindings, so
+Notion can sync alongside other providers. A Notion binding cannot be
+retargeted to a different source; use another Kata project for a second Notion
+source. `once`
 requires an enabled binding. Disable preserves imports, mappings, cursor, and
 history while fencing further writes. Enabled federation spokes are rejected;
 a hub may import and replicate native Kata events to spokes.
@@ -267,7 +273,7 @@ request headers, or transport dumps in durable errors or logs.
 | --- | --- |
 | Page UUID | Stable `page:<uuid>` import mapping under the data source key |
 | Title property's complete plain text | `[Notion] <title>` by default; `--title-prefix=false` retains the title and adds the `notion` label. Empty text becomes `(untitled)`, prefixed when enabled. |
-| Enhanced markdown | Body followed by `\n---\nImported from Notion: <page-url>` |
+| Enhanced markdown | Body with an empty line between top-level blocks, followed by `\n\n---\nImported from Notion: <page-url>`. Sync compares the text Notion returned, without the signatures in file addresses. |
 | Selected completed status option ID | `status=closed`, `closed_reason=done` |
 | Any other valid status option, or null status | `status=open`, no closed fields |
 | First person in complete selected people property | Owner `notion:<user_uuid>`; empty means unassigned |
@@ -275,9 +281,9 @@ request headers, or transport dumps in durable errors or logs.
 | `created_time`, `last_edited_time` | Source timestamps, normalized to UTC millisecond precision |
 
 Kata has `open` and `closed`, not a separate `in_progress` status. Notion's
-in-progress tasks remain open. A later upstream non-completed status reopens a
-locally closed issue only when its source timestamp is newer than the local
-issue. A source completion timestamp is not supplied: use `last_edited_time`
+in-progress tasks remain open. In one-way mode, an issue closed only in Kata
+stays closed until its Notion page is completed and then moved to a
+non-completed status. A source completion timestamp is not supplied: use `last_edited_time`
 for `closed_at`, explicitly an observation approximation rather than audit
 proof of the actual completion time. Require valid ordered source timestamps;
 do not invent the poll time as a source edit.
@@ -289,13 +295,16 @@ needed. Stable external owners do not automatically become local agent names.
 An explicit account-to-actor map and co-assignee fan-out are future work.
 
 Projection goes through `ImportBatch`, not ordinary close/edit commands, so it
-preserves the existing import/event behavior. A source version newer than
-`issue.updated_at` can replace title, body, status, owner, closed fields, and
-priority. As with the current GitHub mapper, Notion supplies nil priority; a
-newer import can therefore clear a local priority. Equal/older versions preserve
-local scalar edits, except the import path's existing title presentation/time
-repair rules. Repeated polls do not continually undo local closure until
-Notion produces a newer source version. Local comments, metadata, dates,
+preserves the existing import/event behavior. Each import compares title, body,
+one-way status, and owner with the last values imported from Notion. A field
+changed only in Kata keeps its local value. When both sides change a field,
+Notion wins, except that a reopen in Kata made after the Notion close time keeps
+the issue open. The status comparison ignores `closed_at`, which is only
+`last_edited_time`, so in one-way mode a later edit to a completed page leaves
+a reopened issue open. Local activity such as
+a comment does not block a Notion change. Notion supplies nil priority, so a
+local priority stays. Versions older than the last imported one change no
+content. Local comments, metadata, dates,
 labels, and relationships remain local. The adapter imports no arbitrary upstream
 labels or links, but manages the plain `notion` presentation label when title
 prefixing is disabled. GitHub uses the equivalent plain `github` label.
@@ -304,8 +313,9 @@ and add/remove the presentation label at the latest observed source version,
 including after local scalar edits. Other labels retain their normal ownership
 and timestamp rules; existing local labels are never adopted by the source.
 Older replays cannot refresh presentation labels, and the latest observed source
-timestamp is retained so repeated older replays stay stale. Local updates never
-go to Notion.
+timestamp is retained so repeated older replays stay stale. In the default
+one-way mode, local updates never go to Notion; with optional two-way status
+sync, only local close and reopen status actions are written back.
 
 Due dates are explicitly deferred: `db.ImportItem` currently has no
 `scheduled_on` or `deadline_on`. Existing columns alone do not make import,
@@ -431,8 +441,8 @@ V1 is ready when these observable contracts hold:
 1. A custom-named Notion task source enables with explicit completion choices;
    ambiguous discovery and unknown inputs fail before durable enablement.
 2. Completion, reopen, title/body, and owner changes appear after a successful
-   sync according to source-newer rules; replay creates no duplicate issue or
-   event, and local close causes no Notion request that mutates content.
+   sync according to the local-edit rules above; replay creates no duplicate issue or
+   event, and in one-way mode local close causes no Notion request that mutates content.
 3. Renames retain stable mappings; semantic remapping and source retargeting
    are rejected. Since changes reset the cursor without deleting old imports.
 4. Paginated, rate-limited, partial, oversized, concurrently changed, and
@@ -444,7 +454,8 @@ V1 is ready when these observable contracts hold:
    points; late updates cannot overwrite a successor. GitHub tests retain
    their existing parent/comment/presentation/progress behavior.
 7. Credentials stay daemon-side and fixed-origin; redirect and error fixtures
-   demonstrate no token leakage. Operator docs label this as one-way and
+   demonstrate no token leakage. Operator docs label status sync as one-way by
+   default (with optional two-way status) and
    explain the source, mapping, size, permission, and timestamp limits.
 
 The original read-only scope below is superseded for explicit status updates by
@@ -490,6 +501,6 @@ Any new persisted outbox/state requires separate explicit schema consent.
 The HTTP status write itself is small. A standalone connector is moderate
 provider/conformance work using existing machinery; safely combining collection
 mirroring and completion has greater lifecycle/ownership scope. Neither is
-inherently impractical. Keep v1 one-way as requested and assess that follow-up
-on these concrete boundaries, without promising
-that local closure will already update Notion.
+inherently impractical. Keep the default one-way and make two-way status
+write-back an explicit opt-in (implemented in
+[issue status sync](issue-status-sync.md)).

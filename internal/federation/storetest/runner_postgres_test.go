@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/federation"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
@@ -18,7 +18,7 @@ func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	const schema = "federation_runner_lease"
@@ -39,6 +39,7 @@ func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
 		firstDone <- (&federation.Runner{DB: firstStore, Interval: time.Hour}).Run(firstCtx)
 	}()
 	var firstPID int
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		firstPID, err = federationRunnerLeasePID(ctx, firstStore.DB, schema)
 		return err == nil
@@ -52,6 +53,7 @@ func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
 		secondDone <- (&federation.Runner{DB: secondStore, Interval: time.Hour}).Run(secondCtx)
 	}()
 	<-secondStarted
+	//nolint:kennlint // sleeptest: absence window; the standby must not take the lease, so nothing can signal.
 	assert.Never(t, func() bool {
 		pid, queryErr := federationRunnerLeasePID(ctx, firstStore.DB, schema)
 		return queryErr == nil && pid != firstPID
@@ -61,6 +63,7 @@ func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
 	cancelFirst()
 	assert.ErrorIs(t, <-firstDone, context.Canceled)
 	var secondPID int
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		secondPID, err = federationRunnerLeasePID(ctx, secondStore.DB, schema)
 		return err == nil && secondPID != firstPID
@@ -69,6 +72,7 @@ func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
 
 	cancelSecond()
 	assert.ErrorIs(t, <-secondDone, context.Canceled)
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		_, queryErr := federationRunnerLeasePID(ctx, firstStore.DB, schema)
 		return queryErr == sql.ErrNoRows
@@ -81,7 +85,7 @@ func TestPostgresFederationRunnerRecoversAfterLeaseSessionLoss(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	const schema = "federation_runner_failover"
@@ -104,6 +108,7 @@ func TestPostgresFederationRunnerRecoversAfterLeaseSessionLoss(t *testing.T) {
 		firstDone <- (&federation.Runner{DB: firstStore, Interval: 25 * time.Millisecond}).Run(firstCtx)
 	}()
 	var firstPID int
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		firstPID, err = federationRunnerLeasePID(ctx, firstStore.DB, schema)
 		return err == nil
@@ -117,6 +122,7 @@ func TestPostgresFederationRunnerRecoversAfterLeaseSessionLoss(t *testing.T) {
 		`SELECT pg_catalog.pg_terminate_backend($1)`, firstPID).Scan(&terminated))
 	require.True(t, terminated)
 	var successorPID int
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		successorPID, err = federationRunnerLeasePID(ctx, secondStore.DB, schema)
 		return err == nil && successorPID != firstPID

@@ -1,7 +1,7 @@
 ---
 title: Issue attachments
 description: Attach files through Docbank and view images and videos in Kata.
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Issue attachments
@@ -13,10 +13,15 @@ Only references federate. Attachments require Kata 0.21.0 or later.
 
 ## Configure the daemon
 
-Choose a Docbank vault whose contents you can share with every issue reader and
-metadata writer served by this daemon. A metadata writer can reference any
-content version in that vault, and a reader can fetch it through Kata. Folders
-organize files; use separate vaults for different audiences.
+Choose a Docbank vault whose contents you can share with every full-access
+issue reader and metadata writer served by this daemon. A metadata writer who
+can see every project on the daemon can reference any content version in that
+vault, and any reader of that issue can fetch it through Kata. Folders organize
+files; use separate vaults for different audiences. Callers restricted to an
+issue subtree, narrowed with `X-Kata-Project-Scope`, or hidden from any project
+by team visibility cannot link existing Docbank files or write raw
+`attachment.*` metadata; they can still upload new attachments, download
+attachments already on accessible issues, and unlink attachments.
 
 `kata docbank setup` turns attachments on for the current `KATA_HOME` and
 restarts its running daemons. Run it on each daemon that uploads or serves
@@ -69,14 +74,24 @@ Setup then performs these steps:
    with its API key. If Docbank is not running, setup starts it with
    `docbank daemon start`, so `docbank` must be on `PATH`. Nothing starts
    before you approve.
-3. Adds `[docbank]` with `local = true` and `folder` to
-   `<KATA_HOME>/config.toml` and restarts running daemons.
+3. Adds `[docbank]` with `local = true`, `home` (the resolved physical vault
+   directory), and `folder` to `<KATA_HOME>/config.toml`, restarts running
+   daemons, and verifies that a running daemon uses that vault.
 
 Setup does not edit Docbank's config or store a key.
 
-Setup reads `DOCBANK_HOME` from its own shell, while the daemon reads it from
-its own environment, so the two must match. A daemon restart keeps the daemon's
-environment.
+Because setup saves `home` in `[docbank]`, the daemon stays pinned to that
+vault across restarts and reboots even when `DOCBANK_HOME` is unset or differs
+in the daemon's environment (unless a `url` or `KATA_DOCBANK_URL` overrides
+local mode). If `config.toml` already has an unpinned `local = true` section or
+a different `home`, or if a running daemon reports a different vault or cannot
+be verified, setup stops with an error instead of confirming the wrong vault.
+`kata doctor` also reports the local vault path.
+
+Older Kata versions don't know `home` and refuse to start while it is in
+`config.toml`. Before you go back to one, remove the `home` line. That version
+then picks the vault from `DOCBANK_HOME` again, or `~/.docbank`, so set
+`DOCBANK_HOME` in the daemon's environment if you use another vault.
 
 For a Docbank on another host, or a local one whose port and key you already
 fixed in its config (loopback `http://127.0.0.1:<port>` is allowed), run:
@@ -117,14 +132,15 @@ files, then restart the daemon:
 local = true
 ```
 
-When `local = true`, the daemon reads the running Docbank's current address and
-API key on every request, so a Docbank restart, reboot, or self-update needs no
-Kata change. Kata uses the Docbank in `DOCBANK_HOME` from the daemon's
-environment, or `~/.docbank` when unset. Either way, that is the same vault the
-`docbank` CLI uses for the same user. When no Docbank is running, the daemon
-runs `docbank daemon start`, so `docbank` must be on the daemon's `PATH`.
-`local` requires Docbank 0.16.0 or later, which can prove it holds its key
-before Kata sends it.
+When `local = true` and no `url` or `KATA_DOCBANK_URL` is set, the daemon reads
+the running Docbank's current address and API key on every request, so a
+Docbank restart, reboot, or self-update needs no Kata change. When `home` is
+set in `[docbank]`, Kata always uses that vault directory and ignores
+`DOCBANK_HOME`. When `home` is omitted, Kata uses `DOCBANK_HOME` from the
+daemon's environment, or `~/.docbank` when unset. When no Docbank is running,
+the daemon runs `docbank daemon start` in the selected home, so `docbank` must
+be on the daemon's `PATH`. `local` requires Docbank 0.16.0 or later, which can
+prove it holds its key before Kata sends it.
 
 See [Docbank attachments](../reference/configuration.md#docbank-attachments)
 for how `local` combines with `url`, key settings, and `folder`.
@@ -237,7 +253,17 @@ Pass one positive node ID or an absolute Docbank path. The link pins the
 current content version by default, and `--version UUID` selects an older
 version of that same node.
 
-Linking requires daemon API 0.38.0 or newer.
+Linking requires daemon API 0.38.0 or newer, and requires access to every
+project on the daemon. Issue-scoped tokens receive `403
+scoped_operation_forbidden`, and callers restricted by team visibility or
+`X-Kata-Project-Scope` receive `403 docbank_link_forbidden`. Restricted callers
+can still upload new files with `kata docbank attachments add`.
+
+In a shared project, upgrade Kata on your computer, any relay between, and the
+hub. An upgraded hub can refuse links that come from or through an older one,
+and the command then fails with `502 hub_credential_rejected`. The credential
+is fine; upgrade that computer or relay. Uploads and downloads keep working
+meanwhile.
 
 Kata refuses directories, trashed files, versions belonging to another node,
 and file names that fail the same rules as uploads. Names must be valid UTF-8,
@@ -291,7 +317,7 @@ kata close abc4 --done -m "Delivered the report and checked its final contents."
 The close checks the reference inside the same transaction and needs no Docbank
 connection. A successful keyed retry accepts the original full ID even after
 its reference is removed; resolve suffixes before removal. `--docbank` cannot
-combine with `--dry-run` (`--dry` on Kata 0.27.0), `--if-match`, or
+combine with `--dry-run` (or `--dry`), `--if-match`, or
 `--idempotency-key`, and is available only for `done`.
 
 `kata tui` offers the same citation in its close form. Press `V` on an issue in

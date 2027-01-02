@@ -52,6 +52,7 @@ type clientSession struct {
 	client *Client
 	config Config
 	api    *todoistapi.Client
+	token  string
 }
 
 // NewClient constructs a client without reading credentials or contacting Todoist.
@@ -69,6 +70,9 @@ func NewClient(cfg ClientConfig) *Client {
 	return &Client{cfg: cfg, configErr: err, http: httpClient}
 }
 
+// ErrTokenUnset indicates that the daemon has no Todoist token.
+var ErrTokenUnset = blocked("Todoist daemon token environment variable is unset")
+
 func (c *Client) session(ctx context.Context) (*clientSession, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -79,7 +83,7 @@ func (c *Client) session(ctx context.Context) (*clientSession, error) {
 	token, ok := c.cfg.LookupEnv(c.cfg.Daemon.TokenEnv)
 	token = strings.TrimSpace(token)
 	if !ok || token == "" {
-		return nil, blocked("Todoist daemon token environment variable is unset")
+		return nil, ErrTokenUnset
 	}
 	api, err := todoistapi.NewDefaultClient(c.cfg.Daemon.APIOrigin,
 		runtime.WithHTTPClient(retryingDoer{http: c.http, backOff: c.cfg.BackOff}),
@@ -90,7 +94,7 @@ func (c *Client) session(ctx context.Context) (*clientSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &clientSession{client: c, config: Config{APIOrigin: c.cfg.Daemon.APIOrigin}, api: api}, nil
+	return &clientSession{client: c, config: Config{APIOrigin: c.cfg.Daemon.APIOrigin}, api: api, token: token}, nil
 }
 
 // Account resolves only the credential's identity; no account data is imported.
@@ -181,7 +185,10 @@ func responseError(err error, action string) error {
 	if !ok || apiErr.StatusCode() == 0 {
 		return &issuesync.StatusError{Message: "cannot " + action, Cause: err}
 	}
-	code := apiErr.StatusCode()
+	return statusCodeError(apiErr.StatusCode(), action)
+}
+
+func statusCodeError(code int, action string) error {
 	return &issuesync.StatusError{
 		Message:    fmt.Sprintf("cannot %s (HTTP %d)", action, code),
 		HTTPStatus: code,

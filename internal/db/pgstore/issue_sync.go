@@ -47,7 +47,7 @@ func (s *Store) UpsertIssueSyncBinding(
 			return err
 		}
 		existing, err := scanIssueSyncBinding(tx.QueryRowContext(ctx,
-			issueSyncBindingSelect+` WHERE b.project_id=$1 FOR UPDATE`, params.ProjectID))
+			issueSyncBindingSelect+` WHERE b.project_id=$1 AND b.provider=$2 FOR UPDATE`, params.ProjectID, params.Provider))
 		if expected := params.ExpectedBinding; expected != nil && (err == nil || errors.Is(err, db.ErrNotFound)) {
 			matches := false
 			if err == nil && expected.ID != 0 {
@@ -62,12 +62,16 @@ func (s *Store) UpsertIssueSyncBinding(
 			}
 		}
 		if err == nil {
-			if existing.Provider != params.Provider || existing.RemoteID != params.RemoteID || existing.SourceKey != params.SourceKey {
-				if err := publications.EnsureNoPending(ctx, tx, params.ProjectID, 0); err != nil {
+			if existing.SourceKey != params.SourceKey || existing.RemoteID != params.RemoteID {
+				pending, err := publications.Pending(ctx, tx, params.ProjectID, true)
+				if err != nil {
 					return err
 				}
-			}
-			if existing.Provider != params.Provider || existing.RemoteID != params.RemoteID {
+				if pending != nil && pending.BindingID == existing.ID {
+					if err := publications.EnsureNoPending(ctx, tx, params.ProjectID, 0); err != nil {
+						return err
+					}
+				}
 				return db.ErrIssueSyncProjectAlreadyBound
 			}
 			oldMode, err := db.IssueStatusMode(existing.Config)
@@ -127,7 +131,7 @@ VALUES($1,$2) ON CONFLICT(binding_id) DO NOTHING`, existing.ID, existing.Project
 			params.DisplayName, string(insertConfig), params.IntervalSeconds,
 		).Scan(&bindingID)
 		if err != nil {
-			return mapSQLError(err, nil)
+			return issueSyncBindingInsertError(err, params.SourceKey)
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO issue_sync_status(binding_id, project_id) VALUES($1,$2)`, bindingID, params.ProjectID,
@@ -163,34 +167,64 @@ func rejectExternalRootIssueSyncSourceTx(
 	return db.ErrExternalRootIssueSyncConflict
 }
 
-// DisableIssueSyncBinding disables new work while retaining an in-flight claim.
-func (s *Store) DisableIssueSyncBinding(ctx context.Context, projectID int64) (db.IssueSyncBinding, error) {
+// issueSyncBindingInsertError maps the binding uniqueness rules to their errors
+// and names the source key when another binding on the project already has it.
+func issueSyncBindingInsertError(err error, sourceKey string) error {
+	mapped := mapSQLError(err, map[string]error{
+		"idx_issue_sync_bindings_identity": db.ErrIssueSyncSourceInUse,
+		"idx_issue_sync_bindings_provider": db.ErrIssueSyncProjectAlreadyBound,
+	})
+	if errors.Is(mapped, db.ErrIssueSyncSourceInUse) {
+		return fmt.Errorf("%w: %s", db.ErrIssueSyncSourceInUse, sourceKey)
+	}
+	return mapped
+}
+
+// IssueSyncBindingByProjectProvider returns a project's binding for one provider.
+func (s *Store) IssueSyncBindingByProjectProvider(ctx context.Context, projectID int64, provider string) (db.IssueSyncBinding, error) {
+	return scanIssueSyncBinding(s.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1 AND b.provider=$2`, projectID, provider))
+}
+
+// scanIssueSyncBindings consumes and closes rows before callers issue writes.
+func scanIssueSyncBindings(rows *sql.Rows) ([]db.IssueSyncBinding, error) {
+	bindings := []db.IssueSyncBinding{}
+	for rows.Next() {
+		binding, err := scanIssueSyncBinding(rows)
+		if err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		bindings = append(bindings, binding)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return bindings, nil
+}
+
+// IssueSyncStatusByBinding returns the runner status for one binding.
+func (s *Store) IssueSyncStatusByBinding(ctx context.Context, bindingID int64) (db.IssueSyncStatus, error) {
+	return scanIssueSyncStatus(s.QueryRowContext(ctx, issueSyncStatusSelect+` WHERE binding_id=$1`, bindingID))
+}
+
+// DisableIssueSyncBindingByID disables one binding while preserving its status.
+func (s *Store) DisableIssueSyncBindingByID(ctx context.Context, bindingID int64) (db.IssueSyncBinding, error) {
 	var binding db.IssueSyncBinding
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		current, err := scanIssueSyncBinding(tx.QueryRowContext(ctx,
-			issueSyncBindingSelect+` WHERE b.project_id=$1 FOR UPDATE`, projectID))
+		current, err := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.id=$1 FOR UPDATE`, bindingID))
 		if errors.Is(err, db.ErrNotFound) {
 			return db.ErrIssueSyncNotEnabled
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE issue_sync_bindings
-SET enabled=0, updated_at=$1 WHERE id=$2`, storedTime(db.NextIssueSyncBindingUpdatedAt(current.UpdatedAt, time.Now())), current.ID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE issue_sync_bindings SET enabled=0, updated_at=$1 WHERE id=$2`, storedTime(db.NextIssueSyncBindingUpdatedAt(current.UpdatedAt, time.Now())), current.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-
-		binding, err = scanIssueSyncBinding(tx.QueryRowContext(ctx,
-			issueSyncBindingSelect+` WHERE b.id=$1`, current.ID))
+		binding, err = scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.id=$1`, current.ID))
 		return err
 	})
 	return binding, err
-}
-
-// IssueSyncBindingByProject returns the binding for one project.
-func (s *Store) IssueSyncBindingByProject(ctx context.Context, projectID int64) (db.IssueSyncBinding, error) {
-	return scanIssueSyncBinding(s.QueryRowContext(ctx,
-		issueSyncBindingSelect+` WHERE b.project_id=$1`, projectID))
 }
 
 // IssueSyncBindingByID returns one binding by row identity.
@@ -198,9 +232,22 @@ func (s *Store) IssueSyncBindingByID(ctx context.Context, bindingID int64) (db.I
 	return scanIssueSyncBinding(s.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.id=$1`, bindingID))
 }
 
-// IssueSyncStatusByProject returns runner state for one project.
-func (s *Store) IssueSyncStatusByProject(ctx context.Context, projectID int64) (db.IssueSyncStatus, error) {
-	return scanIssueSyncStatus(s.QueryRowContext(ctx, issueSyncStatusSelect+` WHERE project_id=$1`, projectID))
+// NextIssueSyncDue returns the earliest claimable deadline, or zero when idle.
+func (s *Store) NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error) {
+	var millis sql.NullInt64
+	err := s.QueryRowContext(ctx, `SELECT MIN(COALESCE((EXTRACT(EPOCH FROM s.last_attempt_at::timestamptz) * 1000)::bigint + b.interval_seconds::bigint * 1000, 0))
+		  FROM issue_sync_bindings b
+		  JOIN issue_sync_status s ON s.binding_id = b.id
+		  JOIN projects p ON p.id = b.project_id
+		 WHERE b.provider = $1 AND b.enabled = 1 AND p.deleted_at IS NULL
+		   AND (s.sync_started_at IS NULL OR (s.sync_started_at < $2 AND COALESCE(s.last_attempt_at, '') < $2))`, provider, storedTime(staleBefore)).Scan(&millis)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("next issue sync deadline: %w", err)
+	}
+	if !millis.Valid {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(millis.Int64).UTC(), nil
 }
 
 // ListDueIssueSyncBindings returns claimable bindings whose interval elapsed.
@@ -222,7 +269,7 @@ func (s *Store) ListDueIssueSyncBindings(
   JOIN issue_sync_status status ON status.binding_id=b.id
   JOIN projects project ON project.id=b.project_id
  WHERE b.provider=$1 AND b.enabled=1 AND project.deleted_at IS NULL
-   AND (status.sync_started_at IS NULL OR status.sync_started_at < $2)
+   AND (status.sync_started_at IS NULL OR (status.sync_started_at < $2 AND COALESCE(status.last_attempt_at, '') < $2))
    AND (status.last_attempt_at IS NULL OR
         status.last_attempt_at::timestamptz + make_interval(secs => b.interval_seconds) <= $3::timestamptz)
  ORDER BY COALESCE(status.last_attempt_at, ''), b.id
@@ -275,7 +322,7 @@ WHERE binding_id=$2
     JOIN projects project ON project.id=candidate.project_id
     WHERE candidate.id=issue_sync_status.binding_id AND candidate.provider=$3
       AND candidate.enabled=1 AND project.deleted_at IS NULL)
-  AND (sync_started_at IS NULL OR sync_started_at < $4)`,
+  AND (sync_started_at IS NULL OR (sync_started_at < $4 AND COALESCE(last_attempt_at, '') < $4))`,
 			storedTime(now), binding.ID, provider, storedTime(staleBefore))
 		if err != nil {
 			return mapSQLError(err, nil)
@@ -288,6 +335,26 @@ WHERE binding_id=$2
 		return nil
 	})
 	return binding, claimed, err
+}
+
+// RenewIssueSyncClaim extends a claim whose run made progress. The start time
+// stays the claim's identity, so renewal keeps every guard of the run valid.
+func (s *Store) RenewIssueSyncClaim(ctx context.Context, bindingID int64, startedAt, now time.Time) error {
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET last_attempt_at=$1
+WHERE binding_id=$2 AND sync_started_at=$3`, storedTime(now), bindingID, storedTime(startedAt))
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return db.ErrIssueSyncAlreadyRunning
+		}
+		return nil
+	})
 }
 
 // RecordIssueSyncSuccess completes the exact claimed run and advances cursor.
@@ -305,7 +372,7 @@ func (s *Store) RecordIssueSyncSuccess(
 			return db.ErrIssueSyncBindingChanged
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET
- sync_started_at=CASE WHEN $8 THEN sync_started_at ELSE NULL END,
+ sync_started_at=CASE WHEN $8 THEN sync_started_at ELSE NULL END, last_attempt_at=sync_started_at,
  last_success_at=CASE WHEN $9 = '' THEN $1 ELSE last_success_at END,
  last_error_at=CASE WHEN $9 = '' THEN NULL ELSE $1 END, last_error=NULLIF($9, ''),
  last_created=CASE WHEN $9 = '' THEN $2 ELSE last_created END, last_updated=CASE WHEN $9 = '' THEN $3 ELSE last_updated END, last_unchanged=CASE WHEN $9 = '' THEN $4 ELSE last_unchanged END, last_comments=CASE WHEN $9 = '' THEN $5 ELSE last_comments END
@@ -347,7 +414,7 @@ func (s *Store) RecordIssueSyncError(
 			return err
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET
- sync_started_at=CASE WHEN $5 THEN sync_started_at ELSE NULL END, last_error_at=$1, last_error=$2
+ sync_started_at=CASE WHEN $5 THEN sync_started_at ELSE NULL END, last_attempt_at=sync_started_at, last_error_at=$1, last_error=$2
 WHERE binding_id=$3 AND sync_started_at=$4`,
 			storedTime(params.At), params.Error, params.BindingID, storedTime(params.StartedAt), params.RetainClaim)
 		if err != nil {

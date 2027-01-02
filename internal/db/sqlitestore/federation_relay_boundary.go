@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func ensureRelayLinkBoundaryTx(ctx context.Context, tx *sql.Tx, fromID, toID int64) error {
@@ -37,7 +38,7 @@ func ensureRelayLinkBoundaryTx(ctx context.Context, tx *sql.Tx, fromID, toID int
 		}
 		return errors.Join(db.ErrFederatedReadOnly, db.ErrFederationCrossProjectBoundary)
 	}
-	return db.CheckLinkSameServer(ctx, tx, fromProject, toProject)
+	return feddb.CheckLinkSameServer(ctx, tx, fromProject, toProject)
 }
 
 func relayProjectsActiveTx(ctx context.Context, tx *sql.Tx, fromProject, toProject int64) (bool, error) {
@@ -53,7 +54,7 @@ func validateLegacyRelayAdmissionTx(ctx context.Context, tx *sql.Tx, projectID i
 		}
 		return relayProjectsActiveTx(ctx, tx, projectID, peerProject)
 	}
-	return db.ValidateLegacyRelayAdmission(ctx, event, func(ctx context.Context, peer string) (bool, error) {
+	return feddb.ValidateLegacyRelayAdmission(ctx, event, func(ctx context.Context, peer string) (bool, error) {
 		var peerProject int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT project_id FROM issues WHERE uid=?),?)`, peer, projectID).Scan(&peerProject); err != nil {
 			return false, err
@@ -93,7 +94,7 @@ func (d *Store) CheckRelayProjectLinks(ctx context.Context, projectID int64) err
 	defer func() { _ = tx.Rollback() }()
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=? AND deleted_at IS NULL`, projectID).Scan(&projectUID); err != nil {
-		return db.RelayProjectLookupError(err)
+		return feddb.RelayProjectLookupError(err)
 	}
 	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return db.ErrNotFound
@@ -267,7 +268,7 @@ func relayPeerRetainedWithConfigTx(ctx context.Context, tx *sql.Tx, projectID, p
 	if err != nil || shared {
 		return shared, err
 	}
-	if target, ok := db.RelayConnectTargetFromContext(ctx); ok && pendingConfig == nil {
+	if target, ok := feddb.RelayConnectTargetFromContext(ctx); ok && pendingConfig == nil {
 		return relayConnectTargetPeerAllowedTx(ctx, tx, projectID, peerID, target)
 	}
 	return false, nil
@@ -341,11 +342,11 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, ownIssues map[string]bool) (bool, error) {
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
-		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)
+		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload, ownIssues)
 		if err != nil || crossing {
 			return crossing, err
 		}
-		crossing, err = relayCloseEvidenceCrossesProjectTx(ctx, tx, projectID, payload)
+		crossing, err = relayCloseEvidenceCrossesProjectTx(ctx, tx, projectID, payload, ownIssues)
 		if err != nil || crossing {
 			return crossing, err
 		}
@@ -359,7 +360,7 @@ func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID
 	}
 	rootLink := false
 	legacyCleanup := false
-	if db.FederationEventAffectsLinks(event.Type) {
+	if feddb.FederationEventAffectsLinks(event.Type) {
 		pin, pinErr := rootPinTx(ctx, tx, event.ProjectUID, "")
 		if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
 			return false, pinErr
@@ -371,7 +372,7 @@ func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID
 				err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=? AND project_id=?)`, peer, projectID).Scan(&own)
 				return !own, err
 			}
-			err := db.ValidateLegacyRelayAdmission(ctx, event, crosses, func(context.Context, string) (bool, error) { return false, nil }, func(context.Context, string) (bool, error) { return false, nil })
+			err := feddb.ValidateLegacyRelayAdmission(ctx, event, crosses, func(context.Context, string) (bool, error) { return false, nil }, func(context.Context, string) (bool, error) { return false, nil })
 			if err != nil && !errors.Is(err, db.ErrFederationCrossProjectBoundary) {
 				return false, err
 			}
@@ -437,6 +438,7 @@ func relayCloseEvidenceCrossesProjectTx(
 	tx *sql.Tx,
 	projectID int64,
 	payload map[string]jsontext.Value,
+	ownIssues map[string]bool,
 ) (bool, error) {
 	raw, ok := payload["evidence"]
 	if !ok {
@@ -462,12 +464,16 @@ func relayCloseEvidenceCrossesProjectTx(
 		}
 		target, err := eventIssueByRef(ctx, tx, projectUID, item.IssueRef)
 		if errors.Is(err, db.ErrNotFound) {
-			return true, nil
+			known, err := db.PrivateIssueHadRef(ctx, tx, ownIssues, projectUID, item.IssueRef)
+			if err != nil || !known {
+				return true, err
+			}
+			continue
 		}
 		if err != nil {
 			return false, err
 		}
-		if target.ProjectID != projectID {
+		if target.ProjectID != projectID && !ownIssues[target.UID] {
 			return true, nil
 		}
 	}
@@ -479,6 +485,7 @@ func relayCloseParentCrossesProjectTx(
 	tx *sql.Tx,
 	projectID int64,
 	payload map[string]jsontext.Value,
+	ownIssues map[string]bool,
 ) (bool, error) {
 	parentUID, uidPresent := db.StringValue(payload["parent_uid"])
 	parentShortID, shortIDPresent := db.StringValue(payload["parent_short_id"])
@@ -489,6 +496,9 @@ func relayCloseParentCrossesProjectTx(
 		return true, nil
 	}
 	if parentUID == "" && parentShortID == "" {
+		return false, nil
+	}
+	if ownIssues[parentUID] {
 		return false, nil
 	}
 	var own bool
@@ -526,8 +536,9 @@ func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, 
 	//nolint:gosec // Only fixed event-type SQL is concatenated; values use placeholders.
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events m
 		WHERE m.project_id=? AND m.id>? AND m.issue_uid IS NOT NULL
-		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot')
+		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot','issue.close_history')
 		AND `+federationPushEventTypeCondition("m.type")+`
+		AND NOT `+db.FederationPrivateEventSQL("m")+`
 		AND NOT EXISTS(SELECT 1 FROM events i WHERE i.project_id=m.project_id
 		AND i.issue_uid=m.issue_uid AND i.type IN ('issue.created','issue.snapshot') AND i.id<m.id))`, projectID, after).Scan(&outOfOrder); err != nil {
 		return false, err
@@ -539,6 +550,10 @@ func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, 
 }
 
 func relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.Tx, projectID, after int64) (bool, error) {
+	private, err := db.LoadRelayPrivateHistory(ctx, tx, projectID)
+	if err != nil {
+		return false, err
+	}
 	for {
 		events, err := relayCheckpointEventPageTx(ctx, tx, projectID, after)
 		if err != nil {
@@ -549,6 +564,12 @@ func relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.Tx, projectI
 		}
 		for _, event := range events {
 			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, db.RemoteEventFromStored(event))
+			if err == nil && crossing {
+				var shared map[string]bool
+				if shared, err = private.SharedIssues(ctx, tx, event.UID); err == nil && shared != nil {
+					crossing, err = relayEventCrossesProjectCachedTx(ctx, tx, projectID, db.RemoteEventFromStored(event), shared)
+				}
+			}
 			if err != nil || crossing {
 				return crossing, err
 			}

@@ -2,7 +2,6 @@
 /kata
 /kata.exe
 /dist/
-/release-artifacts/
 /site/
 /result
 
@@ -11,6 +10,9 @@
 *.out
 coverage.out
 /gotestsum/
+
+# Hegel property test failure databases
+.hegel/
 
 # Local data dir for manual testing
 /.kata/

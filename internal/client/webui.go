@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/daemonruntime"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 var errRemoteWebUILoginRequired = errors.New("remote web UI login required")
@@ -82,6 +81,7 @@ func PrepareWebUI(ctx context.Context, opts PrepareWebUIOptions) (PreparedWebUI,
 			return PreparedWebUI{}, err
 		}
 		anonymousClient, err := NewHTTPClientForTarget(ctx, baseURL, TargetAuth{
+			Transport:           resolved.Transport.Anonymous(),
 			TrustPrivateNetwork: prepared.TrustPrivateNetwork,
 			AllowInsecure:       allowInsecure,
 		}, Opts{
@@ -143,7 +143,7 @@ func resolveWebUIHostTarget(
 }
 
 func discoverWebRuntimeForBaseURL(ctx context.Context, dataDir, baseURL, address string) (DiscoveredWebRuntime, error) {
-	records, err := (kitdaemon.RuntimeStore{Dir: dataDir}).List()
+	records, err := daemonruntime.ListRuntimeRecords(dataDir)
 	if err != nil {
 		return DiscoveredWebRuntime{}, fmt.Errorf("list daemon runtime records: %w", err)
 	}

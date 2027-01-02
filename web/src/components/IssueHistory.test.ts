@@ -59,6 +59,16 @@ describe('IssueHistory', () => {
     expect(link.getAttribute('rel')).toContain('noreferrer')
   })
 
+  it('shows the session on an edit', async () => {
+    const edited = {
+      ...event('edit-a', '2026-08-01T12:00:00Z'),
+      type: 'issue.updated',
+      payload: { transcript: { agent: 'pi', session_id: 'session-1' } },
+    }
+    await renderHistory({ props: { events: [edited] } })
+    expect(screen.getByText('Session: pi session-1')).toBeTruthy()
+  })
+
   it('uses the display link while retaining the recorded session locator', async () => {
     const closed = {
       ...event('close-display', '2026-08-01T12:00:00Z'),

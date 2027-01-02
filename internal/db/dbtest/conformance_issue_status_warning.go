@@ -40,7 +40,7 @@ func checkIssueStatusContentWarning(t *testing.T, store db.Storage) error {
 		require.Equal(t, previousCount, status.LastUpdated, "counters describe the last fully successful run")
 		require.Equal(t, previousCount, status.LastUnchanged)
 		require.Equal(t, previousCount, status.LastComments)
-		persisted, err := store.IssueSyncStatusByProject(ctx, project.ID)
+		persisted, err := store.IssueSyncStatusByBinding(ctx, binding.ID)
 		require.NoError(t, err)
 		require.Equal(t, status, persisted)
 		refreshed, err := store.IssueSyncBindingByID(ctx, binding.ID)

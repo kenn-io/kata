@@ -373,17 +373,18 @@ func (d DocbankConfigHealthState) Validate() error {
 type DoctorAgentsViewState string
 
 const (
-	DoctorAgentsViewStateNotAgentsView DoctorAgentsViewState = "not_agentsview"
-	DoctorAgentsViewStateOK            DoctorAgentsViewState = "ok"
-	DoctorAgentsViewStateOff           DoctorAgentsViewState = "off"
-	DoctorAgentsViewStateUnauthorized  DoctorAgentsViewState = "unauthorized"
-	DoctorAgentsViewStateUnreachable   DoctorAgentsViewState = "unreachable"
+	DoctorAgentsViewStateNotAgentsView      DoctorAgentsViewState = "not_agentsview"
+	DoctorAgentsViewStateOK                 DoctorAgentsViewState = "ok"
+	DoctorAgentsViewStateOff                DoctorAgentsViewState = "off"
+	DoctorAgentsViewStateUnauthorized       DoctorAgentsViewState = "unauthorized"
+	DoctorAgentsViewStateUnreachable        DoctorAgentsViewState = "unreachable"
+	DoctorAgentsViewStateUnsupportedVersion DoctorAgentsViewState = "unsupported_version"
 )
 
 // Validate checks if the DoctorAgentsViewState value is valid
 func (d DoctorAgentsViewState) Validate() error {
 	switch d {
-	case DoctorAgentsViewStateNotAgentsView, DoctorAgentsViewStateOK, DoctorAgentsViewStateOff, DoctorAgentsViewStateUnauthorized, DoctorAgentsViewStateUnreachable:
+	case DoctorAgentsViewStateNotAgentsView, DoctorAgentsViewStateOK, DoctorAgentsViewStateOff, DoctorAgentsViewStateUnauthorized, DoctorAgentsViewStateUnreachable, DoctorAgentsViewStateUnsupportedVersion:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DoctorAgentsViewState value, got: %v", d))
@@ -588,7 +589,7 @@ func (f FederationRootKeyRepinResultStatus) Validate() error {
 	}
 }
 
-// FederationSyncRetryReason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+// FederationSyncRetryReason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after a refused or reset connection or a 502. After anything else, including a timeout or a 504, the wait grows up to 5 minutes. Either wait is longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
 type FederationSyncRetryReason string
 
 const (
@@ -1505,6 +1506,57 @@ func (r ReadyIssuesGlobalQuerySort) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ReadyIssuesGlobalQuerySort value, got: %v", r))
+	}
+}
+
+type SearchAllIssuesQueryMode string
+
+const (
+	SearchAllIssuesQueryModeLexical SearchAllIssuesQueryMode = "lexical"
+)
+
+// Validate checks if the SearchAllIssuesQueryMode value is valid
+func (s SearchAllIssuesQueryMode) Validate() error {
+	switch s {
+	case SearchAllIssuesQueryModeLexical:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SearchAllIssuesQueryMode value, got: %v", s))
+	}
+}
+
+type SearchAllIssuesQueryStatus string
+
+const (
+	SearchAllIssuesQueryStatusClosed SearchAllIssuesQueryStatus = "closed"
+	SearchAllIssuesQueryStatusOpen   SearchAllIssuesQueryStatus = "open"
+)
+
+// Validate checks if the SearchAllIssuesQueryStatus value is valid
+func (s SearchAllIssuesQueryStatus) Validate() error {
+	switch s {
+	case SearchAllIssuesQueryStatusClosed, SearchAllIssuesQueryStatusOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SearchAllIssuesQueryStatus value, got: %v", s))
+	}
+}
+
+// ReadUIReferencesQueryStatus Issue status; omit to search open and closed issues
+type ReadUIReferencesQueryStatus string
+
+const (
+	ReadUIReferencesQueryStatusClosed ReadUIReferencesQueryStatus = "closed"
+	ReadUIReferencesQueryStatusOpen   ReadUIReferencesQueryStatus = "open"
+)
+
+// Validate checks if the ReadUIReferencesQueryStatus value is valid
+func (r ReadUIReferencesQueryStatus) Validate() error {
+	switch r {
+	case ReadUIReferencesQueryStatusClosed, ReadUIReferencesQueryStatusOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ReadUIReferencesQueryStatus value, got: %v", r))
 	}
 }
 

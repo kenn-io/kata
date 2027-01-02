@@ -36,7 +36,9 @@ func TestLocalProfileIdentityProbeHonorsTimeout(t *testing.T) {
 		result <- verifyLocalProfileInstance(ctx, ResolvedDaemon{BaseURL: s.URL, LocalProfile: &LocalProfileIdentity{InstanceUID: "01HZZZZZZZZZZZZZZZZZZZZZ01"}})
 	}()
 	select {
-	case <-result:
+	case err := <-result:
+		var timeout *profileIdentityTimeout
+		require.ErrorAs(t, err, &timeout)
 	// Under DefaultHTTPTimeout, so only the 50ms setting returns the probe in time.
 	case <-time.After(2 * time.Second):
 		t.Fatal("profile identity probe exceeded configured request timeout")

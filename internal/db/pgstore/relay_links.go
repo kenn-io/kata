@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func validateRelayLinkEndpointsInProject(
@@ -16,7 +17,7 @@ func validateRelayLinkEndpointsInProject(
 	projectID int64,
 	event db.RemoteEvent,
 ) error {
-	if !db.FederationEventAffectsLinks(event.Type) || event.Type == "issue.unlinked" {
+	if !feddb.FederationEventAffectsLinks(event.Type) || event.Type == "issue.unlinked" {
 		return nil
 	}
 	payload := db.PayloadMap(event.Payload)
@@ -50,6 +51,12 @@ func validateRelayLinkEndpointsInProject(
 		allowed, err := relayCrossProjectEndpointAllowed(ctx, tx, projectID, endpointProjectID, archived, event)
 		if err != nil {
 			return err
+		}
+		if !allowed {
+			// The hub links its own copy of an issue that is private here.
+			if allowed, err = db.PrivateIssueInStream(ctx, tx, issueUID, event.ProjectUID); err != nil {
+				return err
+			}
 		}
 		if !allowed {
 			return fmt.Errorf("%w: relay link endpoint %s belongs to another project", db.ErrFederationIngestValidation, issueUID)

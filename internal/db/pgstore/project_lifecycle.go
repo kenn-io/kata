@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -65,11 +67,15 @@ func (s *Store) RemoveProject(ctx context.Context, params db.RemoveProjectParams
 		if err := bumpProjectAccess(ctx, tx); err != nil {
 			return fmt.Errorf("advance project access revision after project archive: %w", err)
 		}
-		binding, bindingErr := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1 FOR UPDATE`, project.ID))
-		if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
-			return bindingErr
+		rows, err := tx.QueryContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1 FOR UPDATE`, project.ID)
+		if err != nil {
+			return err
 		}
-		if bindingErr == nil {
+		bindings, err := scanIssueSyncBindings(rows)
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
 			updatedAt := storedTime(db.NextIssueSyncBindingUpdatedAt(binding.UpdatedAt, time.Now()))
 			if _, err := tx.ExecContext(ctx, `UPDATE issue_sync_bindings SET enabled = 0, updated_at = $1 WHERE id = $2`, updatedAt, binding.ID); err != nil {
 				return mapSQLError(err, nil)
@@ -285,10 +291,10 @@ func (s *Store) PurgeProject(ctx context.Context, params db.PurgeProjectParams) 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return mapSQLError(err, nil)
 		}
-		if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
+		if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 			return err
 		}
-		if err := db.ClearFederationRetainedProject(ctx, tx, project.UID); err != nil {
+		if err := feddb.ClearFederationRetainedProject(ctx, tx, project.UID); err != nil {
 			return err
 		}
 		if err := rejectActiveExternalRootProjectPurge(ctx, tx, project.ID); err != nil {
@@ -309,6 +315,10 @@ func (s *Store) PurgeProject(ctx context.Context, params db.PurgeProjectParams) 
 		if err := s.insertProjectIssuePurgeLogsTx(ctx, tx, project, params.Actor, params.Reason); err != nil {
 			return err
 		}
+		unlinkedProjects, err := db.PurgeUnlinkedProjects(ctx, tx, project.ID, 0)
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
 		if err := deleteProjectScopedTx(ctx, tx, project); err != nil {
 			return err
 		}
@@ -321,6 +331,9 @@ func (s *Store) PurgeProject(ctx context.Context, params db.PurgeProjectParams) 
 			return err
 		}
 		resetCursor = sql.NullInt64{Int64: value, Valid: true}
+		if err := db.RecordProjectUnlinkResets(ctx, tx, unlinkedProjects, value); err != nil {
+			return mapSQLError(err, nil)
+		}
 		purgeID, err := s.insertProjectPurgeLogTx(ctx, tx, project, counts, resetCursor,
 			params.Actor, params.Reason)
 		if err != nil {
@@ -332,7 +345,11 @@ func (s *Store) PurgeProject(ctx context.Context, params db.PurgeProjectParams) 
                claim_count, pending_claim_request_count, events_deleted_min_id, events_deleted_max_id,
                purge_reset_after_event_id, actor, reason, purged_at
              FROM project_purge_log WHERE id = $1`, purgeID))
-		return err
+		if err != nil {
+			return err
+		}
+		result.ResetProjectIDs, err = db.ProjectStreamResetProjectIDs(ctx, tx, project.ID, value)
+		return mapSQLError(err, nil)
 	})
 	return result, err
 }
@@ -363,20 +380,21 @@ func (s *Store) insertProjectPurgeLogTx(ctx context.Context, tx *sql.Tx, project
 }
 
 type projectIssuePurgeSnapshot struct {
-	id                          int64
-	uid, shortID, title, author string
-	comments, links, labels     int64
-	events                      int64
-	minEventID, maxEventID      sql.NullInt64
+	id                      int64
+	uid, shortID, author    string
+	comments, links, labels int64
+	events                  int64
+	minEventID, maxEventID  sql.NullInt64
 }
 
 // insertProjectIssuePurgeLogsTx retains per-issue identity for references that
 // survive the aggregate project purge. The existing purge_log record kind is
-// already portable through JSONL, so project purge needs no new schema.
+// already portable through JSONL, so project purge needs no new schema. Nothing
+// reads the titles, so they are left out and do not outlive the project.
 func (s *Store) insertProjectIssuePurgeLogsTx(ctx context.Context, tx *sql.Tx, project db.Project,
 	actor string, reason *string,
 ) error {
-	rows, err := tx.QueryContext(ctx, `SELECT i.id, i.uid, i.short_id, i.title, i.author,
+	rows, err := tx.QueryContext(ctx, `SELECT i.id, i.uid, i.short_id, i.author,
        (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id),
        (SELECT COUNT(*) FROM links l WHERE l.from_issue_id = i.id OR l.to_issue_id = i.id),
        (SELECT COUNT(*) FROM issue_labels l WHERE l.issue_id = i.id),
@@ -390,7 +408,7 @@ func (s *Store) insertProjectIssuePurgeLogsTx(ctx context.Context, tx *sql.Tx, p
 	snapshots := make([]projectIssuePurgeSnapshot, 0)
 	for rows.Next() {
 		var snapshot projectIssuePurgeSnapshot
-		if err := rows.Scan(&snapshot.id, &snapshot.uid, &snapshot.shortID, &snapshot.title, &snapshot.author,
+		if err := rows.Scan(&snapshot.id, &snapshot.uid, &snapshot.shortID, &snapshot.author,
 			&snapshot.comments, &snapshot.links, &snapshot.labels, &snapshot.events,
 			&snapshot.minEventID, &snapshot.maxEventID); err != nil {
 			_ = rows.Close()
@@ -414,7 +432,7 @@ func (s *Store) insertProjectIssuePurgeLogsTx(ctx context.Context, tx *sql.Tx, p
       event_count, events_deleted_min_id, events_deleted_max_id, actor, reason
     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 			purgeUID, s.instanceUID, project.ID, snapshot.id, snapshot.uid, project.UID,
-			project.Name, snapshot.shortID, snapshot.title, snapshot.author, snapshot.comments,
+			project.Name, snapshot.shortID, "", snapshot.author, snapshot.comments,
 			snapshot.links, snapshot.labels, snapshot.events, snapshot.minEventID, snapshot.maxEventID,
 			actor, reason); err != nil {
 			return mapSQLError(err, nil)
@@ -502,7 +520,7 @@ func deleteProjectScopedTx(ctx context.Context, tx *sql.Tx, project db.Project) 
 		return err
 	}
 	projectID := project.ID
-	if err := db.DeleteCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.DeleteCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id = $1`, projectID); err != nil {
@@ -522,6 +540,7 @@ func deleteProjectScopedTx(ctx context.Context, tx *sql.Tx, project db.Project) 
 		`DELETE FROM issue_labels WHERE issue_id IN (SELECT id FROM issues WHERE project_id = $1)`,
 		`DELETE FROM issue_claims WHERE project_id = $1 OR issue_id IN (SELECT id FROM issues WHERE project_id = $1)`,
 		`DELETE FROM pending_claim_requests WHERE project_id = $1 OR issue_id IN (SELECT id FROM issues WHERE project_id = $1)`,
+		`DELETE FROM meta WHERE key IN (SELECT '` + db.PrivateIssuePrefix + `' || uid FROM issues WHERE project_id = $1)`,
 		`DELETE FROM issues WHERE project_id = $1`,
 		`DELETE FROM project_aliases WHERE project_id = $1`,
 		`DELETE FROM federation_sync_status WHERE project_id = $1`,

@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -41,7 +43,7 @@ func TestAttachmentUploadReuseConcurrentPostgres(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	f := docbanktest.New(t)
 	client := docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
-	d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC(), Broadcaster: daemon.NewEventBroadcaster(), Docbank: client, DocbankFolder: "/kata"})
+	d := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC(), Broadcaster: httpd.NewEventBroadcaster(), Docbank: client, DocbankFolder: "/kata"})
 	t.Cleanup(func() { _ = d.Close() })
 	server := httptest.NewServer(d.Handler())
 	t.Cleanup(server.Close)

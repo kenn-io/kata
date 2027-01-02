@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-22
+last_edited: 2026-12-27
 ---
 
 # HTTP API schema
@@ -28,7 +28,7 @@ non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
 
 ## Search configuration header
 
-When the answering daemon has an embeddings provider, search responses include
+When the answering daemon has an embeddings provider, per-project search responses include
 `X-Kata-Embeddings-Configured: true`, even if the index is empty or read-only
 mode forces lexical search. When no provider is configured, the header is
 `false`. The response body does not change.
@@ -42,8 +42,8 @@ aliases or filesystem paths.
 ## Local embeddings setup
 
 `GET /api/v1/embeddings/local` returns the configured provider, missing download
-bytes, Ollama availability, setup job, indexing progress, `can_change`,
-`can_turn_off`, and `can_restart`. While the daemon keeps retrying after an
+bytes, Ollama availability, setup job, indexing progress, `can_change`, and
+`can_turn_off`. While the daemon keeps retrying after an
 indexing error, `indexing.failed` reports that error. Daemon administrators also
 see aggregate indexing counts, time estimates, and detailed setup errors. The
 provider's endpoint, model, and dimensions are shown to administrators and to
@@ -54,27 +54,23 @@ reading status does not start a server.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
-the setting, and reports the `restart` job state until the daemon restarts. To
-turn search by meaning off while keeping saved provider settings (API
-`0.132.0`), call `DELETE /api/v1/embeddings/local`. It returns `202` with the
-status payload, writes `off = true` under `[search.embeddings]`, and reports a
-`restart` job with `turning_off: true` until the daemon restarts (returning
-`403` without daemon administration, `404` when setup is unavailable, and `409`
-when a job is already active or search by meaning is already off). When
-`can_restart` is true, a daemon administrator can call
-`POST /api/v1/embeddings/local/restart`. That route returns `202` with an empty
-body, keeps the job state at `restart`, sets `restart_in_progress`, disables
-`can_restart`, and briefly disconnects all projects and clients. It returns
-`404` if setup is unavailable, `403` if the caller lacks daemon administration,
-and `409` if restart is unavailable or setup is not ready. You cannot trigger a
-restart through the daemon switcher. For other daemons, run
-`kata daemon restart` on the host or use your service manager. Afterward, if the
-address changed, reopen `kata ui`, or sign in again to check indexing progress.
+the setting, and starts indexing without a restart. `job.state` is `downloading`
+during setup and `failed` if setup fails, and `job` is omitted once search by
+meaning is on.
 
-Setup is available only when no embeddings provider is configured and no setup
-job is active. You need a local owner browser session, a bootstrap token, or a
-static daemon token, along with a writable browser session manager when one is
-present. The route returns `403` for other viewers and through the daemon
+To turn search by meaning off while keeping saved provider settings (API
+`0.132.0`), call `DELETE /api/v1/embeddings/local`. It writes `off = true` under
+`[search.embeddings]`, stops indexing, and returns `202` with the finished
+status: `provider` is `none`, and `job` is omitted. Later searches match words
+only. The route returns `403` without daemon administration, `404` when setup is
+unavailable, and `409` when a job is already active or the daemon has
+`off = true` loaded. Before API `0.160.0`, it reported a `restart` job, and the change
+waited for a daemon restart.
+
+Setup is available only when search by meaning is off or no embeddings provider
+is configured, and no setup job is active. You need a local owner browser
+session, a bootstrap token, or a static daemon token, along with a writable
+browser session manager when one is present. The route returns `403` for other viewers and through the daemon
 switcher proxy, `404` when setup is unavailable, and `409` while setup is
 already running. Status reads are allowed through the switcher proxy.
 
@@ -110,6 +106,12 @@ before the daemon finished answering (for example, disconnecting a held
 federation watch or long poll). Deadlines, custom cancel causes, and real
 server errors keep their own error status instead of returning `499`.
 
+HTTP 503 with code `shutting_down` means Kata ended the request because it is
+shutting down. A write that gets this response may already have been saved, so
+check before you repeat it.
+
+When Kata cannot find a project, the error looks like this:
+
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
 ```
@@ -141,12 +143,12 @@ The CLI keeps the hint in human, agent, and JSON errors. See
 On routes that take `{project_id}` in the path or as a `project_id` query
 parameter, a missing ID returns `404 not_found`. An archived project that the
 caller may read returns `404 project_not_found` with a hint naming
-`kata projects restore <name>`. A `project_not_found` response with a hint means
+`kata projects restore id:<ID>`. A `project_not_found` response with a hint means
 the project is archived; check whether a hint is present rather than parsing its
 text.
 
 ```json
-{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore docs' to bring it back"}}
+{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore id:42' to bring it back"}}
 ```
 
 You also get `project_not_found` without a hint in two cases:
@@ -283,16 +285,22 @@ The response includes three version fields that answer different questions:
 
 | Field | Meaning |
 | --- | --- |
-| `api_schema_version` | The HTTP API contract version; match this against the schema you generated your client from. |
+| `api_schema_version` | The HTTP API contract version. It changes for breaking changes and for features that clients must check for. Daemons on the same version can still have different optional fields and endpoints. |
 | `schema_version` | The database/storage schema version (`meta.schema_version`), an internal storage concern. |
 | `version` | The daemon build version. |
 
-You can read `api_schema_version` before using a versioned request feature.
-Because versions increase in semantic-version order, your client can compare the
-daemon's version against the first version that added the feature. That check
-confirms the request field exists, not that every part of a generated client
-matches a different schema version. Generate clients from the schema of your
-target release.
+Some request features have a minimum API version, such as the filters listed
+below. Read `api_schema_version` before using one. Because versions increase in
+semantic-version order, your client can compare the daemon's version against
+that minimum. The check confirms that the daemon supports the feature, not that
+every part of a generated client matches the daemon.
+
+[Additive changes](#compatibility-expectations) don't get a version of their
+own, so `api_schema_version` can't tell you whether the daemon has one. Accept
+missing optional response fields, and handle errors from daemons that lack a
+newer endpoint or request body field. An older daemon ignores a query parameter
+it doesn't know, so you get a normal response. Generate clients from the schema
+of your target release.
 
 The first-party CLI checks `api_schema_version` before sending requests where an
 older daemon could ignore a filter and return unfiltered rows. Status-filtered
@@ -307,6 +315,11 @@ tools always send the pinned-target fields and its close-audit paging relies on
 before project fanout. Paginated `kata_list` and explicit single-project
 lexical `kata_search` require API `0.27.0`, and the CLI checks that same
 version before using new list options or explicit lexical pagination.
+
+The daemon rejects a `duplicate` or `superseded` close with a `400` `validation`
+error if it would leave issues pointing at each other in a loop. For example, if
+B is already closed as a duplicate of A, closing A as a duplicate of B fails. A
+`dry_run` request returns the same error.
 
 Close requests may include an explicit `transcript`. See the
 [configuration reference](configuration.md#closing-session-transcripts) for
@@ -336,6 +349,23 @@ and the object stays intact in scoped responses and history. Automatic capture
 is a [CLI client preference](configuration.md#closing-session-transcripts), not
 daemon-side session discovery; see that reference for AgentsView compatibility.
 
+From API `0.158.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
+on each close that recorded one. Supply `project_id` and optionally `issue`
+(a short ID, qualified ref in that project, or issue UID) or `session`
+(the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
+All filters apply together. The session filter matches across agents.
+A malformed transcript is omitted and cannot match `session`.
+
+A close stays in the project that recorded it. With `issue`, the response
+includes the issue's closes from every project it has been in that the caller
+can access. With `session`, it includes the session's closes from every project
+the caller can access. Without either filter, it includes only closes recorded
+in `project_id`. If the issue now belongs to a project other than `project_id`,
+the row's `issue` field contains its current `project#short_id`.
+
+The `actor` filter selects who closed the issue. Check the daemon version
+before using these filters because older daemons can silently ignore them.
+
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a
 candidate `transcript`, while an opt-out can omit it. When you supply a
@@ -357,6 +387,30 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
+Closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
+
+Starting in API `0.156.0`, a successful issue PATCH can include
+`blocking_cycles`, which lists cycles of open issues completed by newly added
+blocking links. Each `path` starts with the new link's blocker, then the issue
+it blocks. Each issue blocks the next, and the last blocks the first.
+
+The daemon checks after commit, so concurrent edits can change the result. It
+reports at most one path per new link, and reports a cycle completed by two new
+links once. Links that already existed and paths through closed or hidden issues
+do not count. On a mounted host, the search skips issues in projects the host
+denies, and the host must also authorize all reported projects together.
+
+The daemon omits the field if it finds no cycle, a lookup or that authorization
+fails, or the check takes more than one second. Creating a link with
+`POST /api/v1/projects/{project_id}/issues/{ref}/links`, as the TUI does, skips
+the check.
+
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a
 client generated from a newer schema can still parse responses from an older
@@ -367,6 +421,17 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.28.0 includes API `0.153.0` (the changes from `0.131.0` through
+  `0.153.0` below; `0.137.0`–`0.145.0` and `0.147.0`–`0.150.0` were skipped).
+  `include_descendants` on UI snapshots requires `0.131.0`, turning off search
+  by meaning (`DELETE /api/v1/embeddings/local`) requires `0.132.0`,
+  `name_candidates` for same-named local repositories requires `0.133.0`,
+  relay-offered root key transitions require `0.134.0`, `timed_claim_actor`
+  status reporting requires `0.135.0`, rebuilt browser `transcript_url` history
+  links require `0.136.0`, `docbank_config` health diagnostics require
+  `0.146.0`, read-only identity tokens require `0.151.0`, look-alike create
+  options and enriched candidates require `0.152.0`, and `from_title` /
+  `to_title` on `selected.links` require `0.153.0`.
 - Kata 0.27.0 includes API `0.130.0` (the changes from `0.109.0` through
   `0.130.0` below; `0.111.0` was skipped). Cross-project cron fleet reads and
   run filters require `0.109.0`, link server and relay refusal codes require
@@ -418,6 +483,30 @@ API contract versions advance independently of Kata release versions:
   optional fields), use exact request field names, and accept empty response
   collections as `[]` or `{}`.
 
+### Event type filters
+
+With API `0.154.0` or newer, pass `type` and `exclude_type` on
+`GET /api/v1/events`, `GET /api/v1/projects/{project_id}/events` (including
+`issue=` history), and `GET /api/v1/events/stream`. Older daemons ignore
+these parameters. Each value is a literal, case-sensitive prefix. Repeat
+`type` or `exclude_type` for multiple prefixes. Omit `type` to include all
+types; any matching `exclude_type` wins. Blank values return
+`400 validation`. Filters never suppress reset signals.
+
+For example, `?type=issue.&type=project.&exclude_type=issue.commented`
+returns issue and project events except new comments (`issue.comment_edited`
+still matches). To hide cron run events, use `?exclude_type=cron.run.`.
+
+Resume global and project feeds with `next_after_id`, even on an empty page.
+An unrestricted feed filters before applying `limit`. If no events match, the
+cursor advances to the daemon's head at the start of the poll. Project- and
+issue-restricted feeds check access before filtering and scan at most 1,000
+events per poll. A page can be short or empty while later events still match,
+so keep polling until `next_after_id` stops advancing.
+
+When reconnecting to a stream, repeat the same filters with the last received
+event ID.
+
 ### Issue event history
 
 HTTP API `0.32.0` adds an `issue` query parameter to
@@ -430,6 +519,12 @@ another issue removes only events that name it, and the daemon omits events that
 name an issue the caller cannot see. After a move, history includes events from
 earlier projects only when the caller can access those projects. Scoped
 credentials receive the same authorized history projection as issue detail.
+
+For `issue=` history, `next_after_id` tracks the last event scanned for that
+issue. Unrestricted readers scan only matching types. For project- or
+issue-restricted readers, the daemon checks access before filtering, so
+`next_after_id` advances over events omitted by scope or by the type filter.
+If the scan finds no events, `next_after_id` stays at `after_id`.
 
 Callers that the restore action would accept can read a soft-deleted issue's
 history, including its `issue.soft_deleted` event. Pass the actor you would
@@ -479,12 +574,36 @@ the committed event's attribution. Older daemons ignore the header with no
 version preflight required; see the [CLI](cli.md) and [MCP](mcp.md) references
 for client flags and tool inputs.
 
+### Request session provenance
+
+Issue mutations other than close accept an optional `X-Kata-Transcript`
+header holding a JSON transcript of at most 1 KiB, for example
+`{"agent":"claude","session_id":"00000000-0000-4000-8000-000000000001","project":"example-project"}`,
+with an optional `url`. The daemon adds it as `transcript` to the
+[listed content events](configuration.md#sessions-on-other-issue-events) before
+hashing, when the payload has none. When the value names a `project`, the
+daemon skips events in any other project; the project name is never stored. A
+missing, malformed, oversized, or repeated header records nothing and the
+request proceeds. The header is not part of idempotency, so a keyed retry keeps
+the first committed session. Older daemons ignore it.
+
+Responses to issue mutations other than close omit `transcript` from every
+returned event (`event`, `original_event`, `events`, `replay_events`) while preserving the stored `content_hash`. The hash corresponds to the stored
+event; read the full event from the events API.
+
 ### Version history
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.160.0` | `DELETE /api/v1/embeddings/local` turns off search by meaning immediately and returns the finished status. Removes `POST /api/v1/embeddings/local/restart` and the `can_restart`, `restart_in_progress`, and `job.turning_off` status fields. |
+| `0.159.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
+| `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
+| `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
+| `0.155.0` | Filter issue references by status before applying the result limit. |
+| `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
 | `0.152.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only with order-preserving unstemmed word overlap, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same normalized title, as the linked reference defines it, now matches whatever the bodies say, though a closed one does not cause a conflict unless its text is similar too, and a single ASCII word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
 | `0.151.0` | Adds the token access level: `POST /api/v1/tokens` accepts `access: "read"`, token listings report `access`, and `GET /api/v1/instance` reports `auth.access`. Mutations made with a read-only token return `403 token_read_only`. See [Read-only tokens](#read-only-tokens). |
@@ -649,9 +768,10 @@ project it roots:
 
 From API 0.146.0, `docbank_config` reports the daemon's configuration without
 starting or contacting Docbank. Its `state` is `unconfigured` (`configured: false`),
-`local` (runtime discovery) or `remote` (a configured URL). Both configured
-modes report `configured: true` even when Docbank is unreachable. An absent
-block means the mode is unknown.
+`local` (runtime discovery) or `remote` (a configured URL). When `state` is
+`local`, `local_home` reports the resolved local Docbank vault path that the
+daemon uses. Both configured modes report `configured: true` even when Docbank
+is unreachable. An absent block means the mode is unknown.
 
 `docbank` appears when `[docbank]` names a key source. When `local = true` and
 no `url` is set, the key comes from the local Docbank's runtime record and the
@@ -673,6 +793,11 @@ estimated size of the signed reset checkpoint the root would build now and the
 capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
+
+A project pulled directly from a hub includes
+`history_starts_at`, the time the spoke's copy of the project's history starts.
+The field is absent for hubs, relay spokes, and spokes that have not pulled the
+project yet.
 
 A spoke's `last_error` is display text: each hub error response in it reads
 `code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
@@ -948,6 +1073,61 @@ To fetch the highest-priority due issue, combine `sort=priority` with
 check the API version first; against older daemons, they fall back to fetching
 the full queue and selecting on the client.
 
+## Claim the next ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
+(60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
+arrays. The daemon picks the highest-priority ready issue that has no owner and
+assigns it to the caller in one transaction, so two callers can't take the same
+issue.
+
+The response has three fields:
+
+- `issue` is the claimed issue, or `null` if no issue is ready.
+- `changed` is `true` if this request assigned the issue.
+- `held` is `true` if the issue is open, the caller's actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
+a project, repeating a request with the same key returns the same issue, with
+its current details. If no issue was ready, the key stays unused and you can send
+it again. Purging the issue also removes its key, so the same key can then claim
+another issue.
+
+`held` compares actor names, not claims. A retry also reports `true` if the issue
+was released or expired and then claimed again under the same actor name. If
+concurrent runs need to tell their claims apart, use a different actor name for
+each run.
+
+The daemon returns HTTP 409 if:
+
+- the key was already used with a different actor or options, or from another
+  spoke
+- the issue claimed with the key was deleted or moved, or the caller can't
+  access it
+- the project is on a read-only spoke (`federated_read_only`)
+- the project is on a spoke that can't send the claim to its hub
+  (`federated_claim_next_unsupported`)
+
+A writable spoke sends its unsent changes and then the claim to its hub. It
+returns the issue after syncing the assignment, or `issue: null` if the hub has
+no ready issue. The owner is the enrollment's actor, whatever `actor` the
+request names. The spoke never picks an issue itself.
+
+After leaving the hub, a spoke can still replay the claims it sent, even with a
+different local actor. It can't replay claims made on the hub or another spoke.
+
+If the spoke gets no confirmed result, it returns one of these errors:
+
+| Status and code | `error.data` | What to do |
+| --- | --- | --- |
+| `503 federation_offline` | `sent: false` | This attempt sent no claim. Send the request again with the same `Idempotency-Key`. |
+| `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
+
+See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)
+for the requirements, and [Claim from a spoke](cli.md#claim-from-a-spoke) for
+retries after the spoke leaves its hub.
+
 ## Temporary assignments
 
 `POST /api/v1/projects/{project_id}/issues/{ref}/actions/claim` accepts an
@@ -1011,9 +1191,12 @@ keep their existing meanings. Successful responses return the canonical project
 name in `X-Kata-Project-Name`.
 
 A `name:` request can also send `X-Kata-Project-Alias` (the workspace alias
-identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). The alias takes
-precedence over the name, preserving rename and merge resolution. If the alias
-is unknown, the daemon uses the existing named project and attaches the alias.
+identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). For issue-scoped
+credentials, the daemon ignores both headers and requires a project name.
+
+For other callers, the alias takes precedence over the name, preserving rename
+and merge resolution. If the alias is unknown, the daemon uses the existing
+named project and attaches the alias.
 Sending `name:` with no name requires a registered alias. Resolution does not
 create projects, and numeric selectors do not accept alias headers.
 
@@ -1066,6 +1249,10 @@ and status along with `oversized: true`, so a page of up to 100 compact rows
 stays under 8 MiB and still reaches the next cursor. `compact=true` requires
 API 0.43.0; older daemons ignore it and return full rows.
 
+Pass `omit_body=true` to return each row with an empty `body` (`""`). Rows keep
+all their metadata, and large rows are not stubbed. Older daemons ignore it and
+return full rows.
+
 To filter for issues with unset priority, pass `priority=none`. That filter is
 mutually exclusive with `max_priority`; numeric `priority` accepts 0 through 4,
 and `max_priority` excludes unset priorities. The global route also accepts
@@ -1095,18 +1282,30 @@ same `next_cursor`, `complete`, and `truncated` fields, without the
 authorization scope must stay the same across pages, and search does not
 provide `total`.
 
+`GET /api/v1/search?q=Retry-After&mode=lexical`
+returns one oldest-first page across all visible active projects. It requires
+`mode=lexical` and accepts `status`, `include_deleted`, `limit` (default 20),
+`cursor`, and repeated `label`, `exclude_label`, and `project_ids` parameters.
+The singular `project_id` is rejected; use `project_ids` to restrict the scope.
+Each hit includes `project_name`, `qualified_id` (`project#ref`), and
+`issue.project_uid`. Use `next_cursor` with the same query, filters, and
+scope. Archived projects stay excluded even with `include_deleted=true`.
+Issue-scoped tokens cannot use this endpoint.
+
 Other searches keep ranked ordering and bounded candidate retrieval with no
 continuation cursor. `complete` is false for truncated or degraded results and
-whenever ranked retrieval cannot confirm exhaustion; do not treat a full
-candidate window as the whole matching set.
+when retrieval reaches its candidate limit. A true value doesn't cover issues
+or comments still missing from the meaning index; see
+[Agent output](agent-output.md#reads) for the exact conditions.
 
 ## Compatibility expectations
 
 These are the current intentions, not a contractual guarantee:
 
-- **Contract changes bump `api_schema_version`.** New endpoints and schema
-  fields, including optional response fields, get a new version, while
-  documentation-only edits keep the existing version. Response objects use
+- **Additive changes keep `api_schema_version`.** New endpoints, optional
+  response fields, and optional request inputs can arrive without a new
+  version, so two daemons that report the same version can differ by them.
+  Clients must accept a missing optional field. Response objects use
   `additionalProperties: true`, so older clients accept unknown optional
   response fields. Request schemas stay strict by default and reject unknown
   fields unless a type explicitly opts in. The OpenAPI 3.0 flavor
@@ -1118,6 +1317,10 @@ These are the current intentions, not a contractual guarantee:
   bumps `api_schema_version`. A client that pins or checks the version it was
   generated against can catch the mismatch upfront instead of failing at an
   arbitrary call site.
+- **Features that clients must check for bump `api_schema_version`.** If an
+  older daemon could ignore a new filter and return unfiltered rows, the filter
+  gets a new version. Clients can then
+  [check the version](#detecting-the-api-version) and refuse an older daemon.
 - **Regeneration stays honest.** A committed golden test fails if
   `api/openapi.yaml` drifts from the routes, so the published schema cannot
   silently fall out of date with the daemon it describes.
@@ -1184,7 +1387,9 @@ endpoint there:
   qualified issue references for pickers and typeahead. Passing `q` returns
   only issue references, with empty projects, owners, and labels. Repeating
   `issue_uid` hydrates summaries for up to 200 stable issue UIDs and combines
-  with the existing project and text filters.
+  with the project, text, and status filters. With API `0.155.0` or newer,
+  pass `status=open` or `status=closed` to filter issues before applying
+  `limit`. Omit `status` to include both. Older daemons ignore `status`.
 - `GET /api/v1/ui/issue-reference?ref=<ref>` resolves an issue reference to its
   issue and project UIDs. A bare reference needs `project_id` or `project`, an
   exact name or UID; `project` also returns `scope_project_uid`. When both are
@@ -1234,6 +1439,21 @@ daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
 
+To load another issue without downloading the same list again, pass the
+`list_version` from an earlier snapshot, unchanged, as the `list_version` query
+parameter. If the list is still current, the response has `list_reused: true`
+and empty `catalog`, `collection`, and `collection_links` arrays; keep those
+three from the snapshot that supplied the version. Keep its `closed_total` too,
+because a reused response can omit it even when you pass `closed_limit`.
+`selected` and the other fields are returned as usual.
+
+Changing `selected_issue_uid` or `include_history` keeps the version valid. A
+new event cursor, or a change to the view, filters, limits, or the caller's
+access, returns the full list with a new `list_version` and no `list_reused`.
+Requests with the Ready filter, requests with `include_descendants=true`, and text searches that report the
+`search_by_meaning` capability never reuse the list and omit both fields.
+Older daemons ignore the parameter and also omit both.
+
 An `issue.closed` event includes `actor_subject` when an embedding host supplies
 a nonempty closing principal subject that is valid UTF-8 without NUL bytes.
 The field is absent for other principals, empty or invalid subjects, and older
@@ -1270,8 +1490,8 @@ Ordinary API requests without browser credentials use daemon bearer
 authentication on both browser and shared TCP listeners. Host validation still
 applies, and requests carrying browser credentials or Fetch Metadata go through
 browser session and Origin checks. On session-authentication errors, the daemon
-returns the canonical browser origin in `X-Kata-Web-Origin` and its `loopback`
-or `login` mode in `X-Kata-Web-Authentication`, so `kata ui` can tell a
+returns the browser origin of the listener that received the request in
+`X-Kata-Web-Origin` and its `loopback` or `login` mode in `X-Kata-Web-Authentication`, so `kata ui` can tell a
 configured direct loopback URL apart from a login-only deployment without
 carrying a launch credential.
 
@@ -1389,6 +1609,11 @@ same spoke instance UID, project ID, canonical capabilities, resolved actor,
 and adoption policy returns the same active enrollment. An attribute mismatch
 or a revoked replacement enrollment returns `409` with
 `federation_enrollment_token_conflict`.
+
+`POST /api/v1/federation/replicas` accepts an optional `certificate` field
+for an HTTPS `hub_url`. Supply one or more PEM-encoded X.509 certificates.
+The spoke stores the bundle with the project token and uses it in place
+of system roots for this hub. Invalid bundles fail before the replica is created.
 
 `POST /api/v1/federation/replicas/{project_id}/actions/leave` accepts three
 mutually exclusive coordination flags:
@@ -1519,7 +1744,7 @@ set the query parameter `reuse_existing=true` to return the smallest existing
 attachment ID for the resolved Docbank version, or create a reference if none
 exists. On uploads and links, reuse returns `attachment_invalid` if the daemon cannot read an existing reference. Omitting it or setting it to `false` creates a new reference. `GET
 /api/v1/projects/{project_id}/issues/{ref}/attachments/{attachment_id}/content`
-streams the file back. `POST /api/v1/projects/{project_id}/issues/{ref}/attachments/links` saves a reference to an existing Docbank file version. Its JSON body takes exactly one of `node_id` or `path`, an optional `version_id`, and `actor`. Set `reuse_existing` to `true` to return the smallest existing attachment ID for that version without adding another reference; if no reference exists, the route creates one. Omitting this field creates a new reference. Local routes return `docbank_not_configured` when the daemon has no Docbank (the hint names `kata docbank setup`), relayed routes return `docbank_hub_not_configured` when the project's hub has none, and `503 docbank_key_unavailable` when the daemon cannot resolve its Docbank key. See [Issue attachments](../guide/attachments.md).
+streams the file back. `POST /api/v1/projects/{project_id}/issues/{ref}/attachments/links` saves a reference to an existing Docbank file version. Its JSON body takes exactly one of `node_id` or `path`, an optional `version_id`, and `actor`. Set `reuse_existing` to `true` to return the smallest existing attachment ID for that version without adding another reference; if no reference exists, the route creates one. Omitting this field creates a new reference. Linking an existing Docbank file, or writing a non-null `attachment.*` metadata key directly, requires access to every project on the daemon: issue-scoped credentials receive `403 scoped_operation_forbidden`, and callers restricted by team visibility, `X-Kata-Project-Scope`, or an enrollment actor hidden from any project receive `403 docbank_link_forbidden`. Setting an `attachment.*` key to `null` to unlink an attachment remains permitted. Local routes return `docbank_not_configured` when the daemon has no Docbank (the hint names `kata docbank setup`), relayed routes return `docbank_hub_not_configured` when the project's hub has none, and `503 docbank_key_unavailable` when the daemon cannot resolve its Docbank key. See [Issue attachments](../guide/attachments.md).
 
 Federation transport uses these routes under `/api/v1/projects/{project_id}/federation/docbank`:
 
@@ -1589,7 +1814,7 @@ discarding the reachable graph.
 Issue sync endpoints are project-scoped and provider-qualified, configuring
 one-way external issue sync into a Kata project. The `github` and `notion`
 providers back the `kata sync github ...` and `kata sync notion ...` commands.
-Each project can have only one external issue-sync binding.
+Each project can have one external issue-sync binding per provider.
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
 accepts `github.com` and exact GitHub Enterprise hostnames listed in

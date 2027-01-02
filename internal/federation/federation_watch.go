@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
-	"strconv"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
@@ -21,6 +20,13 @@ const (
 	federationWatchJoinDelay   = 100 * time.Millisecond
 	federationWatchJoinMaxWait = 500 * time.Millisecond
 )
+
+// A watch sends every member's grant over the lead project's connection.
+// Only projects with the same endpoint and TLS trust can share one.
+type hubWatchTarget struct {
+	baseURL, certificate string
+	allowInsecure        bool
+}
 
 // hubWatchSupport is what the spoke has learned about one hub's watches.
 type hubWatchSupport struct {
@@ -109,14 +115,14 @@ func (p *hubLongPolls) watchGroup(client *Client, credential config.FederationCr
 	if !support.takesWatches(p.now()) {
 		return nil
 	}
-	key := client.baseURL + " " + strconv.FormatBool(credential.AllowInsecure)
+	key := hubWatchTarget{baseURL: client.baseURL, certificate: client.certificate, allowInsecure: credential.AllowInsecure}
 	group := p.groups[key]
 	if group == nil {
 		if p.ctx.Err() != nil {
 			return nil
 		}
 		if p.groups == nil {
-			p.groups = map[string]*hubWatchGroup{}
+			p.groups = map[hubWatchTarget]*hubWatchGroup{}
 		}
 		group = &hubWatchGroup{
 			polls: p, baseURL: client.baseURL,

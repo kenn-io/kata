@@ -104,6 +104,13 @@ describe('IssueDetail', () => {
     },
   )
 
+  it('shows a whole first character in a comment avatar', () => {
+    const comments = [{ id: '1', author: '𠮷野', body: 'Comment', createdAt: '2026-08-01T13:00:00Z' }]
+    const { container } = render(IssueDetail, { props: { detail: { ...detail, comments } } })
+
+    expect(container.querySelector('.kit-avatar__initials')?.textContent).toBe('𠮷')
+  })
+
   it('renders the complete read-only issue presentation', async () => {
     render(IssueDetail, { props: { detail } })
 

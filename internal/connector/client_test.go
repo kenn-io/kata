@@ -6,7 +6,9 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1262,10 +1264,12 @@ func TestRedactErrorPreservesFieldConflictCodeWhenConfiguredValueOverlaps(t *tes
 }
 
 func TestProcessClientRedactsEnvironmentSnapshotAfterParentRotation(t *testing.T) {
-	syncPath := filepath.Join(t.TempDir(), "connector-ready")
+	ready, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ready.Close() })
 	t.Setenv("CONNECTOR_SECRET", "initial-secret")
-	t.Setenv("HELPER_MODE", "delayed-structured-secret")
-	t.Setenv("HELPER_SYNC", syncPath)
+	t.Setenv("HELPER_MODE", "held-structured-secret")
+	t.Setenv("HELPER_SYNC", ready.Addr().String())
 	client := newHelperClient(t, config.ConnectorConfig{
 		ID: "notes", Command: helperBinary(t), Args: []string{"-test.run=^TestProcessClientHelper$"},
 		Env: map[string]string{"TOKEN": "CONNECTOR_SECRET", "MODE": "HELPER_MODE", "SYNC": "HELPER_SYNC"},
@@ -1276,12 +1280,12 @@ func TestProcessClientRedactsEnvironmentSnapshotAfterParentRotation(t *testing.T
 		_, err := client.Describe(t.Context())
 		errs <- err
 	}()
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(syncPath)
-		return err == nil
-	}, time.Second, 10*time.Millisecond)
+	require.NoError(t, ready.(*net.TCPListener).SetDeadline(time.Now().Add(30*time.Second)))
+	held, err := ready.Accept()
+	require.NoError(t, err, "connector helper did not start")
 	t.Setenv("CONNECTOR_SECRET", "rotated-secret")
-	err := <-errs
+	require.NoError(t, held.Close()) // Let the helper answer.
+	err = <-errs
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "initial-secret")
 }
@@ -1349,6 +1353,7 @@ func TestProcessClientStdoutHolderHelper(_ *testing.T) {
 	if !strings.Contains(strings.Join(os.Args, " "), "--connector-stdout-holder") {
 		return
 	}
+	//nolint:kennlint // sleeptest: this process plays a connector that does not exit by itself; its client must end it.
 	time.Sleep(24 * time.Hour)
 }
 
@@ -1384,6 +1389,7 @@ func serveProcessClientHelper() {
 		}
 	}
 	if os.Getenv("MODE") == "sleep" {
+		//nolint:kennlint // sleeptest: this process plays a connector that does not exit by itself; its client must end it.
 		time.Sleep(time.Second)
 		return
 	}
@@ -1410,6 +1416,7 @@ func serveProcessClientHelper() {
 			os.Exit(10)
 		}
 		if os.Getenv("MODE") == "spawn-stdout-holder" {
+			//nolint:kennlint // sleeptest: this process plays a connector that does not exit by itself; its client must end it.
 			time.Sleep(24 * time.Hour)
 			return
 		}
@@ -1630,9 +1637,13 @@ func serveProcessClientHelper() {
 			os.Exit(2)
 		}
 		response.Error = &protocol.Error{Code: "bad", Message: `lower "a\u002fb" upper "a\u002Fb"`}
-	case "delayed-structured-secret":
-		_ = os.WriteFile(os.Getenv("SYNC"), []byte("ready"), 0o600) // #nosec G703 -- the test supplies a private temporary path.
-		time.Sleep(100 * time.Millisecond)
+	case "held-structured-secret":
+		// The parent rotates its secret, then closes the connection.
+		conn, err := new(net.Dialer).DialContext(context.Background(), "tcp", os.Getenv("SYNC"))
+		if err != nil {
+			os.Exit(18)
+		}
+		_, _ = io.Copy(io.Discard, conn)
 		response.Error = &protocol.Error{Code: "bad", Message: os.Getenv("TOKEN")}
 	case "settings-secret":
 		response.Error = &protocol.Error{Code: "bad", Message: string(request.Settings)}
@@ -1674,7 +1685,7 @@ func expectedEnvironment(mode string) []string {
 	if mode == "structured-secret" || mode == "encoded-structured-secret" || mode == "solidus-escaped-environment-secret" || mode == "html-unescaped-json-token" || mode == "embedded-encoded-environment-secret" || mode == "unicode-solidus-json-tokens" {
 		return []string{"TOKEN", "MODE"}
 	}
-	if mode == "delayed-structured-secret" {
+	if mode == "held-structured-secret" {
 		return []string{"TOKEN", "MODE", "SYNC"}
 	}
 	if mode == "raw-result" || mode == "publication-result" || mode == "write-raw-result" {
@@ -1702,6 +1713,7 @@ func waitForProcessClientHelperPID(t *testing.T, readyPath string) int {
 		if !errors.Is(err, fs.ErrNotExist) && !processClientHelperReadyFilePending(err) {
 			require.NoError(t, err)
 		}
+		//nolint:kennlint // sleeptest: the process under test is a grandchild; the test can only poll for it.
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("connector helper did not signal readiness")
@@ -1716,11 +1728,11 @@ func awaitBoundedProcessClientError(t *testing.T, errCh <-chan error, descendant
 	case <-time.After(3 * time.Second):
 		killProcessClientHelper(descendantPID)
 		select {
-		case <-errCh:
+		case err := <-errCh:
+			t.Fatalf("connector call exceeded its bounded cleanup period: %v", err)
 		case <-time.After(3 * time.Second):
 			t.Fatal("connector call remained blocked after descendant cleanup")
 		}
-		t.Fatal("connector call exceeded its bounded cleanup period")
 		return nil
 	}
 }

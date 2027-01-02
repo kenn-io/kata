@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/shortid"
 )
 
@@ -43,7 +44,7 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 	if err := ensureFederatedMoveAllowedTx(ctx, tx, in.FromProjectID, in.ToProjectID); err != nil {
 		return out, err
 	}
-	inputs, err := db.IssueMoveTreeInputs(ctx, tx, in)
+	inputs, err := db.IssueMoveTreeInputs(ctx, tx, in, false)
 	if err != nil {
 		return out, err
 	}
@@ -59,13 +60,36 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 		out.Issues = append(out.Issues, result.Issue)
 		out.Events = append(out.Events, result.Events...)
 	}
+	writer := d.privateIssueWriter(ctx, tx)
 	if in.DryRun {
+		if err := db.CheckPrivateIssueReturns(ctx, tx, writer, in.ToProjectID, out.Issues); err != nil {
+			return db.MoveIssueProjectOut{}, err
+		}
 		return out, tx.Rollback()
+	}
+	writer.Record = func(event db.Event) error {
+		_, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: in.ToProjectID,
+			IssueID:   event.IssueID, IssueUID: event.IssueUID,
+			RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
+			Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
+			CreatedAt: event.CreatedAt.UTC().Format(sqliteTimeFormat),
+		})
+		return err
+	}
+	if err := db.ApplyPrivateIssueMoves(ctx, tx, writer, in.ToProjectID, out.Events); err != nil {
+		return db.MoveIssueProjectOut{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return db.MoveIssueProjectOut{}, err
 	}
 	return out, nil
+}
+
+func (d *Store) privateIssueWriter(ctx context.Context, tx *sql.Tx) db.PrivateIssueWriter {
+	return db.PrivateIssueWriter{Origin: d.InstanceUID(), Rehash: func(ids []int64) error {
+		return recomputeEventContentHashesTx(ctx, tx, ids)
+	}}
 }
 
 func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIssueProjectIn) (db.MoveIssueProjectOut, error) {
@@ -108,7 +132,7 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 	if recurrenceID != nil {
 		return out, &db.RecurrencePinnedError{}
 	}
-	if err := db.CheckNativeRecurringParentMove(ctx, tx, false, in.FromProjectID, issueUID); err != nil {
+	if err := crondb.CheckNativeRecurringParentMove(ctx, tx, false, in.FromProjectID, issueUID); err != nil {
 		return out, err
 	}
 	if err := lockAndRejectFreshExternalRootClaimsForIssueTx(
@@ -286,7 +310,9 @@ func rejectIssueMoveExternalRootIssueSyncTx(
 	sourceProjectID int64,
 	targetProjectID int64,
 ) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, targetProjectID); err != nil {
+	// Take the write lock through a plain column. Assigning the primary key makes
+	// SQLite recheck every row that references the project.
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET created_at=created_at WHERE id=?`, targetProjectID); err != nil {
 		return fmt.Errorf("lock issue move target project: %w", err)
 	}
 	var bindingID int64

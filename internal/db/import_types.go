@@ -109,7 +109,7 @@ type ImportBatchParams struct {
 	Actor          string
 	IssueSyncGuard *IssueSyncImportGuard
 	// ManageStatusSeparately preserves existing native status and close fields
-	// during content imports. Only a claimed internal provider run may set it.
+	// except when a recurring TickTick or Todoist task rolls over. Only a claimed internal provider run may set it.
 	ManageStatusSeparately bool
 	// ReconcileLinkTypesForUnchanged asks ImportBatch to reconcile source-managed
 	// links of selected types even when the issue row itself is unchanged. Normal
@@ -125,18 +125,20 @@ type ImportBatchParams struct {
 	// to refresh only when observation, mapping, and issue timestamps match.
 	// Newer local edits remain authoritative. The public import API omits it.
 	ReconcileStatusForUnchanged bool
-	// SourceOwnsOwner marks the owner as source-owned: a source version newer
-	// than the mapping's last observation sets the owner even when a later local
-	// write, such as a comment, made the row newer. Other local scalars stay. The
-	// public import API omits it.
+	// SourceOwnsOwner reapplies the upstream assignee on each new source version,
+	// even when a local claim replaced an unchanged assignee.
 	SourceOwnsOwner bool
+	// SourceOwnsContent compares each field with its last imported value so local
+	// activity cannot hide upstream edits.
+	SourceOwnsContent bool `json:"-"`
 	// ImportStatusObservations atomically acknowledges source status observations
 	// with their issue import so retries cannot replay them over a later local
 	// status change.
 	ImportStatusObservations map[string]IssueStatusObservation
-	// PreserveLocalParentConflicts leaves an existing local parent in place when
-	// a source-managed parent insert would create a second parent. Generic
-	// imports report ErrParentAlreadySet by default.
+	// PreserveLocalParentConflicts skips a source-managed parent link that would
+	// give an issue a second parent or close a parent cycle, and names a
+	// cycle-closing link in ImportItemResult.Reason. Generic imports report
+	// ErrParentAlreadySet or ErrParentCycle by default.
 	PreserveLocalParentConflicts bool
 	Items                        []ImportItem
 }
@@ -158,22 +160,41 @@ type IssueSyncImportGuard struct {
 // source-side identifier used for upsert via import_mappings; CreatedAt and
 // UpdatedAt drive timestamp fidelity and source-vs-local conflict resolution.
 type ImportItem struct {
-	ExternalID string
+	// Nil leaves the date unobserved. An empty string records a source clear.
+	ScheduledOn           *string
+	DeadlineOn            *string
+	ClearAssignmentExpiry bool `json:"-"`
+	ExternalID            string
 	// LegacyExternalIDs are alternate keys a prior version may have used for
 	// this same object. When no mapping exists under ExternalID, import upsert
 	// adopts a mapping found under one of these and re-keys it onto ExternalID,
 	// so a canonical-key change does not duplicate already-imported issues.
-	LegacyExternalIDs      []string
-	Title                  string
-	Body                   string
-	Author                 string
-	Owner                  *string
-	Priority               *int64
-	Status                 string
-	ClosedReason           *string
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	ClosedAt               *time.Time
+	LegacyExternalIDs []string
+	Title             string
+	// SourceTitle and SourceBody omit presentation added by the importer.
+	// Nil uses Title and Body as supplied.
+	SourceTitle *string `json:"-"`
+	SourceBody  *string `json:"-"`
+	// SameSourceBody compares source bodies that can differ between two reads of
+	// unchanged content. Nil requires identical text.
+	SameSourceBody func(previous, current string) bool `json:"-"`
+	// TitlePrefix lets older GitHub snapshots recognize unedited titles.
+	TitlePrefix  string `json:"-"`
+	Body         string
+	Author       string
+	Owner        *string
+	Priority     *int64
+	Status       string
+	ClosedReason *string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ClosedAt     *time.Time
+	// OccurrenceMoved marks a repeating task that moved to its next date. It
+	// stays open upstream, and still reopens an issue closed for the last date.
+	OccurrenceMoved bool `json:"-"`
+	// ClosedAtFromEdit marks an edit timestamp used in place of a missing close time.
+	ClosedAtFromEdit       bool `json:"-"`
+	UpdatedAtUnknown       bool `json:"-"`
 	Labels                 []string
 	Comments               []ImportComment
 	Links                  []ImportLink
@@ -213,8 +234,8 @@ type ImportBatchResult struct {
 }
 
 // ImportItemResult is the per-item entry in ImportBatchResult.Items. Status is
-// "created", "updated", or "unchanged"; Reason carries an optional rationale
-// (e.g. "local newer").
+// "created", "updated", or "unchanged"; Reason is set only when the item's
+// parent link was skipped because it would close a parent cycle.
 type ImportItemResult struct {
 	ExternalID   string `json:"external_id"`
 	IssueShortID string `json:"issue_short_id"`
@@ -224,17 +245,18 @@ type ImportItemResult struct {
 
 // ImportMapping mirrors a row in import_mappings.
 type ImportMapping struct {
-	ID              int64      `json:"id"`
-	Source          string     `json:"source"`
-	ExternalID      string     `json:"external_id"`
-	ObjectType      string     `json:"object_type"`
-	ProjectID       int64      `json:"project_id"`
-	IssueID         *int64     `json:"issue_id,omitempty"`
-	CommentID       *int64     `json:"comment_id,omitempty"`
-	LinkID          *int64     `json:"link_id,omitempty"`
-	Label           *string    `json:"label,omitempty"`
-	SourceUpdatedAt *time.Time `json:"source_updated_at,omitempty"`
-	ImportedAt      time.Time  `json:"imported_at"`
+	ID              int64           `json:"id"`
+	Source          string          `json:"source"`
+	ExternalID      string          `json:"external_id"`
+	ObjectType      string          `json:"object_type"`
+	ProjectID       int64           `json:"project_id"`
+	IssueID         *int64          `json:"issue_id,omitempty"`
+	CommentID       *int64          `json:"comment_id,omitempty"`
+	LinkID          *int64          `json:"link_id,omitempty"`
+	Label           *string         `json:"label,omitempty"`
+	SourceSnapshot  *SourceSnapshot `json:"-"`
+	SourceUpdatedAt *time.Time      `json:"source_updated_at,omitempty"`
+	ImportedAt      time.Time       `json:"imported_at"`
 }
 
 // ImportMappingParams carries values for inserting or updating a source
@@ -248,5 +270,6 @@ type ImportMappingParams struct {
 	CommentID       *int64
 	LinkID          *int64
 	Label           *string
+	SourceSnapshot  *SourceSnapshot `json:"-"`
 	SourceUpdatedAt *time.Time
 }

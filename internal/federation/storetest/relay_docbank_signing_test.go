@@ -21,9 +21,11 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -112,9 +114,9 @@ func testRelayDocbankSignedTransfer(t *testing.T, contentDelay time.Duration) {
 			require.NoError(t, hop.downstream.Credentials.StoreFederationCredential(t.Context(), hop.downstream.Project.UID, hop.downstream.Credential))
 		}
 		for _, node := range []*federationtest.RelayMatrixNode{root, relay, leaf} {
-			server := daemon.NewServer(daemon.ServerConfig{FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+			server := daemon.NewServer(httpd.Config{FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 				return federation.SyncFederationOnce(ctx, node.Store, binding, credential, node.Credentials)
-			}, DB: node.Store, FederationCredentials: node.Credentials, RootSigning: daemon.NewRootSigning(node.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, FederationSigning: verifiers[node], FederationSigningRequired: verifiers[node] != nil, Docbank: docbank.NewClient(vaults[node].Server.URL, func() (string, error) { return "test-key", nil }), DocbankFolder: "/kata"})
+			}, DB: node.Store, FederationCredentials: node.Credentials, RootSigning: httpd.NewRootSigning(node.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, FederationSigning: verifiers[node], FederationSigningRequired: verifiers[node] != nil, Docbank: docbank.NewClient(vaults[node].Server.URL, func() (string, error) { return "test-key", nil }), DocbankFolder: "/kata"})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			handler := server.Handler()
 			node.Handler.Store(&handler)
@@ -237,13 +239,13 @@ func TestRelayDocbankSignedLinkFallbackTransferBudget(t *testing.T) {
 			if node == root {
 				docClient = docbank.NewClient(slowVault.URL, func() (string, error) { return "test-key", nil })
 			}
-			server := daemon.NewServer(daemon.ServerConfig{
+			server := daemon.NewServer(httpd.Config{
 				FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 					return federation.SyncFederationOnce(ctx, node.Store, binding, credential, node.Credentials)
 				},
 				DB:                        node.Store,
 				FederationCredentials:     node.Credentials,
-				RootSigning:               daemon.NewRootSigning(node.Signer),
+				RootSigning:               httpd.NewRootSigning(node.Signer),
 				Auth:                      config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 				FederationSigning:         verifiers[node],
 				FederationSigningRequired: verifiers[node] != nil,

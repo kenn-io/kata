@@ -560,10 +560,10 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, err)
 	_, err = hubStore.EnableProjectFederation(ctx, hubProject.ID, "operator")
 	require.NoError(t, err)
-	transport := []db.FederationIngestEvent{{SourceEventID: created.ID, Event: remoteEventFromStored(created)}}
+	transport := []db.FederationIngestEvent{{SourceEventID: created.ID, Event: RemoteEventFromStored(created)}}
 	for _, candidate := range bridgeEvents {
 		transport = append(transport, db.FederationIngestEvent{
-			SourceEventID: candidate.ID, Event: remoteEventFromStored(candidate),
+			SourceEventID: candidate.ID, Event: RemoteEventFromStored(candidate),
 		})
 	}
 	result, err := hubStore.IngestFederationEvents(ctx, db.FederationIngestParams{

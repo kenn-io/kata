@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Quickstart
@@ -31,6 +31,10 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 See [Install](install.md) for package upgrades and alternative installation
 methods, including PyPI.
 
+Kata works on its own, and even better with the Kenn app, which is free and adds
+session history, background commit review, and PR triage to your coding agents.
+[Join the private beta](https://kenn.io/#waitlist).
+
 Next, move into a workspace, bind it to a kata project, and create your first
 issue:
 
@@ -42,9 +46,9 @@ kata list
 kata show abc4
 ```
 
-`kata create` prints the issue's short ID, which you use in later commands.
-In the examples on this page, replace `abc4` with the short ID that kata
-returned.
+`kata create` prints the issue's ref, such as `your-repo#abc4`. Use it, or just
+its short ID, in later commands. In the examples on this page, replace `abc4`
+with the ref or short ID of your issue.
 
 Close an issue only after the work is complete and verified:
 
@@ -134,20 +138,17 @@ kata's section and leaves the rest of each file untouched. Because the flag is
 off by default, a plain `kata init` writes only `.kata.toml`.
 
 If `AGENTS.md` or a real, non-symlinked `CLAUDE.md` still has a Beads
-integration block, which is common when migrating off Beads, kata refuses to
-edit it in place. Instead, it leaves the original untouched and writes a
-`<file>.kata-proposed` sidecar with the Beads block removed and kata's block
-added, then prints where the sidecar landed. Review the sidecar, and either
-move `<file>.kata-proposed` over the original to adopt it or delete it to keep
-the original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
+integration or Codex setup block, kata leaves the original untouched and writes
+a `<file>.kata-proposed` sidecar with the Beads blocks removed and kata's block
+added. If the sidecar still mentions `bd`, kata prints where. Review the sidecar,
+then either move it over the original to adopt it or delete it to keep the
+original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
 with a regular file before using `--with-agents`.
 
 ## Set up a hookless agent
 
 Consumer Muse can use a standing instruction block, a skill, and a recurring
 poll specification. Preview the bundle before installing it:
-
-The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
 
 ```sh
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json
@@ -161,9 +162,9 @@ installation and both authentication options.
 ## Load the contract in every session
 
 In Kata 0.24.0 and later, you can load Kata's contract automatically in Claude
-Code and Codex sessions that start inside a kata workspace on this machine.
-Setup selects whichever tools are installed, and sessions in other directories
-stay silent:
+Code and Codex sessions that start inside a kata workspace on this machine. In
+releases after 0.28.0, setup also connects oh-my-pi and OpenCode. Setup selects
+whichever tools are installed, and sessions in other directories stay silent:
 
 ```sh
 kata agent setup

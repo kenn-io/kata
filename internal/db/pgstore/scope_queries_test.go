@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestIssueScopedFenceRejectsParentRemovalWhileWaiting(t *testing.T) {
@@ -16,7 +16,7 @@ func TestIssueScopedFenceRejectsParentRemovalWhileWaiting(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
@@ -48,6 +48,7 @@ func TestIssueScopedFenceRejectsParentRemovalWhileWaiting(t *testing.T) {
 		_, _, err := store.CreateComment(fenced, db.CreateCommentParams{IssueID: child.ID, Body: "Must not land", Author: token.Actor})
 		result <- err
 	}()
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := store.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%locked_links AS%')`).Scan(&waiting)
