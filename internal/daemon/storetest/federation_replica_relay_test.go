@@ -34,6 +34,12 @@ func (s *relayReplicaBindingStartedStore) UpsertFederationBinding(ctx context.Co
 	return result, err
 }
 
+func (s *relayReplicaBindingStartedStore) RefreshFederationBinding(ctx context.Context, binding db.FederationBinding, stopPush bool) (db.FederationBinding, error) {
+	result, err := s.Storage.RefreshFederationBinding(ctx, binding, stopPush)
+	s.bindingOnce.Do(func() { close(s.bindingWritten) })
+	return result, err
+}
+
 // Review16807: waiting for one project's transport must not hold the global
 // replica mutex and block unrelated project enrollment.
 func TestEnsureFederationReplicaRelayDrainAllowsOtherProjects(t *testing.T) {
