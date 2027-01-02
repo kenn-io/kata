@@ -375,12 +375,17 @@ func codeForStatus(status int) string {
 // and Content-Type: application/json. Used by HTTP middleware that needs to
 // emit the same wire shape as handler-returned APIErrors.
 func WriteEnvelope(w http.ResponseWriter, status int, code, message string) {
+	WriteAPIError(w, &APIError{Status: status, Code: code, Message: message})
+}
+
+// WriteAPIError writes an APIError as a JSON ErrorEnvelope preserving Hint and Data.
+func WriteAPIError(w http.ResponseWriter, err *APIError) {
 	body, _ := json.Marshal(ErrorEnvelope{
-		Status: status,
-		Error:  ErrorBody{Code: code, Message: message},
+		Status: err.Status,
+		Error:  ErrorBody{Code: err.Code, Message: err.Message, Hint: err.Hint, Data: err.Data},
 	})
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
+	w.WriteHeader(err.Status)
 	_, _ = w.Write(body)
 }
 

@@ -3,6 +3,7 @@ package jsonl
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -52,7 +53,23 @@ type ImportOptions struct {
 	// PreserveExternalRootBindingsEnabled is for trusted local schema cutover.
 	// Normal restores pause active bindings until an operator reconfirms them.
 	PreserveExternalRootBindingsEnabled bool
+
+	// RequireEnrollmentChoice refuses ordinary restores with active enrollments
+	// unless RevokeActiveEnrollments or KeepActiveEnrollments is set.
+	RequireEnrollmentChoice bool
+	// RevokeActiveEnrollments revokes active enrollments and drops their queued
+	// relay deliveries inside the restore transaction.
+	RevokeActiveEnrollments bool
+	// KeepActiveEnrollments preserves active enrollments when moving hardware.
+	KeepActiveEnrollments bool
 }
+
+var (
+	// ErrEnrollmentChoiceRequired reports missing --revoke-enrollments or --keep-enrollments.
+	ErrEnrollmentChoiceRequired = errors.New("enrollment restore choice required")
+	// ErrEnrollmentOptionInvalid reports an invalid combination of enrollment restore flags.
+	ErrEnrollmentOptionInvalid = errors.New("invalid enrollment restore options")
+)
 
 // Import reads JSONL records from r and inserts them into store.
 func Import(ctx context.Context, r io.Reader, store db.Storage) error {
@@ -65,6 +82,12 @@ func Import(ctx context.Context, r io.Reader, store db.Storage) error {
 // atomically via store.ImportReplay. ImportWithOptions itself holds no SQL or
 // transaction state — the entire atomic insert lives in db.ImportReplay.
 func ImportWithOptions(ctx context.Context, r io.Reader, store db.Storage, opts ImportOptions) error {
+	if opts.RevokeActiveEnrollments && opts.KeepActiveEnrollments {
+		return fmt.Errorf("%w: --revoke-enrollments cannot be combined with --keep-enrollments", ErrEnrollmentOptionInvalid)
+	}
+	if (opts.RevokeActiveEnrollments || opts.KeepActiveEnrollments) && (opts.AsStandalone || opts.MergeProject) {
+		return fmt.Errorf("%w: --revoke-enrollments and --keep-enrollments apply only to ordinary restores", ErrEnrollmentOptionInvalid)
+	}
 	if opts.AsStandalone {
 		if opts.MergeProject || opts.PreserveIssueSyncBindingEnabled || opts.PreserveExternalRootBindingsEnabled {
 			return fmt.Errorf("standalone copy cannot merge projects or preserve enabled external bindings")
@@ -75,35 +98,11 @@ func ImportWithOptions(ctx context.Context, r io.Reader, store db.Storage, opts 
 	if opts.MergeProject && (opts.RequireFreshTarget || opts.NewInstance) {
 		return fmt.Errorf("project merge cannot use fresh-target or new-instance restore options")
 	}
-	envs, err := NewDecoder(r).ReadAll(ctx)
+	recs, exportVersion, err := decodeImportRecords(ctx, r, store.InstanceUID(), opts.AsStandalone)
 	if err != nil {
 		return err
 	}
-	exportVersion, err := validateExportVersion(envs)
-	if err != nil {
-		return err
-	}
-	// Pre-v8 envelopes lack short_id; reshape to v8 before mapping so the
-	// per-envelope path only ever sees current-version-shaped issue records.
-	if exportVersion < 8 {
-		if err := applyCutoverV7toV8(envs); err != nil {
-			return err
-		}
-	}
-	// Local origin for the pre-v3 identity backfill: the value db.Open wrote.
-	// Replaces the old readMetaInstanceUID — jsonl no longer holds a tx.
-	localInstanceUID := store.InstanceUID()
-
-	// Walk projects ahead of the main mapping pass to build the project_id ->
-	// project_uid map used by the pre-v12 event content-hash backfill. The
-	// data lives entirely in the same envelope stream, so this is a pure
-	// in-memory step.
-	projectUIDByID, err := collectProjectUIDs(envs)
-	if err != nil {
-		return err
-	}
-
-	recs, err := convertEnvelopes(envs, exportVersion, localInstanceUID, projectUIDByID, opts.AsStandalone)
+	recs, err = applyEnrollmentRestorePolicy(recs, opts)
 	if err != nil {
 		return err
 	}
@@ -116,6 +115,28 @@ func ImportWithOptions(ctx context.Context, r io.Reader, store db.Storage, opts 
 		PreserveExternalRootBindingsEnabled: opts.PreserveExternalRootBindingsEnabled,
 		MergeProject:                        opts.MergeProject,
 	})
+}
+
+func decodeImportRecords(ctx context.Context, r io.Reader, localInstanceUID string, asStandalone bool) ([]db.ImportRecord, int, error) {
+	envs, err := NewDecoder(r).ReadAll(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	exportVersion, err := validateExportVersion(envs)
+	if err != nil {
+		return nil, 0, err
+	}
+	if exportVersion < 8 {
+		if err := applyCutoverV7toV8(envs); err != nil {
+			return nil, 0, err
+		}
+	}
+	projectUIDByID, err := collectProjectUIDs(envs)
+	if err != nil {
+		return nil, 0, err
+	}
+	recs, err := convertEnvelopes(envs, exportVersion, localInstanceUID, projectUIDByID, asStandalone)
+	return recs, exportVersion, err
 }
 
 func convertEnvelopes(envs []Envelope, exportVersion int, localInstanceUID string, projectUIDByID map[int64]string, asStandalone bool) ([]db.ImportRecord, error) {
@@ -355,6 +376,70 @@ func resolveStandaloneResetImportMappings(
 		return recs, nil
 	}
 	return slices.Insert(recs, insertAt, resolved...), nil
+}
+
+// ValidateBackup decodes and validates a JSONL backup stream without mutating
+// any database.
+func ValidateBackup(ctx context.Context, r io.Reader, localInstanceUID string) error {
+	recs, _, err := decodeImportRecords(ctx, r, localInstanceUID, false)
+	if err != nil {
+		return err
+	}
+	return db.ValidateImportRecords(recs)
+}
+
+func applyEnrollmentRestorePolicy(recs []db.ImportRecord, opts ImportOptions) ([]db.ImportRecord, error) {
+	if opts.AsStandalone || opts.MergeProject {
+		return recs, nil
+	}
+	var active []*db.FederationEnrollmentExport
+	for _, rec := range recs {
+		if e, ok := rec.(*db.FederationEnrollmentExport); ok && (e.RevokedAt == nil || strings.TrimSpace(*e.RevokedAt) == "") {
+			active = append(active, e)
+		}
+	}
+	if len(active) == 0 {
+		return recs, nil
+	}
+	if opts.RequireEnrollmentChoice && !opts.RevokeActiveEnrollments && !opts.KeepActiveEnrollments {
+		return nil, fmt.Errorf(
+			"%w: export contains %d active federation enrollment(s); choose how to restore them:\n"+
+				"  --revoke-enrollments  this replaces a server that was lost or damaged (revokes every enrollment before the server answers anyone)\n"+
+				"  --keep-enrollments    moving this server to new hardware with no data loss (keeps active enrollments)",
+			ErrEnrollmentChoiceRequired, len(active),
+		)
+	}
+	if !opts.RevokeActiveEnrollments {
+		return recs, nil
+	}
+	now := time.Now().UTC().Format(db.EventTimestampFormat)
+	revokedBindings := map[string]struct{}{}
+	for _, e := range active {
+		ts := now
+		e.RevokedAt, e.UpdatedAt = &ts, now
+		if e.RelayBindingUID != nil && *e.RelayBindingUID != "" {
+			revokedBindings[*e.RelayBindingUID] = struct{}{}
+		}
+	}
+	if len(revokedBindings) == 0 {
+		return recs, nil
+	}
+	filtered := recs[:0]
+	for _, rec := range recs {
+		bindingUID := ""
+		switch r := rec.(type) {
+		case *db.RelayOutboxExport:
+			bindingUID = r.BindingUID
+		case *db.RelayInboxExport:
+			bindingUID = r.BindingUID
+		case *db.RelayCursorExport:
+			bindingUID = r.BindingUID
+		}
+		if _, drop := revokedBindings[bindingUID]; !drop {
+			filtered = append(filtered, rec)
+		}
+	}
+	return filtered, nil
 }
 
 // projectImport embeds the current-shape ProjectExport and adds the legacy

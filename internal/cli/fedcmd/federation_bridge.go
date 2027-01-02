@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -163,7 +164,12 @@ func federationBridgeStatusCmd() *cobra.Command {
 			return err
 		}
 		if lastError != "" {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "last error: %s\n", lastError)
+			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "last error: %s\n", lastError); err != nil {
+				return err
+			}
+		}
+		if body.State == "revoked" {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "hint: %s\n", httpd.FederationAccessWithdrawnHint)
 			return err
 		}
 		return nil

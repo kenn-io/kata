@@ -162,6 +162,22 @@ func (s *Store) DetachRelayReplicaLocally(ctx context.Context, projectID int64) 
 	return s.leaveFederationReplica(ctx, projectID, true)
 }
 
+// ResetProjectForRejoin clears local federated state for projectID while
+// keeping the project row and its aliases intact. See db.FederationRejoinResetter.
+func (s *Store) ResetProjectForRejoin(ctx context.Context, projectID int64) error {
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		project, err := scanProject(tx.QueryRowContext(ctx,
+			projectSelect+` WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, projectID))
+		if err != nil {
+			return err
+		}
+		if err := feddb.ResetProjectForRejoinTx(ctx, tx, project.ID, project.UID, clearFederatedProjectionTx, retireProjectFederationUIDStateTx); err != nil {
+			return mapSQLError(err, nil)
+		}
+		return nil
+	})
+}
+
 func (s *Store) leaveFederationReplica(ctx context.Context, projectID int64, discardRelay bool) (db.LeaveFederationResult, error) {
 	var output db.LeaveFederationResult
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {

@@ -56,7 +56,11 @@ func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 						t.Cleanup(cleanup)
 						target = dsn
 					}
-					_, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target, mode)
+					args := []string{"import", "--input", input, "--target", target, mode}
+					if mode == "--new-instance" {
+						args = append(args, "--keep-enrollments")
+					}
+					_, err := realdaemon.RunCmdOutput(t, nil, args...)
 					require.NoError(t, err)
 					copied, err := storeopen.Open(ctx, target)
 					require.NoError(t, err)

@@ -145,7 +145,7 @@ func writeFederationPreauthorizationError(ctx context.Context, w http.ResponseWr
 		if apiErr.Status == http.StatusTooManyRequests {
 			w.Header().Set("Retry-After", "5")
 		}
-		api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
+		api.WriteAPIError(w, apiErr)
 		return
 	}
 	api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "federation authentication failed")

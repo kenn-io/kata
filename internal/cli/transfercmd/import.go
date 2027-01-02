@@ -29,6 +29,8 @@ func NewImportCmd() *cobra.Command {
 	var newInstance bool
 	var asStandalone bool
 	var merge bool
+	var revokeEnrollments bool
+	var keepEnrollments bool
 	var sourceFormat string
 	cmd := &cobra.Command{
 		Use:   "import",
@@ -40,7 +42,7 @@ func NewImportCmd() *cobra.Command {
 			}
 			switch strings.TrimSpace(format) {
 			case "", "kata":
-				return runKataJSONLImport(cmd, input, target, force, newInstance, merge, asStandalone)
+				return runKataJSONLImport(cmd, input, target, force, newInstance, merge, asStandalone, revokeEnrollments, keepEnrollments)
 			case "beads":
 				if err := validateBeadsImportFlags(cmd); err != nil {
 					return err
@@ -65,6 +67,10 @@ func NewImportCmd() *cobra.Command {
 		"merge one project snapshot into an existing target database")
 	cmd.Flags().BoolVar(&asStandalone, "as-standalone", false,
 		"create an independent copy without source connections, credentials, or write leases. The copy keeps issue owners and their --ttl deadlines")
+	cmd.Flags().BoolVar(&revokeEnrollments, "revoke-enrollments", false,
+		"this replaces a server that was lost or damaged: revoke every active federation enrollment before the server answers anyone")
+	cmd.Flags().BoolVar(&keepEnrollments, "keep-enrollments", false,
+		"moving this server to new hardware with no data loss: keep active federation enrollments")
 	return cmd
 }
 
@@ -104,7 +110,7 @@ func legacyImportSourceFormat() string {
 }
 
 func validateBeadsImportFlags(cmd *cobra.Command) error {
-	for _, name := range []string{"input", "target", "force", "new-instance", "merge", "as-standalone"} {
+	for _, name := range []string{"input", "target", "force", "new-instance", "merge", "as-standalone", "revoke-enrollments", "keep-enrollments"} {
 		if cmd.Flags().Changed(name) {
 			return &cli.Error{
 				Message:  fmt.Sprintf("--%s is not supported with --source-format beads", name),
@@ -116,7 +122,7 @@ func validateBeadsImportFlags(cmd *cobra.Command) error {
 	return nil
 }
 
-func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInstance, merge, asStandalone bool) error {
+func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInstance, merge, asStandalone, revokeEnrollments, keepEnrollments bool) error {
 	if asStandalone && force {
 		return &cli.Error{Message: "--as-standalone cannot be combined with --force", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
@@ -147,7 +153,7 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 		if merge {
 			return runPostgresJSONLMerge(cmd, input, target)
 		}
-		return runPostgresJSONLImport(cmd, input, target, force, newInstance, asStandalone)
+		return runPostgresJSONLImport(cmd, input, target, force, newInstance, asStandalone, revokeEnrollments, keepEnrollments)
 	}
 	if merge {
 		return runSQLiteJSONLMerge(cmd, input, target)
@@ -196,12 +202,15 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 		return err
 	}
 	if err := jsonl.ImportWithOptions(cmd.Context(), in, d, jsonl.ImportOptions{
-		RequireFreshTarget: true,
-		NewInstance:        newInstance,
-		AsStandalone:       asStandalone,
+		RequireFreshTarget:      true,
+		NewInstance:             newInstance,
+		AsStandalone:            asStandalone,
+		RequireEnrollmentChoice: !asStandalone,
+		RevokeActiveEnrollments: revokeEnrollments,
+		KeepActiveEnrollments:   keepEnrollments,
 	}); err != nil {
 		_ = d.Close()
-		return err
+		return importCLIError(err)
 	}
 	if err := d.Close(); err != nil {
 		return fmt.Errorf("close import target: %w", err)
@@ -294,7 +303,14 @@ func runPostgresJSONLMerge(cmd *cobra.Command, input, target string) error {
 	return writeImportSuccess(cmd, identity)
 }
 
-func runPostgresJSONLImport(cmd *cobra.Command, input, target string, force, newInstance, asStandalone bool) error {
+func importCLIError(err error) error {
+	if errors.Is(err, jsonl.ErrEnrollmentChoiceRequired) || errors.Is(err, jsonl.ErrEnrollmentOptionInvalid) {
+		return &cli.Error{Message: err.Error(), Code: "enrollment_choice_required", Kind: cli.KindValidation, ExitCode: cli.ExitValidation, Cause: err}
+	}
+	return err
+}
+
+func runPostgresJSONLImport(cmd *cobra.Command, input, target string, force, newInstance, asStandalone, revokeEnrollments, keepEnrollments bool) error {
 	identity, err := config.CanonicalDSNIdentity(target)
 	if err != nil {
 		return err
@@ -329,17 +345,20 @@ func runPostgresJSONLImport(cmd *cobra.Command, input, target string, force, new
 	installedFreshSchema := store.InstalledFreshSchema()
 	instanceUID := store.InstanceUID()
 	if err := jsonl.ImportWithOptions(cmd.Context(), in, store, jsonl.ImportOptions{
-		RequireFreshTarget: version == 0,
-		NewInstance:        newInstance,
-		AsStandalone:       asStandalone,
+		RequireFreshTarget:      version == 0,
+		NewInstance:             newInstance,
+		AsStandalone:            asStandalone,
+		RequireEnrollmentChoice: !asStandalone,
+		RevokeActiveEnrollments: revokeEnrollments,
+		KeepActiveEnrollments:   keepEnrollments,
 	}); err != nil {
 		_ = store.Close()
 		if installedFreshSchema {
-			return errors.Join(err, removeFreshPostgresTargetAfterFailure(
+			return importCLIError(errors.Join(err, removeFreshPostgresTargetAfterFailure(
 				cmd.Context(), target, instanceUID, pgConfig,
-			))
+			)))
 		}
-		return err
+		return importCLIError(err)
 	}
 	if err := store.Close(); err != nil {
 		return fmt.Errorf("close import target: %w", err)

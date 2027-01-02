@@ -164,6 +164,10 @@ func EvaluateFederationRequest(
 	return evaluateFederationRequestForCapabilities(ctx, cfg, authHeader, projectID, []string{capability}, operation)
 }
 
+// FederationAccessWithdrawnHint explains why a federation token may have been
+// rejected without asserting a specific server-side cause.
+const FederationAccessWithdrawnHint = "access was withdrawn, for example after the server was restored; run `kata federation rejoin` to back up your local database and join again"
+
 func evaluateFederationRequestForCapabilities(
 	ctx context.Context,
 	cfg Config,
@@ -197,7 +201,7 @@ func evaluateFederationRequestForCapabilities(
 	}
 	if capability == "" {
 		return FederationAuthorization{}, api.NewError(http.StatusForbidden, "auth_invalid",
-			"federation token is invalid for this project or capability", "", nil)
+			"federation token is invalid for this project or capability", FederationAccessWithdrawnHint, nil)
 	}
 	var (
 		project db.Project

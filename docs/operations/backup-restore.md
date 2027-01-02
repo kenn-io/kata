@@ -398,11 +398,21 @@ split-role upgrade and restore ordering, see
 
 ### Reconnect spokes after restoring a hub
 
-A relay directly connected to a restored root hub resends acknowledged edits the backup lost, even when the relay is several resets ahead of the root. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync. A checkpoint that omits a retained receipt stays pending until the author relay recovers that edit. If the author relay is gone, `kata federation bridge disconnect --local-only` keeps the sibling's content locally. A reused receipt position can temporarily remove creator verification until the root accepts the edit again. Upgrade the root and relays together: an older relay can lose an edit when it installs a checkpoint after a receipt position is reused.
+When a JSONL backup contains active federation enrollments, `kata import` refuses until you choose how to handle them:
 
-After restoring a hub, [leave and rejoin](federation.md#rejoining-after-a-leave) every legacy direct spoke with fresh enrollment authority, even if it shows no error. A spoke whose cursor is ahead of the restored hub reports `federation_cursor_ahead` until the hub catches up. The same error appears while a hub finishes replaying an interrupted replica reset from an older release; there, let the hub complete a successful sync, then retry. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore without reporting an error. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
+- **`--revoke-enrollments`**: use when restoring a server that was lost or damaged. Every active enrollment is revoked and queued relay deliveries are dropped inside the restore transaction before the server answers any peer.
+- **`--keep-enrollments`**: use only when moving an undamaged server to new hardware with no data loss.
 
-The hub may refuse an edit to a task the restore removed with `references unknown issue`, before or after rejoining. This quarantines the push and holds later edits. Run `kata federation quarantine list`, then `kata federation quarantine show <id>` to inspect the batch. To resume later edits, run `kata federation quarantine skip <id> --confirm "SKIP FEDERATION BATCH <id>" --reason "..."`. Skipping drops the whole batch from the hub, including unrelated edits in it; those edits remain on the spoke.
+If you restore by copying the database files directly (or restoring a Postgres snapshot) instead of `kata import`, stop the daemon and run `kata federation revoke-all` before starting the restored server.
+
+Once the restored server starts with revoked enrollments, connected machines stop syncing with an error noting that access was withdrawn (for example after the server was restored) and pointing to `kata federation rejoin`. Issue fresh enrollments and rejoin relays first, then machines behind each relay, then direct spokes:
+
+1. Issue a new enrollment on the restored server for the machine (`kata federation enroll ...` or `kata federation relay enroll ...`).
+2. On the machine, stop the daemon and run `kata federation rejoin --project <project> --hub-url <url> --hub-project-id <id> --token <token>` (pass `--yes` in scripts; without `--yes`, a non-interactive run refuses after printing the summary and warnings).
+
+`kata federation rejoin` lists local unaccepted changes it knows of (labeled as incomplete, because edits accepted by the server before it was restored to an older backup do not appear there, and earlier history of moved tasks may live under other projects), warns that changes made after the restored backup may be missing on the server and that signing keys and passwords/tokens are not included in the JSONL export, and asks for confirmation. Before replacing the project, it exports and verifies a full local database backup, validates the restored server's data in a staging store, revokes any downstream enrollments on a relay after the backup is verified, and keeps enough state outside the database to resume safely if interrupted. Old local history is never published halfway.
+
+After the relay finishes rejoining, issue fresh enrollments on the relay for each machine behind it and run `kata federation rejoin` on those machines.
 
 ## Make an independent copy of a federated hub
 
