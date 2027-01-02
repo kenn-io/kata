@@ -12,6 +12,7 @@ import (
 
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
@@ -52,6 +53,10 @@ var DaemonProcessEntered bool
 
 // DaemonLogStderr tells the root error printer to use kit's startup log format.
 var DaemonLogStderr bool
+
+// activeRootCmd holds the latest root command tree built by NewRootCmd so
+// daemon error hint rewriting can resolve runnable subcommand paths.
+var activeRootCmd atomic.Pointer[cobra.Command]
 
 // NewRootCmd builds the kata command around the subcommands that build returns. It
 // calls build after it clears the global flags.
@@ -150,6 +155,7 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 	// With Args unset, cobra reports an unknown command before it parses flags,
 	// so `kata lst --limit 3` names lst rather than --limit.
 	cmd.Args = nil
+	activeRootCmd.Store(cmd)
 	return cmd
 }
 
