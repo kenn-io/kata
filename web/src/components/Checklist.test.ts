@@ -45,6 +45,111 @@ describe('Checklist', () => {
     expect(screen.getByRole('textbox', { name: 'New checklist item' })).toBeTruthy()
   })
 
+  it('shows and edits malformed checklists', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const malformed = [
+      { id: 'same', text: 'First', done: false },
+      { id: 'same', text: 'Second', done: false, extra: 'kept' },
+      'junk',
+    ] as unknown as KataTaskDetail['issue']['metadata']['checklist']
+    const { rerender } = render(Checklist, {
+      props: { issue: makeIssue(malformed), onPatchMetadata },
+    })
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Second' }))
+    expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', {
+      checklist: [
+        { id: 'same', text: 'First', done: false },
+        { id: 'same', text: 'Second', done: true, extra: 'kept' },
+        'junk',
+      ],
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove First' }))
+    expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', {
+      checklist: [{ id: 'same', text: 'Second', done: false, extra: 'kept' }, 'junk'],
+    })
+    const notAList = { junk: true } as unknown as typeof malformed
+    await rerender({ issue: makeIssue(notAList), onPatchMetadata })
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByText("This checklist can't be read.")).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add item' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'New checklist item' })).toBeNull()
+  })
+
+  const shared = (text: string, extra: string) => ({ id: 'same', text, done: false, extra })
+  it.each([
+    ['its item is removed', [shared('Send', 'a'), shared('Other', 'b')], [1]],
+    ['its item is removed and a twin stays', [shared('Send', 'a'), shared('Send', 'b')], [1]],
+    [
+      'an earlier item is removed',
+      [shared('Other', 'a'), shared('Send', 'b'), shared('Send', 'c')],
+      [1, 2],
+    ],
+    [
+      'the items are reordered',
+      [shared('Other', 'a'), shared('Send', 'b'), shared('Send', 'c')],
+      [0, 2, 1],
+    ],
+  ])('ends the rename of an item with a shared ID when %s', async (_name, items, kept) => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const { rerender } = render(Checklist, { props: { issue: makeIssue(items), onPatchMetadata } })
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Rename Send' })[0]!)
+    const field = screen.getByRole('textbox', { name: 'Rename checklist item' })
+    await fireEvent.input(field, { target: { value: 'Draft' } })
+
+    // A refresh that leaves the list as it was does not interrupt.
+    await rerender({ issue: makeIssue(structuredClone(items)), onPatchMetadata })
+    expect(field.isConnected).toBe(true)
+
+    await rerender({ issue: makeIssue(kept.map((index) => items[index]!)), onPatchMetadata })
+    await fireEvent.keyDown(field, { key: 'Enter' })
+    expect(screen.queryByRole('textbox', { name: 'Rename checklist item' })).toBeNull()
+    expect(screen.queryByText('Draft')).toBeNull()
+    expect(onPatchMetadata).not.toHaveBeenCalled()
+  })
+
+  it('keeps renaming an item with a unique ID while the rest of the list changes', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const item = { id: 'own', text: 'Send', done: false }
+    const others = [shared('Other', 'a'), shared('Other', 'b')]
+    const { rerender } = render(Checklist, {
+      props: { issue: makeIssue([...others, item]), onPatchMetadata },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Rename Send' }))
+    const field = screen.getByRole('textbox', { name: 'Rename checklist item' })
+    await fireEvent.input(field, { target: { value: 'Send report' } })
+
+    await rerender({ issue: makeIssue([item, { ...others[1]!, done: true }]), onPatchMetadata })
+    expect(field.isConnected).toBe(true)
+    await fireEvent.keyDown(field, { key: 'Enter' })
+    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', {
+      checklist: [
+        { ...item, text: 'Send report' },
+        { ...others[1]!, done: true },
+      ],
+    })
+  })
+
+  it('ends a rename when another item takes its ID', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const item = { id: 'same', text: 'Send', done: false }
+    const { rerender } = render(Checklist, { props: { issue: makeIssue([item]), onPatchMetadata } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Rename Send' }))
+    await rerender({ issue: makeIssue([shared('Send', 'a'), item]), onPatchMetadata })
+    expect(screen.queryByRole('textbox', { name: 'Rename checklist item' })).toBeNull()
+  })
+
+  it('removes the chosen row when a repeated ID looks like another row', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const items = [
+      { id: 'a:2', text: 'First', done: true },
+      { id: 'a', text: 'Second', done: false },
+      { id: 'a', text: 'Third', done: false },
+    ]
+    render(Checklist, { props: { issue: makeIssue(items), onPatchMetadata } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Third' }))
+    expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', { checklist: items.slice(0, 2) })
+  })
+
   it('full-replaces checklist metadata for add, toggle, and remove', async () => {
     const onPatchMetadata = vi.fn(async () => true)
 

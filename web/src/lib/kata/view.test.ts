@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest'
 import parity from '../../../../internal/db/dbtest/testdata/ui_view_parity.json'
 
 import type { UISnapshot } from '../state/snapshot'
-import { buildKataTaskView, httpURL, newestTopLevel } from './view'
+import { buildKataTaskView, deadlineDate, httpURL, newestTopLevel, scheduledDate } from './view'
 import type { KataProjectSummary, KataTaskSummary } from './types'
 
 test('waits for the full Inbox when every task on the first page starts later', () => {
@@ -534,3 +534,28 @@ describe('kata task view builder', () => {
     expect(view.groups[0]?.title).toBe('Wed, May 14, 2025')
   })
 })
+
+test.each([
+  20270101,
+  {},
+  'soon',
+  '2027-13-01',
+  '2027-01-15Tbad',
+  '2027-01-15T99:00',
+  '2027-01-15T09:00Z',
+  '2027-01-15 17:00',
+  '2027-01-15[Bad/Zone]',
+  '2027-01-15T09:00:00Z[Europe/Berlin]',
+])('ignores the unreadable date %j', (saved) => {
+  const issue = { metadata: { scheduled_on: saved, deadline_on: '2027-01-02T09:00:00Z' } }
+  expect(scheduledDate(issue as unknown as KataTaskSummary)).toBeUndefined()
+  expect(deadlineDate(issue as unknown as KataTaskSummary)).toBe('2027-01-02')
+})
+
+test.each(['2027-01-15', '2027-01-15T09:00', '2027-01-15T09:00:30[Europe/Berlin]'])(
+  'reads the date %s',
+  (saved) => {
+    const issue = { metadata: { scheduled_on: saved } } as unknown as KataTaskSummary
+    expect(scheduledDate(issue)).toBe('2027-01-15')
+  },
+)

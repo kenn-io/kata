@@ -37,6 +37,33 @@ describe('projectIssueDetail', () => {
     expect(detail.issue.attachments).toEqual({})
   })
 
+  it.each([
+    ['not a list', { junk: true }, []],
+    [
+      'repeated IDs and junk',
+      [
+        { id: 'a', text: 'One', done: false },
+        null,
+        { id: 'b', text: 'Bad', done: 'false' },
+        { id: 'a', text: 'Two', done: true },
+      ],
+      [
+        { id: 'a', text: 'One', done: false },
+        { id: 'a', text: 'Two', done: true },
+      ],
+    ],
+  ])('reads a malformed checklist: %s', (_rule, checklist, want) => {
+    const detail = projectIssueDetail({
+      issue: {
+        uid: '01TASK',
+        title: 'List',
+        status: 'open',
+        metadata: { checklist },
+      },
+    } as unknown as KataIssueDetailWire)
+    expect(detail.issue.checklist).toEqual(want)
+  })
+
   it('projects attachment keys', () => {
     const first = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
     const second = '01JB3Z6V2K8M4Q9T1X5W7Y0RNB'

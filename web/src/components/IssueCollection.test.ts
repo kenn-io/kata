@@ -1000,6 +1000,24 @@ describe('IssueCollection', () => {
     expect(tags).not.toContain('needs-review')
   })
 
+  it('shows a row whose two requests read the same', () => {
+    const request = { from: 'example-agent', message: 'Please review' }
+    const asked = task({
+      uid: 'issue-asked',
+      title: 'Asked twice',
+      metadata: { 'notify.YWxpY2U': request, 'notify.YWxpY2Ug': request },
+    })
+    render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues([asked]),
+        selectedIssueUID: null,
+        loading: false,
+        onSelect: () => {},
+      },
+    })
+    expect(screen.getByRole('button', { name: /Asked twice/ })).toBeTruthy()
+  })
+
   it('badges a row that needs attention and gives its reason', () => {
     const stuck = task({
       uid: 'issue-stuck',

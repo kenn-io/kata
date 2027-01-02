@@ -169,7 +169,7 @@
     owner = task.owner ?? ''
     priority = task.priority ?? null
     labelsText = (task.labels ?? []).join(', ')
-    if (task.checklist?.length) {
+    if (Array.isArray(task.checklist) && task.checklist.length) {
       const checklist = task.checklist.map((item) => ({ ...item, done: false }))
       metadataText = JSON.stringify({ checklist }, null, 2)
     }

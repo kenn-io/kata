@@ -607,12 +607,17 @@ function normalizeClosedReason(value: string | undefined): KataTaskSummary['clos
   return undefined
 }
 
-function immutableCopy<T>(value: T): Immutable<T> {
+// Values nested deeper than this are shared instead of copied and frozen.
+// Recursing into them would run out of stack and keep the page from loading.
+const maxFreezeDepth = 200
+
+function immutableCopy<T>(value: T, depth = 0): Immutable<T> {
+  if (depth > maxFreezeDepth) return value as Immutable<T>
   if (Array.isArray(value)) {
     const items: readonly unknown[] = value
     const copy = new Array<unknown>(items.length)
     for (let index = 0; index < items.length; index++) {
-      copy[index] = immutableCopy(items[index])
+      copy[index] = immutableCopy(items[index], depth + 1)
     }
     return Object.freeze(copy) as Immutable<T>
   }
@@ -620,7 +625,7 @@ function immutableCopy<T>(value: T): Immutable<T> {
     const record = value as Record<string, unknown>
     const copy: Record<string, unknown> = {}
     for (const key of Object.keys(record)) {
-      const copied = immutableCopy(record[key])
+      const copied = immutableCopy(record[key], depth + 1)
       if (key === '__proto__') {
         Object.defineProperty(copy, key, {
           value: copied,
@@ -640,19 +645,24 @@ function immutableCopy<T>(value: T): Immutable<T> {
 // Freezes freshly allocated normalization output in place without allocating a
 // second copy of every record and array. Already-frozen subtrees (such as
 // immutableCopy(metadata)) are skipped in O(1).
-function freezeInPlace<T>(value: T): Immutable<T> {
-  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
+function freezeInPlace<T>(value: T, depth = 0): Immutable<T> {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Object.isFrozen(value) ||
+    depth > maxFreezeDepth
+  ) {
     return value as Immutable<T>
   }
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index++) {
-      freezeInPlace(value[index])
+      freezeInPlace(value[index], depth + 1)
     }
     return Object.freeze(value) as Immutable<T>
   }
   const record = value as Record<string, unknown>
   for (const key of Object.keys(record)) {
-    freezeInPlace(record[key])
+    freezeInPlace(record[key], depth + 1)
   }
   return Object.freeze(value) as Immutable<T>
 }

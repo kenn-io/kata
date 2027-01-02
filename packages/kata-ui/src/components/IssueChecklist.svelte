@@ -16,7 +16,7 @@
       Checklist <span class="count">{doneCount}/{items.length}</span>
     </h3>
     <ul>
-      {#each items as item (item.id)}
+      {#each items as item, index (index)}
         <li class:done={item.done}>
           <span class="mark" aria-hidden="true">{item.done ? '✓' : ''}</span>
           <span>{item.text}</span>

@@ -65,18 +65,14 @@ func ScheduleFieldDue(
 	if len(raw) == 0 {
 		return "", false, false, nil
 	}
-	values, err := decodeScheduleMetadata(raw)
+	value, timezone, err := decodePlanningField(raw, field)
 	if err != nil {
 		return "", false, false, err
-	}
-	value := values.ScheduledOn
-	if field == "deadline_on" {
-		value = values.DeadlineOn
 	}
 	if value == nil {
 		return "", false, false, nil
 	}
-	due, err := scheduleValueDue(field, *value, values.Timezone, now, defaultTimezone)
+	due, err := scheduleValueDue(field, *value, timezone, now, defaultTimezone)
 	if err != nil {
 		return "", false, false, err
 	}

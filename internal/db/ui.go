@@ -93,37 +93,29 @@ func MatchUICalendarView(
 	raw string,
 	query UISnapshotQuery,
 	scheduledDefaultTimezone string,
-) (string, string, bool, error) {
+) (string, string, bool) {
 	dates := resolvePlanningCalendarDates(raw, &query.TimeZone, scheduledDefaultTimezone, query.DefaultTimezone)
-	if err := dates.err(); err != nil {
-		return "", "", false, err
-	}
 	scheduledDate, scheduled := dates.scheduledOn, dates.hasScheduledOn
 	deadlineDate, deadline := dates.deadlineOn, dates.hasDeadlineOn
 	switch query.View {
 	case "upcoming":
-		return scheduledDate, deadlineDate, scheduled && scheduledDate > query.LocalDate, nil
+		return scheduledDate, deadlineDate, scheduled && scheduledDate > query.LocalDate
 	case "today":
 		scheduleDue := scheduled && scheduledDate <= query.LocalDate
 		deadlineDue := deadline && deadlineDate <= query.LocalDate
-		return scheduledDate, deadlineDate, scheduleDue || deadlineDue, nil
+		return scheduledDate, deadlineDate, scheduleDue || deadlineDue
 	case "deadlines":
-		return "", deadlineDate, true, nil
+		return "", deadlineDate, deadline
 	default:
-		return scheduledDate, deadlineDate, true, nil
+		return scheduledDate, deadlineDate, true
 	}
 }
 
 // ProjectUIPlanningDates gives a selected issue the same dates as collection rows.
-func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery, scheduledDefaultTimezone string) error {
+func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery, scheduledDefaultTimezone string) {
 	dates := resolvePlanningCalendarDates(string(issue.Metadata), &query.TimeZone, scheduledDefaultTimezone, query.DefaultTimezone)
-	// A legacy schedule may be unreadable; it must not hide the selected issue.
-	if dates.deadlineErr != nil {
-		return dates.deadlineErr
-	}
 	issue.ScheduledOnDate = dates.scheduledOn
 	issue.DeadlineOnDate = dates.deadlineOn
-	return nil
 }
 
 // UILink enriches a stored link with stable display references for each end.

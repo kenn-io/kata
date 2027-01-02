@@ -1,5 +1,6 @@
 import type {
   KataAttachment,
+  KataChecklistItem,
   KataCreationAttributionModel,
   KataCreationAttributionWire,
   KataIssueDetailModel,
@@ -71,6 +72,13 @@ function validAttachment(value: unknown): value is KataAttachment {
   )
 }
 
+function validChecklistItem(value: unknown): value is KataChecklistItem {
+  const raw = value as Record<string, unknown> | null
+  return (
+    typeof raw?.id === 'string' && typeof raw.text === 'string' && typeof raw.done === 'boolean'
+  )
+}
+
 export function projectIssueDetail(wire: KataIssueDetailWire): KataIssueDetailModel {
   const { issue } = wire
   const labels = issue.labels ?? wire.labels?.map((label) => label.label) ?? []
@@ -120,7 +128,9 @@ export function projectIssueDetail(wire: KataIssueDetailWire): KataIssueDetailMo
       ...(issue.metadata?.deadline_on === undefined
         ? {}
         : { deadlineOn: issue.metadata.deadline_on }),
-      checklist: (issue.metadata?.checklist ?? []).map((item) => ({ ...item })),
+      checklist: (Array.isArray(issue.metadata?.checklist) ? issue.metadata.checklist : [])
+        .filter(validChecklistItem)
+        .map((item) => ({ ...item })),
       labels: [...labels],
       ...(issue.updated_at === undefined ? {} : { updatedAt: issue.updated_at }),
     },

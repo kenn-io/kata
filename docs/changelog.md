@@ -74,6 +74,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   that case. It used to create the hidden file in the current folder.
 - Keep `kata init` inside the repository. It now refuses a `.kata.toml` that
   links to a file elsewhere, as it already did with `--workspace`.
+- Open the task list and task pages when a task has unusual saved data, such as a
+  date that Kata cannot read or a checklist with repeated item IDs. One such task
+  could keep the whole page from loading.
 - Restore a backup of a disconnected shared project with `--new-instance` on
   PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)

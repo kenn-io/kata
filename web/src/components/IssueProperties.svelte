@@ -21,7 +21,7 @@
   import { formatDay, planningLabel, redate } from '../lib/kata/dates'
   import { markColor } from '../lib/marks'
   import type { KataTaskDetail } from '../lib/kata/types'
-  import { deadlineDate, httpURL, scheduledDate } from '../lib/kata/view'
+  import { httpURL, savedDeadlineDate, savedScheduledDate } from '../lib/kata/view'
   import DatePicker from './DatePicker.svelte'
 
   interface Props {
@@ -211,14 +211,14 @@
   }
 
   function scheduledLabel(): string {
-    const day = scheduledDate(issue.issue)
+    const day = savedScheduledDate(issue.issue)
     return day
       ? planningLabel(issue.issue.metadata.scheduled_on, day, issue.issue.metadata.timezone)
       : ''
   }
 
   function dueLabel(): string {
-    const day = deadlineDate(issue.issue)
+    const day = savedDeadlineDate(issue.issue)
     return day
       ? planningLabel(issue.issue.metadata.deadline_on, day, issue.issue.metadata.timezone)
       : ''
@@ -278,10 +278,10 @@
           ...(hasPriority || activeProperty === 'priority'
             ? []
             : [{ label: 'Priority', onclick: () => void addPriority() }]),
-          ...(scheduledDate(issue.issue) || activeProperty === 'scheduled'
+          ...(savedScheduledDate(issue.issue) || activeProperty === 'scheduled'
             ? []
             : [{ label: 'Scheduled', onclick: () => openProperty('scheduled') }]),
-          ...(deadlineDate(issue.issue) || activeProperty === 'due'
+          ...(savedDeadlineDate(issue.issue) || activeProperty === 'due'
             ? []
             : [{ label: 'Due', onclick: () => openProperty('due') }]),
           ...(issue.labels.length > 0 || addingLabel
@@ -295,9 +295,9 @@
     if (actionsDisabled) return
     activeProperty = property
     if (property === 'scheduled') {
-      scheduledDraft = scheduledDate(issue.issue) ?? ''
+      scheduledDraft = savedScheduledDate(issue.issue) ?? ''
     } else if (property === 'due') {
-      dueDraft = deadlineDate(issue.issue) ?? ''
+      dueDraft = savedDeadlineDate(issue.issue) ?? ''
     } else {
       priorityDraft =
         issue.issue.priority === undefined || issue.issue.priority === null
@@ -538,7 +538,7 @@
     </div>
   </dd>
 
-  {#if scheduledDate(issue.issue) || activeProperty === 'scheduled'}
+  {#if savedScheduledDate(issue.issue) || activeProperty === 'scheduled'}
     <dt>Scheduled</dt>
     <dd>
       {#if activeProperty === 'scheduled'}<DatePicker
@@ -562,7 +562,7 @@
     </dd>
   {/if}
 
-  {#if deadlineDate(issue.issue) || activeProperty === 'due'}
+  {#if savedDeadlineDate(issue.issue) || activeProperty === 'due'}
     <dt>Due</dt>
     <dd>
       {#if activeProperty === 'due'}<DatePicker

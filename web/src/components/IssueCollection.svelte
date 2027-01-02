@@ -1573,7 +1573,7 @@
         </span>
       {/if}
       <span class="kit-sr-only">
-        {#each attention as reason (reason.text)}<span>{reason.text}. </span>{/each}
+        {#each attention as reason (reason.key ?? reason.kind)}<span>{reason.text}. </span>{/each}
         <span>ID {issue.qualified_id}</span>
         <span>project: {issue.project_name}</span>
         {#if deadline}<span> · Due {shortDate(deadline, nowDate)}</span>{/if}

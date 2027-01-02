@@ -2,7 +2,7 @@ import { authorName } from '@kenn-io/kata-ui'
 
 import { buildAttentionGroups, type AttentionViewer } from './attention'
 import type { UISnapshot } from '../state/snapshot'
-import { localDateString } from './dates'
+import { localDateString, readableDay } from './dates'
 import type {
   KataProjectSummary,
   KataTaskGroup,
@@ -32,10 +32,6 @@ export function httpURL(value: unknown): string | undefined {
     return undefined
   }
   return undefined
-}
-
-function issueDate(value: string | undefined): string | undefined {
-  return value?.slice(0, 10)
 }
 
 export function agendaDateTitle(date: string, today: string): string {
@@ -68,12 +64,28 @@ export function closedReasonLabel(reason: KataTaskSummary['closed_reason']): str
 
 type TaskDates = Pick<KataTaskSummary, 'scheduled_on_date' | 'deadline_on_date' | 'metadata'>
 
+// The server leaves out a date that it cannot read, so the saved value counts
+// only when it is readable here too.
 export function scheduledDate(issue: TaskDates): string | undefined {
-  return issue.scheduled_on_date ?? issueDate(issue.metadata.scheduled_on)
+  return issue.scheduled_on_date ?? readableDay(issue.metadata.scheduled_on)
 }
 
 export function deadlineDate(issue: TaskDates): string | undefined {
-  return issue.deadline_on_date ?? issueDate(issue.metadata.deadline_on)
+  return issue.deadline_on_date ?? readableDay(issue.metadata.deadline_on)
+}
+
+/** The start date for the task's own page, where an unreadable one can be replaced. */
+export function savedScheduledDate(issue: TaskDates): string | undefined {
+  return scheduledDate(issue) ?? savedText(issue.metadata.scheduled_on)
+}
+
+/** The due date for the task's own page, where an unreadable one can be replaced. */
+export function savedDeadlineDate(issue: TaskDates): string | undefined {
+  return deadlineDate(issue) ?? savedText(issue.metadata.deadline_on)
+}
+
+function savedText(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.slice(0, 10) : undefined
 }
 
 /**

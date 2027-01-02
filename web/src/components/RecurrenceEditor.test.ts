@@ -62,6 +62,20 @@ function expectDropdown(title: string, value: string): void {
 }
 
 describe('RecurrenceEditor — Common-mode rendering', () => {
+  test('opens for a task whose saved checklist is not a list', () => {
+    const checklist = 'junk' as unknown as []
+    render(RecurrenceEditor, {
+      props: {
+        mode: { ...createMode, prefill: { title: 'Weekly review', checklist } },
+        actor: 'user-a',
+        onCreate: vi.fn(),
+        onPatch: vi.fn(),
+        onSaved: vi.fn(),
+      },
+    })
+    expect(screen.getByDisplayValue('Weekly review')).toBeTruthy()
+  })
+
   test('create mode renders frequency, interval, end, dtstart, timezone', () => {
     render(RecurrenceEditor, {
       props: {
