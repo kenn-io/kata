@@ -151,7 +151,7 @@ func TestAuthMiddleware_IssueScopedTokenUsesExplicitRouteAllowlist(t *testing.T)
 		{name: "claim next", method: http.MethodPost, path: "/api/v1/projects/1/ready/actions/claim", want: http.StatusNoContent},
 		{name: "create child", method: http.MethodPost, path: "/api/v1/projects/1/issues", want: http.StatusNoContent},
 		{name: "add attachment", method: http.MethodPost, path: "/api/v1/projects/1/issues/abc4/attachments", want: http.StatusNoContent},
-		{name: "link attachment", method: http.MethodPost, path: "/api/v1/projects/1/issues/abc4/attachments/links", want: http.StatusNoContent},
+		{name: "link attachment", method: http.MethodPost, path: "/api/v1/projects/1/issues/abc4/attachments/links", want: http.StatusForbidden},
 		{name: "edit issue", method: http.MethodPatch, path: "/api/v1/projects/1/issues/abc4", want: http.StatusNoContent},
 		{name: "swap labels", method: http.MethodPatch, path: "/api/v1/projects/1/issues/abc4/labels", want: http.StatusNoContent},
 		{name: "link issues", method: http.MethodPost, path: "/api/v1/projects/1/issues/abc4/links", want: http.StatusNoContent},

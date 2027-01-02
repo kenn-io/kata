@@ -2234,9 +2234,11 @@ soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
 also keeps each issue's closing records: the message, evidence, who closed it,
 and when. They stay on the spoke, including after it leaves and rejoins, and the
 hub receives them when the project syncs. If someone later purges an issue on the
-hub, the resulting [reset](#purge-and-reset) deletes the project's closing
-records from the spoke, including those of other issues. Servers connected to
-that hub as relays do not receive the restored old closing records live.
+hub, the resulting [reset](#purge-and-reset) reloads the current close record for
+each remaining closed issue (message, evidence, author, timestamp, and
+successor); earlier closes of issues that were later reopened are not part of the
+baseline. Servers connected to that hub as relays do not receive the restored old
+closing records live.
 
 Kata removes the rest of the old local event history, queues fresh snapshots for
 the hub with each issue's links embedded in the snapshot payloads, and reports
@@ -3160,6 +3162,46 @@ without giving any up, so the next sync sends them again with the rest of your
 pending work. Retrying a legacy pull quarantine returns
 `federation_quarantine_retry_unsupported`.
 
+#### Text with a NUL character
+
+Older Kata versions saved a NUL character (U+0000) in text on SQLite. A
+PostgreSQL hub can't store it and refuses the change. Update the hub and the
+computers that send to it. Version 0.28.0 and older quarantine the whole batch,
+so [retry that quarantine](#quarantine) once after the update. Kata then holds
+only the tasks with the character.
+
+**If you join with an existing project,** replace the text with
+`kata comment edit` or `kata edit` before you join. An old close message can't
+be edited; purge that task or keep the project off the hub. If you already
+joined, don't skip the quarantine:
+
+- If the hub has none of the project's tasks, [leave](#leaving-a-federation),
+  replace the text, then enroll and join again, both with `--adopt-existing`.
+- If the hub has some of them, the rest can't be sent. Leave and join again
+  without `--adopt-existing`, create the missing tasks again, and then skip each
+  quarantine.
+
+**If a later change is held,** list what quarantine `3` holds. Run this in the
+project's folder. It needs `jq`:
+
+```sh
+held=$(kata federation quarantine show 3 --json)
+first=$(printf '%s' "$held" | jq '.first_event_id - 1')
+kata events --after "$first" --limit 1000 --json | jq --argjson held "$held" \
+  '.events[] | select(.event_uid | IN($held.event_uids[])) | {type, payload}'
+```
+
+Count the results before you go on. `kata federation quarantine list` shows how
+many events the quarantine holds. If some are missing, add 1000 to `first` and
+run the last command again until you have seen them all.
+
+If `issue.created` is listed, create a new task without the character and use it
+from then on. Otherwise, add a clean comment or edit the description. Skipping
+gives up every listed change, so enter the good ones again too. Then skip.
+
+A PostgreSQL spoke that pulls such a change from a SQLite hub stops pulling that
+project, without a quarantine. It still sends its own changes.
+
 #### Direct-spoke history after an actor change
 
 A direct spoke can reoffer events that the hub accepted under an earlier
@@ -3313,13 +3355,18 @@ that downstream hubs follow; deleting one would let a later receipt reuse a
 sequence number that a downstream hub already holds.
 
 When a hub purge removes replay history, it records a reset boundary and writes
-a fresh federation baseline for the remaining project state. A spoke whose pull
-cursor is below that boundary receives `reset_required` and re-bootstraps from
-the current federation horizon. Relays recover from that boundary through a
-signed checkpoint. Purging issues also removes their history from that
-checkpoint, which is how a root hub brings a project back under the
-[relay checkpoint capacity](#relay-checkpoint-capacity). The purged events'
-receipts remain in the checkpoint.
+a fresh federation baseline for the remaining project state, including each
+remaining closed issue's current close message, evidence, author, timestamp, and
+successor when that close was recorded in the same project. Closes recorded in
+another project before a move and baselines written before the hub upgraded are
+not backfilled into the baseline. A spoke whose pull cursor is below that
+boundary receives `reset_required` and re-bootstraps from the current federation
+horizon. Direct spokes need `baseline_closes_v1` support to restore those
+baseline close records (older spokes continue syncing without them). Relays
+recover from that boundary through a signed checkpoint. Purging issues also
+removes their history from that checkpoint, which is how a root hub brings a
+project back under the [relay checkpoint capacity](#relay-checkpoint-capacity).
+The purged events' receipts remain in the checkpoint.
 
 The baseline keeps the order of edits. The hub dates each issue's state at that
 issue's last change, not at the time of the purge. If you edited an issue on an

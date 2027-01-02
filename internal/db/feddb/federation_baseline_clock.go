@@ -51,7 +51,7 @@ func BaselineIssueClocks(ctx context.Context, tx federationHistoryQuery, project
         RANK() OVER (PARTITION BY e.issue_uid ORDER BY e.hlc_physical_ms DESC, e.hlc_counter DESC) AS position
    FROM issues i JOIN events e ON e.issue_uid=i.uid
   WHERE i.project_id=$1 AND e.type IN (`+db.FederationPushEventTypesSQL()+`)
-    AND e.type NOT IN ('issue.commented','issue.comment_edited') AND e.type NOT LIKE 'issue.external!_%' ESCAPE '!'
+    AND e.type NOT IN ('issue.commented','issue.comment_edited','issue.close_history') AND e.type NOT LIKE 'issue.external!_%' ESCAPE '!'
     AND NOT (e.type='issue.closed' AND e.hlc_physical_ms<$2)
 ) changes WHERE position=1`, projectID, db.ImportedCloseClockLimit)
 	if err != nil {

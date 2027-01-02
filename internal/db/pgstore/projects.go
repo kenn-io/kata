@@ -205,15 +205,21 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 
 // ListProjects returns active projects in row identity order.
 func (s *Store) ListProjects(ctx context.Context) ([]db.Project, error) {
-	return s.listProjects(ctx, false)
+	return listProjects(ctx, s.QueryContext, false)
 }
 
 // ListProjectsIncludingArchived returns active and archived projects.
 func (s *Store) ListProjectsIncludingArchived(ctx context.Context) ([]db.Project, error) {
-	return s.listProjects(ctx, true)
+	return listProjects(ctx, s.QueryContext, true)
 }
 
-func (s *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Project, error) {
+// ListProjectsIncludingArchivedTx returns active and archived projects on the
+// caller's transaction.
+func (s *Store) ListProjectsIncludingArchivedTx(ctx context.Context, tx db.Transaction) ([]db.Project, error) {
+	return listProjects(ctx, tx.QueryContext, true)
+}
+
+func listProjects(ctx context.Context, queryContext func(context.Context, string, ...any) (*sql.Rows, error), includeArchived bool) ([]db.Project, error) {
 	query := projectSelect + ` WHERE name <> $1`
 	if !includeArchived {
 		query += ` AND deleted_at IS NULL`
@@ -221,7 +227,7 @@ func (s *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Pr
 	args := []any{db.SystemProjectName}
 	query += " AND " + authorizedProjectPredicate(ctx, "uid", &args)
 	query += ` ORDER BY id ASC`
-	rows, err := s.QueryContext(ctx, query, args...)
+	rows, err := queryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}

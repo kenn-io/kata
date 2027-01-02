@@ -177,6 +177,16 @@ func FederationSnapshotEventTypesSQL() string {
 	return SQLStringList(names)
 }
 
+func federationSnapshotEventTypesWithoutClosesSQL() string {
+	var names []string
+	for _, declared := range FederationEventTypes {
+		if declared.snapshot && declared.Name != "issue.close_history" {
+			names = append(names, declared.Name)
+		}
+	}
+	return SQLStringList(names)
+}
+
 // SQLStringList quotes fixed identifiers declared in this package. It is not
 // for caller input.
 func SQLStringList(values []string) string {

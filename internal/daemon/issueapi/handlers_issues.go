@@ -202,7 +202,15 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 					"issue-scoped creation requires exactly one accessible parent", "", nil)
 			}
 		}
-		ctx, err = httpd.AuthorizeHostProjectScope(ctx, issueProjectIDs(linkTargets), nil, false)
+		requiresAllProjects := false
+		if metadata.HasNonNullAttachmentKey(in.Body.Metadata) {
+			ctx, err = httpd.AuthorizeDocbankVaultReference(ctx, cfg.DB)
+			if err != nil {
+				return nil, err
+			}
+			requiresAllProjects = true
+		}
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, issueProjectIDs(linkTargets), nil, requiresAllProjects && httpd.HostAccessGoverns(ctx))
 		if err != nil {
 			return nil, err
 		}

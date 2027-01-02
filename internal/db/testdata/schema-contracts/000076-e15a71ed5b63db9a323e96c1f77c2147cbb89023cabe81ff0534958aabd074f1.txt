@@ -1,0 +1,1 @@
+Add idx_events_issue_status so showing a closed issue reads only the events that can change its status.
