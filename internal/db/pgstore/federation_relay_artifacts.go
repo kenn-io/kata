@@ -196,8 +196,8 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 				return err
 			}
 			if settled && !blocked && envelope.Sequence > result.Through {
-				var earlierMiss bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>$4 AND sequence<$5 AND accepted=0)`, bindingUID, batch.Stream, grant.RelayResetEpoch, result.Through, envelope.Sequence).Scan(&earlierMiss); err != nil {
+				earlierMiss, err := feddb.ResolveSkippedRelayArtifactMisses(ctx, tx, *grant.ProjectID, projectUID, bindingUID, grant.RelayResetEpoch, result.Through, envelope.Sequence, batch.Envelopes[0].Sequence)
+				if err != nil {
 					return err
 				}
 				blocked = earlierMiss

@@ -245,7 +245,7 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			return err
 		}
 		if accepted.Through > 0 && accepted.Digest != "" {
-			if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, db.RelayStreamArtifact, accepted); err != nil {
+			if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, db.RelayStreamArtifact, capRelayBatchAck(batch, accepted)); err != nil {
 				return err
 			}
 		}

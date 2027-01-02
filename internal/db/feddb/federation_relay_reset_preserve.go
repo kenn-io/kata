@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/embedding"
 )
 
 // ClearDisplacedRelayReceipts removes witnesses when a replica leaves or a project retires.
@@ -50,38 +51,35 @@ func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, b
 			first = min(sequence, envelope.Sequence)
 		}
 	}
-	if len(batch.Envelopes) > 0 && through > batch.After && (batch.After > 0 || db.RelayBatchAfterAuthoritative(ctx)) {
-		upper := min(through, lastSeq)
-		if upper > batch.After {
-			rows, err := tx.QueryContext(ctx,
-				`SELECT sequence, envelope_digest FROM federation_relay_inbox
-				 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>$4 AND sequence<=$5
-				 ORDER BY sequence ASC`,
-				bindingUID, batch.Stream, epoch, batch.After, upper)
-			if err != nil {
-				return 0, err
-			}
-			for rows.Next() {
-				var seq int64
-				var digest string
-				if err := rows.Scan(&seq, &digest); err != nil {
-					_ = rows.Close()
-					return 0, err
-				}
-				if offeredDigest, ok := offered[seq]; !ok || offeredDigest != digest {
-					if first == 0 || seq < first {
-						first = seq
-					}
-					break
-				}
-			}
-			if err := rows.Err(); err != nil {
+	if len(batch.Envelopes) > 0 && lastSeq > batch.After && (batch.After > 0 || db.RelayBatchAfterAuthoritative(ctx)) {
+		rows, err := tx.QueryContext(ctx,
+			`SELECT sequence, envelope_digest FROM federation_relay_inbox
+			 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>$4 AND sequence<=$5
+			 ORDER BY sequence ASC`,
+			bindingUID, batch.Stream, epoch, batch.After, lastSeq)
+		if err != nil {
+			return 0, err
+		}
+		for rows.Next() {
+			var seq int64
+			var digest string
+			if err := rows.Scan(&seq, &digest); err != nil {
 				_ = rows.Close()
 				return 0, err
 			}
-			if err := rows.Close(); err != nil {
-				return 0, err
+			if offeredDigest, ok := offered[seq]; !ok || offeredDigest != digest {
+				if first == 0 || seq < first {
+					first = seq
+				}
+				break
 			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		if err := rows.Close(); err != nil {
+			return 0, err
 		}
 	}
 	return first, nil
@@ -153,19 +151,136 @@ func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream str
 	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`, bindingUID, stream, epoch, from); err != nil {
 		return 0, err
 	}
-	var offeredThrough, acceptedThrough int64
+	var offeredThrough int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(sequence),0), COALESCE(MAX(CASE WHEN accepted=1 THEN sequence ELSE 0 END),0)
+		`SELECT COALESCE(MAX(sequence),0)
 		 FROM federation_relay_inbox
 		 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3`,
 		bindingUID, stream, epoch,
-	).Scan(&offeredThrough, &acceptedThrough); err != nil {
+	).Scan(&offeredThrough); err != nil {
 		return 0, err
+	}
+	var firstUnresolved sql.NullInt64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT MIN(sequence)
+		 FROM federation_relay_inbox
+		 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND accepted=0`,
+		bindingUID, stream, epoch,
+	).Scan(&firstUnresolved); err != nil {
+		return 0, err
+	}
+	var acceptedThrough int64
+	if firstUnresolved.Valid {
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(sequence),0)
+			 FROM federation_relay_inbox
+			 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND accepted=1 AND sequence<$4`,
+			bindingUID, stream, epoch, firstUnresolved.Int64,
+		).Scan(&acceptedThrough); err != nil {
+			return 0, err
+		}
+	} else {
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(sequence),0)
+			 FROM federation_relay_inbox
+			 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND accepted=1`,
+			bindingUID, stream, epoch,
+		).Scan(&acceptedThrough); err != nil {
+			return 0, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=$1,accepted_through=$2 WHERE binding_uid=$3 AND stream=$4 AND reset_epoch=$5`, offeredThrough, acceptedThrough, bindingUID, stream, epoch); err != nil {
 		return 0, err
 	}
 	return acceptedThrough, nil
+}
+
+// ResolveSkippedRelayArtifactMisses retires earlier staged artifact offers
+// strictly below batchStart that the sender did not re-offer because the
+// target issue was deleted, made private, or moved to a newer input hash.
+// It returns true if any unresolved earlier offer remains in (afterSeq, beforeSeq).
+func ResolveSkippedRelayArtifactMisses(ctx context.Context, tx *sql.Tx, projectID int64, projectUID, bindingUID string, epoch, afterSeq, beforeSeq, batchStart int64) (bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT sequence, envelope
+		 FROM federation_relay_inbox
+		 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>$4 AND sequence<$5 AND accepted=0
+		 ORDER BY sequence ASC`,
+		bindingUID, db.RelayStreamArtifact, epoch, afterSeq, beforeSeq,
+	)
+	if err != nil {
+		return false, err
+	}
+	type pendingOffer struct {
+		seq int64
+		raw string
+	}
+	var offers []pendingOffer
+	for rows.Next() {
+		var offer pendingOffer
+		if err := rows.Scan(&offer.seq, &offer.raw); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		offers = append(offers, offer)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return false, err
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if len(offers) == 0 {
+		return false, nil
+	}
+	var retiredSeqs []int64
+	remaining := false
+	for _, offer := range offers {
+		if offer.seq >= batchStart {
+			remaining = true
+			continue
+		}
+		var env db.RelayEnvelope
+		var manifest embedding.ArtifactManifest
+		if json.Unmarshal([]byte(offer.raw), &env) != nil || json.Unmarshal(env.Body, &manifest) != nil {
+			remaining = true
+			continue
+		}
+		var title, body string
+		var deletedAt sql.NullString
+		issueErr := tx.QueryRowContext(ctx, `SELECT title,body,deleted_at FROM issues WHERE project_id=$1 AND uid=$2`, projectID, manifest.IssueUID).Scan(&title, &body, &deletedAt)
+		if issueErr != nil && !errors.Is(issueErr, sql.ErrNoRows) {
+			return false, issueErr
+		}
+		superseded := false
+		if issueErr == nil {
+			if deletedAt.Valid {
+				superseded = true
+			} else if embedding.ArtifactInputHash(embedding.EmbedText(title, body)) != manifest.InputHash {
+				superseded = true
+			}
+		} else {
+			private, err := db.PrivateIssueInStream(ctx, tx, manifest.IssueUID, projectUID)
+			if err != nil {
+				return false, err
+			}
+			superseded = private
+		}
+		if superseded {
+			retiredSeqs = append(retiredSeqs, offer.seq)
+		} else {
+			remaining = true
+		}
+	}
+	for _, seq := range retiredSeqs {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE federation_relay_inbox SET accepted=1 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence=$4`,
+			bindingUID, db.RelayStreamArtifact, epoch, seq,
+		); err != nil {
+			return false, err
+		}
+	}
+	return remaining, nil
 }
 
 // DisplacedRelayReceiptAlive checks the event and the entity it created.

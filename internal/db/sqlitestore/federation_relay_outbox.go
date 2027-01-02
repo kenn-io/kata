@@ -84,7 +84,18 @@ func (d *Store) RewindRelayArtifactDeliveries(ctx context.Context, bindingUID st
 		if through >= acknowledged {
 			return nil
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=0 WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1`, bindingUID, stream, epoch, through)
+		res, err := tx.ExecContext(ctx, `UPDATE federation_relay_outbox
+			SET acknowledged=0
+			WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1
+			  AND EXISTS(
+				SELECT 1
+				FROM federation_embedding_artifacts a
+				JOIN issues i ON i.uid=a.issue_uid AND i.project_id=?
+				WHERE a.project_uid=federation_relay_outbox.project_uid
+				  AND a.digest=federation_relay_outbox.source_hash
+				  AND a.staging_expires_at IS NULL
+				  AND i.deleted_at IS NULL
+			  )`, bindingUID, stream, epoch, through, *grant.ProjectID)
 		if err != nil {
 			return err
 		}
