@@ -48,6 +48,7 @@ import (
 // through). Hooks is optional and defaults to hooks.NewNoop() when nil so
 // mutation handlers can fan out events unconditionally.
 type Config struct {
+	CurrentSearch func() SearchState
 	// CronExecution is daemon-local replica execution policy.
 	CronExecution           config.CronConfig
 	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
@@ -154,6 +155,8 @@ type Config struct {
 	// CloseThrottle controls whether the opt-in sibling-burst and repeated-
 	// message guards run on close. Zero-value means "guards off".
 	CloseThrottle CloseThrottlePolicy
+	// DisablePromo turns off the one-time Kenn app notice.
+	DisablePromo bool
 	// FileEvidence configures local roots allowed for file close evidence.
 	FileEvidence config.FileEvidenceConfig
 
@@ -265,6 +268,24 @@ type Config struct {
 	// lifecycle is owned by a mounting application. The standalone daemon uses
 	// the zero value and retains every route.
 	EmbeddingProfile EmbeddingProfile
+}
+
+// SearchState keeps the index, client, and worker from one search startup together.
+type SearchState struct {
+	Downloading      bool
+	Embedder         *embedding.Client
+	VectorIndex      *vector.Index
+	ReconcilerHealth func() ReconcilerHealth
+	EmbeddingWake    func()
+	EmbeddingsOff    bool
+}
+
+// Search returns the current search dependencies together, including any enabled since startup.
+func (c Config) Search() SearchState {
+	if c.CurrentSearch != nil {
+		return c.CurrentSearch()
+	}
+	return SearchState{Embedder: c.Embedder, VectorIndex: c.VectorIndex, ReconcilerHealth: c.ReconcilerHealth, EmbeddingWake: c.EmbeddingWake, EmbeddingsOff: c.EmbeddingsOff}
 }
 
 // authPolicy returns the resolved bearer-auth policy in the form the
@@ -464,7 +485,7 @@ func New(cfg Config, register RegisterRoutes) *Server {
 		noProjectDataRoutes(humaAPI.OpenAPI()))
 	s.authPolicy = policy
 
-	s.baseHandler = withEventTeammate(withHubBusy(mux), policy.SelfAuthenticatedRoutes)
+	s.baseHandler = withEventTeammate(withHubBusy(rejectNULInURL(mux)), policy.SelfAuthenticatedRoutes)
 	s.handler, _ = s.HandlerFor(ListenerPolicy{Kind: ListenerSocket})
 	return s
 }
@@ -751,6 +772,18 @@ func requireJSONMutation(next http.Handler, mcpMounted bool) http.Handler {
 					"Content-Type must be application/json")
 				return
 			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// rejectNULInURL covers the text a write takes from its URL, such as an actor
+// or a label. unmarshalAPIJSON covers request bodies.
+func rejectNULInURL(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if IsMutation(r.Method) && (strings.ContainsRune(r.URL.Path, 0) || strings.Contains(r.URL.RawQuery, "%00")) {
+			api.WriteEnvelope(w, http.StatusBadRequest, "validation", "the URL contains a NUL character (U+0000); remove it and try again")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

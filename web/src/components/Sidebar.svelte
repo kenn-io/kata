@@ -9,7 +9,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
   import SettingsIcon from '@lucide/svelte/icons/settings'
   import UsersIcon from '@lucide/svelte/icons/users'
-  import { ScrollBox, showFlash, TextInput, Tooltip } from '@kenn-io/kit-ui'
+  import { isComposingKey, ScrollBox, showFlash, TextInput, Tooltip } from '@kenn-io/kit-ui'
   import { tick } from 'svelte'
 
   import GroupedSidebarSection from './GroupedSidebarSection.svelte'
@@ -31,6 +31,8 @@
     /** Why project creation is blocked; undefined when it is allowed. */
     projectCreationBlockedReason: string | undefined
     creatingProject?: boolean
+    /** The unsent project name, shared so it outlives the navigation drawer. */
+    createDraft?: string
     draftFenceGeneration?: number | undefined
     settingsActive?: boolean | undefined
     cronActive?: boolean | undefined
@@ -52,6 +54,7 @@
     searchFilters,
     projectCreationBlockedReason,
     creatingProject = $bindable(false),
+    createDraft = $bindable(''),
     draftFenceGeneration = 0,
     settingsActive = false,
     cronActive = false,
@@ -82,9 +85,7 @@
 
   $effect(() => {
     if (creatingProject) queueMicrotask(() => createInput?.focus())
-    else createDraft = ''
   })
-  let createDraft = $state('')
   let createSaving = $state(false)
   let createInput = $state<HTMLInputElement>()
   let createProjectButtonEl = $state<HTMLButtonElement>()
@@ -98,6 +99,7 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
+    createDraft = ''
     cancelCreatingProject()
   })
 
@@ -166,6 +168,7 @@
       // The field stays read-only, not disabled, while saving, so it still has
       // focus here unless the user moved elsewhere.
       const stayed = document.activeElement === createInput
+      createDraft = ''
       cancelCreatingProject()
       if (stayed) await focusCreateProjectButton()
     } catch (err) {
@@ -285,6 +288,7 @@
             readonly={createSaving}
             disabled={!createSaving && projectCreationBlockedReason !== undefined}
             onkeydown={(event) => {
+              if (isComposingKey(event)) return
               if (event.key === 'Enter') {
                 event.preventDefault()
                 void submitCreateProject()

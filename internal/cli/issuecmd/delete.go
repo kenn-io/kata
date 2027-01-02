@@ -169,7 +169,7 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 				}
 			}
 			if m.Issue.ShortID != "" && m.Issue.Title != "" {
-				if _, err := fmt.Fprintf(out, "Issue: %s %s\n", cli.AgentValue(m.Issue.ShortID), cli.AgentValue(m.Issue.Title)); err != nil {
+				if _, err := fmt.Fprintf(out, "Issue: %s %s\n", cli.AgentValue(m.Issue.ShortID), cli.AgentText(m.Issue.Title)); err != nil {
 					return err
 				}
 			}
@@ -179,7 +179,7 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 			if err := cli.WriteAgentField(out, "Deleted", "true"); err != nil {
 				return err
 			}
-			return cli.WriteAgentField(out, "Undo", "kata restore "+shellQuoteArg(ref)+" --agent")
+			return cli.WriteAgentField(out, "Undo", "kata restore "+shellQuoteArg(ref)+cli.DaemonScopeFlags()+" --agent")
 		}
 		if verb == "purge" {
 			var b struct {
@@ -196,7 +196,7 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 				}
 			}
 			if b.PurgeLog.IssueTitle != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(ref), cli.AgentValue(b.PurgeLog.IssueTitle)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(ref), cli.AgentText(b.PurgeLog.IssueTitle)); err != nil {
 					return err
 				}
 			}
@@ -209,7 +209,7 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 	switch verb {
 	case "delete":
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"%s deleted (use `kata restore %s` to undo)\n", ref, ref)
+			"%s deleted (use `kata restore %s%s` to undo)\n", ref, ref, cli.DaemonScopeFlags())
 		return err
 	case "purge":
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s purged (irreversible)\n", ref)

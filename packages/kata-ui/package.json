@@ -35,7 +35,7 @@
     "check:usage": "kit-ui-check src && bun run scripts/check-kit-ui-usage.ts src"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#75e4fb8a8daa958beea6775ef57a0e58b85eb2d0"
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#88d7d5993a3d867c3d2437a2993e343753b8dd74"
   },
   "devDependencies": {
     "@eslint/js": "9.39.2",
@@ -50,9 +50,9 @@
     "svelte-check": "4.6.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.54.0",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "1.8.0",
-    "vitest": "5.1.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0",
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "svelte": "^5.56.3"

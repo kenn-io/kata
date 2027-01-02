@@ -1353,16 +1353,19 @@ type CreateFederationReplicaRequestBody struct {
 	AllowInsecure          *bool   `json:"allow_insecure,omitempty"`
 	BaselineThroughEventID *int64  `json:"baseline_through_event_id,omitempty"`
 	Capabilities           *string `json:"capabilities,omitempty"`
-	HubProjectID           int64   `json:"hub_project_id"`
-	HubProjectUID          string  `json:"hub_project_uid" validate:"required"`
-	HubURL                 string  `json:"hub_url" validate:"required"`
-	ProjectName            string  `json:"project_name" validate:"required"`
-	PushEnabled            *bool   `json:"push_enabled,omitempty"`
-	ReplayHorizonEventID   int64   `json:"replay_horizon_event_id"`
-	SigningKeyEnv          *string `json:"signing_key_env,omitempty"`
-	SigningKeyFile         *string `json:"signing_key_file,omitempty"`
-	SigningKeyID           *string `json:"signing_key_id,omitempty"`
-	Token                  *string `json:"token,omitempty"`
+
+	// Certificate PEM certificates to trust instead of system roots for this HTTPS hub.
+	Certificate          *string `json:"certificate,omitempty"`
+	HubProjectID         int64   `json:"hub_project_id"`
+	HubProjectUID        string  `json:"hub_project_uid" validate:"required"`
+	HubURL               string  `json:"hub_url" validate:"required"`
+	ProjectName          string  `json:"project_name" validate:"required"`
+	PushEnabled          *bool   `json:"push_enabled,omitempty"`
+	ReplayHorizonEventID int64   `json:"replay_horizon_event_id"`
+	SigningKeyEnv        *string `json:"signing_key_env,omitempty"`
+	SigningKeyFile       *string `json:"signing_key_file,omitempty"`
+	SigningKeyID         *string `json:"signing_key_id,omitempty"`
+	Token                *string `json:"token,omitempty"`
 }
 
 func (c CreateFederationReplicaRequestBody) Validate() error {
@@ -1373,7 +1376,10 @@ type CreateFederationReplicaResponseBody struct {
 	Adopted               *bool                `json:"adopted,omitempty"`
 	AdoptionSnapshotCount *int64               `json:"adoption_snapshot_count,omitempty"`
 	Binding               FederationBindingOut `json:"binding"`
-	Project               ProjectOut           `json:"project"`
+
+	// MovedIssues Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+	MovedIssues []FederationMovedIssueOut `json:"moved_issues,omitempty"`
+	Project     ProjectOut                `json:"project"`
 }
 
 func (c CreateFederationReplicaResponseBody) Validate() error {
@@ -1381,6 +1387,13 @@ func (c CreateFederationReplicaResponseBody) Validate() error {
 	if v, ok := any(c.Binding).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Binding", err)
+		}
+	}
+	for i, item := range c.MovedIssues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("MovedIssues[%d]", i), err)
+			}
 		}
 	}
 	if v, ok := any(c.Project).(runtime.Validator); ok {
@@ -3234,6 +3247,9 @@ type DocbankConfigHealth struct {
 	// Configured Whether a Docbank integration is configured for this daemon.
 	Configured bool `json:"configured"`
 
+	// LocalHome Resolved local Docbank vault directory when state is local.
+	LocalHome *string `json:"local_home,omitempty"`
+
 	// State Docbank configuration mode, independent of reachability.
 	State DocbankConfigHealthState `json:"state" validate:"required"`
 }
@@ -3309,7 +3325,8 @@ func (d DocbankServiceCapabilities) Validate() error {
 }
 
 type DoctorAgentsView struct {
-	State DoctorAgentsViewState `json:"state" validate:"required"`
+	APIVersion *int64                `json:"api_version,omitempty"`
+	State      DoctorAgentsViewState `json:"state" validate:"required"`
 }
 
 func (d DoctorAgentsView) Validate() error {
@@ -3923,11 +3940,14 @@ type FederationBridgeBody struct {
 	HubInstanceUID string                        `json:"hub_instance_uid" validate:"required"`
 
 	// HubLinksChecked True when the hub confirmed the project has no cross-project issue links. False when the hub predates that check; connect can still fail if links exist.
-	HubLinksChecked bool                       `json:"hub_links_checked"`
-	HubProjectID    int64                      `json:"hub_project_id"`
-	HubProjectUID   string                     `json:"hub_project_uid" validate:"required"`
-	HubURL          string                     `json:"hub_url" validate:"required"`
-	LocalAccount    string                     `json:"local_account" validate:"required"`
+	HubLinksChecked bool   `json:"hub_links_checked"`
+	HubProjectID    int64  `json:"hub_project_id"`
+	HubProjectUID   string `json:"hub_project_uid" validate:"required"`
+	HubURL          string `json:"hub_url" validate:"required"`
+	LocalAccount    string `json:"local_account" validate:"required"`
+
+	// MovedIssues Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+	MovedIssues     []FederationMovedIssueOut  `json:"moved_issues,omitempty"`
 	ProjectID       *int64                     `json:"project_id,omitempty"`
 	ProjectName     string                     `json:"project_name" validate:"required"`
 	Status          FederationBridgeBodyStatus `json:"status" validate:"required"`
@@ -3955,6 +3975,13 @@ func (f FederationBridgeBody) Validate() error {
 	}
 	if err := typesValidator.Var(f.LocalAccount, "required"); err != nil {
 		errors = errors.Append("LocalAccount", err)
+	}
+	for i, item := range f.MovedIssues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("MovedIssues[%d]", i), err)
+			}
+		}
 	}
 	if err := typesValidator.Var(f.ProjectName, "required"); err != nil {
 		errors = errors.Append("ProjectName", err)
@@ -4302,6 +4329,18 @@ func (f FederationJoinInstructions) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(f))
 }
 
+type FederationMovedIssueOut struct {
+	// ProjectName Local project that holds the issue now.
+	ProjectName string `json:"project_name" validate:"required"`
+	ShortID     string `json:"short_id" validate:"required"`
+	Title       string `json:"title" validate:"required"`
+	UID         string `json:"uid" validate:"required"`
+}
+
+func (f FederationMovedIssueOut) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
 type FederationProjectStatus struct {
 	ActiveQuarantineCount int64                         `json:"active_quarantine_count"`
 	ActiveQuarantines     []FederationQuarantineSummary `json:"active_quarantines" validate:"required"`
@@ -4319,11 +4358,14 @@ type FederationProjectStatus struct {
 
 	// HistoryStartsAt When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
 	HistoryStartsAt *time.Time `json:"history_starts_at,omitempty"`
-	HubProjectID    *int64     `json:"hub_project_id,omitempty"`
-	HubProjectUID   *string    `json:"hub_project_uid,omitempty"`
-	HubURL          *string    `json:"hub_url,omitempty"`
-	LastError       *string    `json:"last_error,omitempty"`
-	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
+
+	// HubCatalog Name of the hub in this daemon's catalog, recorded when the project joined or was last rebound to a new hub address. Returned only to daemon owners, and only while the stored credential matches the bound hub and hub project.
+	HubCatalog    *string    `json:"hub_catalog,omitempty"`
+	HubProjectID  *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID *string    `json:"hub_project_uid,omitempty"`
+	HubURL        *string    `json:"hub_url,omitempty"`
+	LastError     *string    `json:"last_error,omitempty"`
+	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
 
 	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty"`
@@ -4748,6 +4790,57 @@ func (g GetIssueMetadataResponseBody) Validate() error {
 	return errors
 }
 
+type GlobalSearchHit struct {
+	// Blocked Whether this issue is actively blocked per the ready predicate.
+	Blocked        *bool          `json:"blocked,omitempty"`
+	Issue          Issue          `json:"issue"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
+	MatchedIn      []string       `json:"matched_in" validate:"required"`
+	ProjectName    string         `json:"project_name" validate:"required"`
+	QualifiedID    string         `json:"qualified_id" validate:"required"`
+	Score          float64        `json:"score"`
+	Successor      *IssueRef      `json:"successor,omitempty"`
+
+	// WebURL Browser URL for this issue in the owning daemon.
+	WebURL *string `json:"web_url,omitempty"`
+}
+
+func (g GlobalSearchHit) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(g.Issue).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Issue", err)
+		}
+	}
+	if g.MatchedComment != nil {
+		if v, ok := any(g.MatchedComment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("MatchedComment", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(g.MatchedIn, "required"); err != nil {
+		errors = errors.Append("MatchedIn", err)
+	}
+	if err := typesValidator.Var(g.ProjectName, "required"); err != nil {
+		errors = errors.Append("ProjectName", err)
+	}
+	if err := typesValidator.Var(g.QualifiedID, "required"); err != nil {
+		errors = errors.Append("QualifiedID", err)
+	}
+	if g.Successor != nil {
+		if v, ok := any(g.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type HLC struct {
 	Counter           int64  `json:"counter"`
 	OriginInstanceUID string `json:"origin_instance_uid" validate:"required"`
@@ -4961,11 +5054,13 @@ type ImportIssueInput struct {
 	ClosedReason *ImportIssueInputClosedReason `json:"closed_reason,omitempty"`
 	Comments     []ImportCommentInput          `json:"comments,omitempty"`
 	CreatedAt    time.Time                     `json:"created_at" validate:"required"`
+	DeadlineOn   *string                       `json:"deadline_on,omitempty"`
 	ExternalID   string                        `json:"external_id" validate:"required"`
 	Labels       []string                      `json:"labels,omitempty"`
 	Links        []ImportLinkInput             `json:"links,omitempty"`
 	Owner        *string                       `json:"owner,omitempty"`
 	Priority     *int64                        `json:"priority,omitempty"`
+	ScheduledOn  *string                       `json:"scheduled_on,omitempty"`
 	Status       ImportIssueInputStatus        `json:"status" validate:"required"`
 	Title        string                        `json:"title" validate:"required"`
 	UpdatedAt    time.Time                     `json:"updated_at" validate:"required"`
@@ -6311,7 +6406,6 @@ type LocalEmbeddingsJob struct {
 	ErrorData  *string `json:"error,omitempty"`
 	State      string  `json:"state" validate:"required"`
 	Total      int64   `json:"total"`
-	TurningOff *bool   `json:"turning_off,omitempty"`
 }
 
 func (l LocalEmbeddingsJob) Validate() error {
@@ -6319,18 +6413,16 @@ func (l LocalEmbeddingsJob) Validate() error {
 }
 
 type LocalEmbeddingsStatus struct {
-	CanChange         bool                          `json:"can_change"`
-	CanRestart        *bool                         `json:"can_restart,omitempty"`
-	CanTurnOff        *bool                         `json:"can_turn_off,omitempty"`
-	Dimensions        *int64                        `json:"dimensions,omitempty"`
-	DownloadBytes     int64                         `json:"download_bytes"`
-	Endpoint          *string                       `json:"endpoint,omitempty"`
-	Indexing          *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
-	Job               *LocalEmbeddingsJob           `json:"job,omitempty"`
-	Model             *string                       `json:"model,omitempty"`
-	OllamaAvailable   bool                          `json:"ollama_available"`
-	Provider          LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
-	RestartInProgress *bool                         `json:"restart_in_progress,omitempty"`
+	CanChange       bool                          `json:"can_change"`
+	CanTurnOff      *bool                         `json:"can_turn_off,omitempty"`
+	Dimensions      *int64                        `json:"dimensions,omitempty"`
+	DownloadBytes   int64                         `json:"download_bytes"`
+	Endpoint        *string                       `json:"endpoint,omitempty"`
+	Indexing        *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
+	Job             *LocalEmbeddingsJob           `json:"job,omitempty"`
+	Model           *string                       `json:"model,omitempty"`
+	OllamaAvailable bool                          `json:"ollama_available"`
+	Provider        LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
 }
 
 func (l LocalEmbeddingsStatus) Validate() error {
@@ -9165,6 +9257,40 @@ func (s SchedulePreview) Validate() error {
 	return errors
 }
 
+type SearchAllResponseBody struct {
+	Complete   bool              `json:"complete"`
+	Mode       string            `json:"mode" validate:"required"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+	Query      string            `json:"query" validate:"required"`
+	Results    []GlobalSearchHit `json:"results" validate:"required"`
+	Total      *int64            `json:"total,omitempty"`
+	Truncated  bool              `json:"truncated"`
+}
+
+func (s SearchAllResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Mode, "required"); err != nil {
+		errors = errors.Append("Mode", err)
+	}
+	if err := typesValidator.Var(s.Query, "required"); err != nil {
+		errors = errors.Append("Query", err)
+	}
+	if err := typesValidator.Var(s.Results, "required"); err != nil {
+		errors = errors.Append("Results", err)
+	}
+	for i, item := range s.Results {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Results[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type SearchComment struct {
 	// Excerpt Plain text around a matched term, limited to 160 characters.
 	Excerpt string `json:"excerpt" validate:"required"`
@@ -9178,6 +9304,8 @@ func (s SearchComment) Validate() error {
 }
 
 type SearchHit struct {
+	// Blocked Whether this issue is actively blocked per the ready predicate.
+	Blocked        *bool          `json:"blocked,omitempty"`
 	Issue          Issue          `json:"issue"`
 	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
 	MatchedIn      []string       `json:"matched_in" validate:"required"`

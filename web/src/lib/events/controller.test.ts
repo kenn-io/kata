@@ -194,7 +194,7 @@ describe('snapshot refresh scheduling', () => {
 
   it('ignores focus until authority scheduling starts', async () => {
     const refresh = vi.fn(async () => undefined)
-    const scheduler = new RefreshScheduler({ refresh, openEvents: vi.fn(), closeEvents: vi.fn() })
+    const scheduler = new RefreshScheduler({ refresh, openEvents: vi.fn() })
 
     scheduler.focused()
     await Promise.resolve()
@@ -211,7 +211,6 @@ describe('snapshot refresh scheduling', () => {
         seen.push(intent)
       },
       openEvents,
-      closeEvents: vi.fn(),
       now: () => new Date('2026-08-01T12:00:00'),
     })
     scheduler.start('poll')
@@ -231,7 +230,6 @@ describe('snapshot refresh scheduling', () => {
     const scheduler = new RefreshScheduler({
       refresh,
       openEvents,
-      closeEvents: vi.fn(),
       wallClockSensitive: () => wallClockSensitive,
     })
     scheduler.start('sse')
@@ -253,32 +251,32 @@ describe('snapshot refresh scheduling', () => {
   })
 
   it('closes SSE while hidden, only while scheduling over SSE', () => {
-    const openEvents = vi.fn()
+    const hidden = vi.spyOn(document, 'hidden', 'get')
+    const setHidden = (value: boolean) => {
+      hidden.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
     const closeEvents = vi.fn()
-    const scheduler = new RefreshScheduler({ refresh: vi.fn(), openEvents, closeEvents })
+    const openEvents = vi.fn(() => closeEvents)
+    const scheduler = new RefreshScheduler({ refresh: vi.fn(), openEvents })
+    setHidden(true)
     scheduler.start('sse')
+    expect(openEvents).not.toHaveBeenCalled()
 
-    scheduler.visibilityChanged(false)
+    setHidden(false)
+    expect(openEvents).toHaveBeenCalledOnce()
+    setHidden(true)
     expect(closeEvents).toHaveBeenCalledOnce()
-    scheduler.visibilityChanged(true)
+    setHidden(false)
     expect(openEvents).toHaveBeenCalledTimes(2)
 
-    scheduler.stop()
-    scheduler.visibilityChanged(false)
-    scheduler.visibilityChanged(true)
     scheduler.start('poll')
-    scheduler.visibilityChanged(false)
-    scheduler.visibilityChanged(true)
+    expect(closeEvents).toHaveBeenCalledTimes(2)
+    setHidden(true)
+    setHidden(false)
     expect(openEvents).toHaveBeenCalledTimes(2)
-    expect(closeEvents).toHaveBeenCalledOnce()
-
-    // A tab that loads hidden waits until it is shown.
-    scheduler.visibilityChanged(false)
-    scheduler.start('sse')
-    expect(openEvents).toHaveBeenCalledTimes(2)
-    scheduler.visibilityChanged(true)
-    expect(openEvents).toHaveBeenCalledTimes(3)
     scheduler.stop()
+    hidden.mockRestore()
   })
 
   it('refreshes on visibility, focus, timezone change, and local midnight', async () => {
@@ -287,7 +285,6 @@ describe('snapshot refresh scheduling', () => {
     const scheduler = new RefreshScheduler({
       refresh,
       openEvents: vi.fn(),
-      closeEvents: vi.fn(),
       now: () => new Date('2026-08-01T23:59:59.500'),
       timeZone: () => zone,
     })

@@ -153,6 +153,12 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 		if err := feddb.CheckRelayBindingUpdate(previous, input); err != nil {
 			return err
 		}
+		joining := previous == nil && input.Role == db.FederationRoleSpoke
+		if joining {
+			if err := db.PreparePrivateIssuesForShare(ctx, tx, input.ProjectID, true, s.privateIssueWriter(ctx, tx)); err != nil {
+				return mapSQLError(err, nil)
+			}
+		}
 		if input.PushEnabled && input.Enabled && input.RelayConfig == nil {
 			var prior int64
 			if previous != nil {
@@ -189,6 +195,33 @@ updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
 		}
 		if err := reconcileFederationBindingTransitionLinks(ctx, tx, previous, output); err != nil {
 			return err
+		}
+		if joining {
+			returned, err := db.ReturnedPrivateIssues(ctx, tx, input.ProjectID)
+			if err != nil {
+				return mapSQLError(err, nil)
+			}
+			if len(returned) > 0 {
+				// The rebuild changes visible rows without an event of its own, so
+				// move every reader's cursor past the old state.
+				project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=$1`, input.ProjectID))
+				if err != nil {
+					return err
+				}
+				reset, err := s.insertEventTx(ctx, tx, eventInsert{
+					ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+					Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+				})
+				if err != nil {
+					return err
+				}
+				if err := feddb.RecordFederationProjectUIReset(ctx, tx, project, reset.ID); err != nil {
+					return err
+				}
+				if err := s.materializeFederatedProjectScopedTx(ctx, tx, input.ProjectID, federatedMaterializeOptions{issueScope: returned, reconcileLinks: true}); err != nil {
+					return err
+				}
+			}
 		}
 		if !db.PreserveFederationLeaveFenceOnStop(previous, input) {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2)`, db.FederationLeaveFencePrefix, input.ProjectID); err != nil {

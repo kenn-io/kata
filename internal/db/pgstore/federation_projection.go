@@ -67,6 +67,9 @@ func (s *Store) enableProjectFederationTx(
 	if !errors.Is(err, db.ErrNotFound) {
 		return db.FederationBinding{}, err
 	}
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false, s.privateIssueWriter(ctx, tx)); err != nil {
+		return db.FederationBinding{}, mapSQLError(err, nil)
+	}
 	enableEvent, err := s.insertFederationBaselineEventsTx(ctx, tx, project, actor)
 	if err != nil {
 		return db.FederationBinding{}, err
@@ -134,6 +137,17 @@ WHERE project_id=$3`, enableEvent.ID, enableEvent.ID-1, project.ID); err != nil 
 		return err
 	})
 	return output, changed, err
+}
+
+// LocallyMovedIssues lists issues that syncing leaves in another local project.
+func (s *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
+	tx, err := s.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = tx.Rollback() }()
+	issues, err := db.ListLocallyMovedIssues(ctx, tx, projectID)
+	return issues, mapSQLError(err, nil)
 }
 
 // LeaveFederationReplica detaches a spoke while preserving its materialized project state.
@@ -255,13 +269,27 @@ func (s *Store) insertFederationBaselineEventsTx(
 		return db.Event{}, err
 	}
 	var omitted feddb.RelayOmittedIssueClocks
+	var issueClocks map[string]db.EventHLCTimestamp
 	if feddb.RelayStateCapture(ctx) {
-		if omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID); err != nil {
+		omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID)
+	} else {
+		issueClocks, err = feddb.BaselineIssueClocks(ctx, tx, project.ID, s.instanceUID, issues)
+	}
+	if err != nil {
+		return db.Event{}, err
+	}
+	var (
+		baselineCloses        []db.AdoptionClose
+		effectiveCloseByIssue map[string]string
+	)
+	if !feddb.RelayStateCapture(ctx) {
+		baselineCloses, effectiveCloseByIssue, err = db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, true)
+		if err != nil {
 			return db.Event{}, err
 		}
 	}
 	for _, issue := range issues {
-		issueClock := boundary
+		issueClock := issueClocks[issue.UID]
 		if feddb.RelayStateCapture(ctx) {
 			if issueClock, err = feddb.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
 				return db.Event{}, err
@@ -271,11 +299,32 @@ func (s *Store) insertFederationBaselineEventsTx(
 		if err != nil {
 			return db.Event{}, err
 		}
+		if !feddb.RelayStateCapture(ctx) && issue.Status == "closed" {
+			if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+				if snapshot, err = db.WithBaselineEffectiveClose(snapshot, closeUID); err != nil {
+					return db.Event{}, err
+				}
+			}
+		}
 		issueUID := issue.UID
 		if _, err := s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			IssueID: &issue.ID, IssueUID: &issueUID, Type: "issue.snapshot",
 			Actor: actor, Payload: snapshot, HLC: &issueClock, CreatedAt: createdAt,
+		}); err != nil {
+			return db.Event{}, err
+		}
+	}
+	for _, closeEvent := range baselineCloses {
+		payload, err := closeEvent.HistoryPayload()
+		if err != nil {
+			return db.Event{}, err
+		}
+		if _, err := s.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+			IssueID: &closeEvent.IssueID, IssueUID: &closeEvent.IssueUID,
+			Type: "issue.close_history", Actor: actor, Payload: payload,
+			HLC: &boundary, CreatedAt: createdAt, SkipRelay: true,
 		}); err != nil {
 			return db.Event{}, err
 		}
@@ -310,11 +359,19 @@ func federationIssuesForSnapshot(ctx context.Context, tx *sql.Tx, projectID int6
 }
 
 func federationIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue) (string, error) {
+	return federationIssueSnapshotPayloadWithLinks(ctx, tx, issue, false)
+}
+
+func federationAdoptionIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue) (string, error) {
+	return federationIssueSnapshotPayloadWithLinks(ctx, tx, issue, true)
+}
+
+func federationIssueSnapshotPayloadWithLinks(ctx context.Context, tx *sql.Tx, issue db.Issue, includeSameProjectIncoming bool) (string, error) {
 	labels, err := federationIssueLabels(ctx, tx, issue.ID)
 	if err != nil {
 		return "", err
 	}
-	links, err := federationIssueLinks(ctx, tx, issue.ID)
+	links, err := federationIssueLinks(ctx, tx, issue.ID, includeSameProjectIncoming)
 	if err != nil {
 		return "", err
 	}
@@ -371,13 +428,23 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 	return output, mapSQLError(rows.Err(), nil)
 }
 
-func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
+func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64, includeSameProjectIncoming bool) ([]db.IssueDocumentLink, error) {
+	// For adoption and repeated-adoption comparison snapshots, include incoming
+	// same-project blocks and related links so a new or newer issue carries
+	// links pointing to it from an unchanged peer. Move snapshots keep incoming
+	// links cross-project-only so a stale link authored by another user is not
+	// embedded without historical proof on the moved issue.
+	incomingFilter := `peer.project_id<>(SELECT project_id FROM issues WHERE id=$1)`
+	if includeSameProjectIncoming {
+		incomingFilter = `(l.type IN ('blocks','related') OR ` + incomingFilter + `)`
+	}
+	//nolint:gosec // Only a fixed SQL predicate is selected; issueID stays bound.
 	rows, err := tx.QueryContext(ctx, `SELECT l.type,peer.short_id,peer.uid,FALSE,l.author,l.created_at
 FROM links l JOIN issues peer ON peer.id=l.to_issue_id WHERE l.from_issue_id=$1
 UNION ALL
 SELECT l.type,peer.short_id,peer.uid,CASE WHEN l.type='related' THEN FALSE ELSE TRUE END,l.author,l.created_at
 FROM links l JOIN issues peer ON peer.id=l.from_issue_id WHERE l.to_issue_id=$1
-AND peer.project_id<>(SELECT project_id FROM issues WHERE id=$1)
+AND `+incomingFilter+`
 ORDER BY 1 ASC,3 ASC,4 ASC`, issueID)
 	if err != nil {
 		return nil, mapSQLError(err, nil)

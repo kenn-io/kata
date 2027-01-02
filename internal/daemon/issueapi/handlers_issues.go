@@ -202,7 +202,15 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 					"issue-scoped creation requires exactly one accessible parent", "", nil)
 			}
 		}
-		ctx, err = httpd.AuthorizeHostProjectScope(ctx, issueProjectIDs(linkTargets), nil, false)
+		requiresAllProjects := false
+		if metadata.HasNonNullAttachmentKey(in.Body.Metadata) {
+			ctx, err = httpd.AuthorizeDocbankVaultReference(ctx, cfg.DB)
+			if err != nil {
+				return nil, err
+			}
+			requiresAllProjects = true
+		}
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, issueProjectIDs(linkTargets), nil, requiresAllProjects && httpd.HostAccessGoverns(ctx))
 		if err != nil {
 			return nil, err
 		}
@@ -449,17 +457,10 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(400, "validation",
 				"--unowned and --owner are mutually exclusive", "", nil)
 		}
-		projectIDs := slices.Clone(in.ProjectIDs)
-		if in.ProjectID > 0 && len(projectIDs) > 0 {
+		if in.ProjectID > 0 && len(in.ProjectIDs) > 0 {
 			return nil, api.NewError(400, "validation", "project_id and project_ids are mutually exclusive", "", nil)
 		}
-		for _, id := range projectIDs {
-			if id <= 0 {
-				return nil, api.NewError(400, "validation", "project_ids must contain positive integers", "", nil)
-			}
-		}
-		slices.Sort(projectIDs)
-		projectIDs = slices.Compact(projectIDs)
+		projectIDs := normalizeProjectIDs(in.ProjectIDs)
 		if in.ProjectID > 0 {
 			projectIDs = []int64{in.ProjectID}
 		}

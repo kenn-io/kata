@@ -164,6 +164,7 @@ export function createDevChildEnvironment(
     KATA_DB: paths.database,
     KATA_WORKSPACE: paths.workspace,
     KATA_AUTHOR: 'user-a',
+    KENN_NO_PROMO: '1',
   }
 }
 

@@ -1,7 +1,7 @@
 ---
 title: Agent orchestration
 description: Coordinate agent work through Kata issues, attention metadata, branches, and fan-out/join workflows.
-last_edited: 2026-12-22
+last_edited: 2026-12-30
 ---
 
 # Agent orchestration
@@ -256,9 +256,14 @@ merging. The designated writer can refresh
 no recorded state and closed PRs that may have reopened. Agents otherwise treat
 `work.*` as read-only on closed issues.
 
-Replace `work.pr_url` and `work.pr_state` in one metadata patch. With separate
-CLI commands, clear the state before replacing the URL so a failed update
-cannot leave the previous PR's state on the new link.
+Replace `work.pr_url` and `work.pr_state` in one metadata patch.
+
+```sh
+kata meta set abc4 --meta work.pr_url=https://example.com/pull/2 --meta work.pr_state=open
+```
+
+With separate commands, clear the state before replacing the URL so a failed
+update cannot leave the previous PR's state on the new link.
 
 Find closed issues whose PR was last reported open, or open issues whose PR
 merged or closed without merging. Each `--meta` filter matches one value, so

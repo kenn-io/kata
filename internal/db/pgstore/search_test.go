@@ -168,6 +168,40 @@ func TestSearchFTSAnyFindsReorderedPunctuatedWords(t *testing.T) {
 	}
 }
 
+// countSearchTextReads makes the sequence search_text_reads count the search
+// vectors built for texts that end with "counted".
+func countSearchTextReads(t *testing.T, store *pgstore.Store) {
+	t.Helper()
+	_, err := store.ExecContext(t.Context(), `CREATE SEQUENCE search_text_reads;
+CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF value LIKE '%counted' THEN PERFORM nextval('search_text_reads'); END IF;
+  RETURN value;
+END $$`)
+	require.NoError(t, err)
+}
+
+// Creating an issue looks for similar ones with every word of its text.
+// Building the vector of a long body takes a large part of a second, so the
+// number of words must not multiply it.
+func TestSearchFTSAnyBuildsBodyVectorOnce(t *testing.T) {
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "links", Body: "only counted", Author: "tester"})
+	require.NoError(t, err)
+	countSearchTextReads(t, store)
+	hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "broken links on the page"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, []string{"title"}, hits[0].MatchedIn)
+	var reads int
+	require.NoError(t, store.QueryRowContext(ctx, "SELECT last_value FROM search_text_reads").Scan(&reads))
+	require.Equal(t, 1, reads)
+}
+
 // Building a comment's search vector is most of the cost of matching comments,
 // so a search must read the stored one.
 func TestSearchFTSUsesStoredCommentVectors(t *testing.T) {
@@ -183,22 +217,15 @@ func TestSearchFTSUsesStoredCommentVectors(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "server error request counted", Author: "tester"})
 	require.NoError(t, err)
-	// Count the search-text calls made for the comment body.
-	_, err = store.ExecContext(ctx, `CREATE SEQUENCE comment_reads;
-CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
-BEGIN
-  IF value LIKE '%counted' THEN PERFORM nextval('comment_reads'); END IF;
-  RETURN value;
-END $$`)
-	require.NoError(t, err)
+	countSearchTextReads(t, store)
 	reads := func(query string) (count int) {
-		_, err := store.ExecContext(ctx, "ALTER SEQUENCE comment_reads RESTART")
+		_, err := store.ExecContext(ctx, "ALTER SEQUENCE search_text_reads RESTART")
 		require.NoError(t, err)
 		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
 		require.NoError(t, store.QueryRowContext(ctx,
-			"SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM comment_reads").Scan(&count))
+			"SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM search_text_reads").Scan(&count))
 		return count
 	}
 	require.Zero(t, reads("server"))

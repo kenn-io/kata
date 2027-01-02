@@ -348,6 +348,7 @@ CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NU
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
+CREATE INDEX idx_events_issue_status ON events(issue_uid, id) WHERE type IN ('issue.created','issue.snapshot','issue.restated','issue.closed','issue.reopened','issue.moved') OR (type = 'issue.updated' AND (payload::jsonb -> 'status' IS NOT NULL OR payload::jsonb -> 'closed_at' IS NOT NULL));
 CREATE INDEX idx_events_moved_from ON events((payload::jsonb->>'from_project_uid'), (payload::jsonb->>'from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events((payload::jsonb->>'from_project_uid'), id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
@@ -588,7 +589,7 @@ CREATE TABLE federation_quarantine (
   CHECK (skipped_at IS NULL OR length(trim(skipped_by)) > 0)
 );
 CREATE UNIQUE INDEX uniq_federation_quarantine_active
-  ON federation_quarantine(project_id, direction)
+  ON federation_quarantine(project_id, direction, first_event_id)
   WHERE skipped_at IS NULL;
 
 CREATE TABLE federation_enrollments (
@@ -716,8 +717,19 @@ LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
 BEGIN
   RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
 EXCEPTION WHEN program_limit_exceeded THEN
-  -- Keep documents that fit before schema 68 searchable by their original words.
-  RETURN to_tsvector('kata_simple_unaccent', value);
+  BEGIN
+    -- Keep documents that fit before schema 68 searchable by their original words.
+    RETURN to_tsvector('kata_simple_unaccent', value);
+  EXCEPTION WHEN program_limit_exceeded THEN
+    -- Index the separated words at the start. The extra character shows whether
+    -- the last word is complete.
+    BEGIN
+      RETURN to_tsvector('kata_simple_unaccent', kata_search_text(regexp_replace(left(value || ' ', 100001), '[^[:space:][:punct:]]*$', '')));
+    EXCEPTION WHEN program_limit_exceeded THEN
+      -- Search data must never stop a save.
+      RETURN '';
+    END;
+  END;
 END $$;
 
 CREATE OR REPLACE FUNCTION rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$

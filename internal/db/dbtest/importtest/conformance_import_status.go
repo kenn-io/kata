@@ -228,19 +228,22 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 		require.Equal(t, "plane-sync", events[0].Actor)
 		var payload map[string]any
 		require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
-		if item.Status != previous.Status {
-			require.Equal(t, item.Status, payload["status"])
-		} else {
-			require.NotContains(t, payload, "status")
-		}
+		// Any change to status, closed_reason, or closed_at emits all three
+		// together so replaying after an offline reopen stays valid.
+		require.Equal(t, item.Status, payload["status"])
 		require.NotContains(t, payload, "body")
 		require.NotContains(t, payload, "owner")
 		require.NotContains(t, payload, "priority")
 		if reason == "" {
+			require.Contains(t, payload, "closed_reason")
+			require.Contains(t, payload, "closed_at")
 			require.Nil(t, payload["closed_reason"])
 			require.Nil(t, payload["closed_at"])
 		} else {
 			require.Equal(t, reason, payload["closed_reason"])
+			require.Equal(t, at.UTC().Format(db.EventTimestampFormat), payload["closed_at"])
+			require.Contains(t, payload, "assignment_expires_on")
+			require.Nil(t, payload["assignment_expires_on"])
 		}
 		got, err := store.IssueByID(ctx, initial.ID)
 		require.NoError(t, err)
@@ -296,10 +299,23 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 }
 
 func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
+	// Todoist merges each field with its last imported value, and its task can
+	// change before or after the local close.
+	checkOccurrenceClearsClose(t, store, "ticktick", "0#", -2*time.Minute, -time.Minute)
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", -2*time.Minute, -time.Minute)
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", -2*time.Minute, time.Hour)
+	// Without an update time, the task keeps its last version when it moves on.
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", -2*time.Minute, -2*time.Minute)
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", time.Hour, time.Hour)
+	return nil
+}
+
+func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRaw string, imported, moved time.Duration) {
+	t.Helper()
 	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "import-occurrence")
+	project, err := store.CreateProject(ctx, "import-occurrence-"+provider+imported.String()+moved.String())
 	require.NoError(t, err)
-	b, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "ticktick", SourceKey: "ticktick:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	b, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: provider, SourceKey: provider + ":example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	_, ok, err := store.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, at, at.Add(-time.Hour))
@@ -307,16 +323,20 @@ func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
 	require.True(t, ok)
 	guard := db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: at, BindingUpdatedAt: &b.UpdatedAt}
 	const id = "task:example"
-	observe := func(date string, version time.Time) {
+	observe := func(date, title, label string, version time.Time) {
 		t.Helper()
+		body := "Notes"
+		if provider == "ticktick" {
+			body = "Due: " + date
+		}
 		_, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
-			ProjectID: project.ID, Source: b.SourceKey, Actor: "ticktick-sync", IssueSyncGuard: &guard, ManageStatusSeparately: true,
-			Items:                    []db.ImportItem{{ExternalID: id, Title: "Task", Body: "Due: " + date, Author: "worker", Status: "open", CreatedAt: at.Add(-time.Hour), UpdatedAt: version}},
-			ImportStatusObservations: map[string]db.IssueStatusObservation{id: {Raw: new("0#" + date), Version: version}},
+			ProjectID: project.ID, Source: b.SourceKey, Actor: provider + "-sync", IssueSyncGuard: &guard, ManageStatusSeparately: true, SourceOwnsContent: provider == "todoist",
+			Items:                    []db.ImportItem{{ExternalID: id, Title: title, Body: body, Labels: []string{label}, Author: "worker", Status: "open", CreatedAt: at.Add(-time.Hour), UpdatedAt: version}},
+			ImportStatusObservations: map[string]db.IssueStatusObservation{id: {Raw: new(openRaw + date), Version: version}},
 		})
 		require.NoError(t, err)
 	}
-	observe("2026-03-20", at.Add(-2*time.Minute))
+	observe("2026-03-20", "Task", "before", at.Add(imported))
 	m, err := store.ImportMappingBySource(ctx, project.ID, b.SourceKey, "issue", id)
 	require.NoError(t, err)
 	pending := func() string {
@@ -330,11 +350,20 @@ func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
 	_, event, _, err := store.CloseIssue(ctx, *m.IssueID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
 	require.Equal(t, event.UID, pending())
-	observe("2026-03-21", at.Add(-time.Minute))
+	title, label := "Renamed", "after"
+	if moved == imported {
+		title, label = "Task", "before"
+	}
+	observe("2026-03-21", title, label, at.Add(moved))
 	require.Empty(t, pending())
 	issue, err := store.IssueByID(ctx, *m.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "open", issue.Status)
 	require.Equal(t, "Newer local work", issue.Body)
-	return nil
+	if provider == "todoist" {
+		require.Equal(t, title, issue.Title)
+		labels, err := store.LabelsForIssue(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, []string{label}, labels, "a source edit in the same update must arrive")
+	}
 }

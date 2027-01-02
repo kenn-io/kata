@@ -62,6 +62,9 @@ func runCodexProgram(mode string) int {
 		case "initialize":
 		case "config/read":
 			result = map[string]any{"config": map[string]any{"features": map[string]bool{"hooks": true}}}
+		case "thread/start":
+			// Kit's Codex MCP check now opens an ephemeral thread before listing servers.
+			result = map[string]any{"thread": map[string]any{"id": "thread-1"}}
 		case "mcpServerStatus/list":
 			server := map[string]any{"name": "kata", "tools": map[string]any{}}
 			if mode == "mcp-failure" {

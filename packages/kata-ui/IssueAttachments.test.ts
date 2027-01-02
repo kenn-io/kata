@@ -106,7 +106,7 @@ it.each([
 it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-  render(IssueAttachments, {
+  const view = render(IssueAttachments, {
     attachmentsEnabled: true,
     attachments: {
       [id.slice(0, -1) + 'B']: { ...entry, size: 21 << 20 },
@@ -120,6 +120,13 @@ it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', asy
   const command = `kata docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`
   await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${command}` }))
   expect(writeText).toHaveBeenCalledWith(command)
+
+  for (const [daemonName, argument] of [["O'Brien", `'O'"'"'Brien'`], ['O’Brien', `'O'"’"'Brien'`], ['@team', '@team'], ['#team', "'#team'"]] as const) {
+    await view.rerender({ daemonName })
+    const remoteCommand = `kata --daemon=${argument} docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`
+    await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${remoteCommand}` }))
+    expect(writeText).toHaveBeenLastCalledWith(remoteCommand)
+  }
 })
 it('shows an unavailable state while preserving name, type and size', async () => {
   render(IssueAttachments, {

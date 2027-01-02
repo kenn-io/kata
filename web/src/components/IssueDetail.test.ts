@@ -1,3 +1,4 @@
+import { escapeLayer } from '@kenn-io/kit-ui'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import type { ComponentProps } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -414,10 +415,15 @@ describe('IssueDetail', () => {
       target: { value: 'Keep this unrelated body draft' },
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
-    await fireEvent.input(screen.getByLabelText('Edit title'), {
+    const title = screen.getByLabelText('Edit title')
+    await fireEvent.input(title, {
       target: { value: 'Accepted title' },
     })
-    await fireEvent.keyDown(screen.getByLabelText('Edit title'), { key: 'Enter' })
+    await fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
+    expect(title.isConnected).toBe(true)
+    await fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 })
+    expect(onEditIssue).not.toHaveBeenCalled()
+    await fireEvent.keyDown(title, { key: 'Enter' })
 
     await view.rerender({ actionsDisabled: true })
 
@@ -802,18 +808,113 @@ describe('IssueDetail drafts kept while away', () => {
     expect(drafts.form('title', 'issue-1')).toBeUndefined()
   })
 
-  it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
-    const drafts = new TaskDrafts()
-    const view = renderDetail({ issue: taskA(), drafts })
-    await typeBody('Dropped text')
-    if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
-    await view.rerender({ issue: taskB() })
-    await view.rerender({ issue: taskA() })
-    expect(editor()).toBeNull()
-    view.unmount()
+  describe.each(['title', 'description'] as const)('an unsaved %s', (field) => {
+    const name = `Edit ${field}`
+    const input = () => screen.queryByRole<HTMLInputElement>('textbox', { name })
+    const open = () => fireEvent.click(screen.getByRole('button', { name }))
+    async function type(value: string) {
+      await open()
+      await fireEvent.input(input()!, { target: { value } })
+    }
+
+    it('stays closed but kept after Escape, across tasks and a reload', async () => {
+      const drafts = new TaskDrafts()
+      const view = renderDetail({ issue: taskA(), drafts })
+      await type('Typed text')
+      await fireEvent.keyDown(input()!, { key: 'Escape', keyCode: 229 })
+      expect(input()?.value).toBe('Typed text')
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      await view.rerender({ issue: taskB() })
+      await view.rerender({ issue: taskA() })
+      expect(input()).toBeNull()
+      view.unmount()
+      renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+      await settle()
+      expect(screen.queryByText(/while you were editing/)).toBeNull()
+    })
+
+    it('is thrown away only by Discard', async () => {
+      const onEditIssue = vi.fn(async () => true)
+      const view = renderDetail({ issue: taskA(), drafts: new TaskDrafts(), onEditIssue })
+      await open()
+      const saved = input()!.value
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      const discard = screen.getByRole('button', { name: 'Discard' })
+      // Tab reaches the button by blurring the field.
+      input()!.focus()
+      discard.focus()
+      await fireEvent.click(discard)
+      expect(input()).toBeNull()
+      expect(onEditIssue).not.toHaveBeenCalled()
+      await open()
+      expect(input()?.value).toBe(saved)
+      view.unmount()
+      renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+      expect(input()).toBeNull()
+    })
+
+    it('warns on reopening when the task changed after Escape', async () => {
+      const view = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+      await type('Typed text')
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      const theirs = field === 'title' ? { title: 'Theirs' } : { body: 'Theirs' }
+      await view.rerender({ issue: taskA({ ...theirs, content_revision: 2 }) })
+      expect(input()).toBeNull()
+      await open()
+      await settle()
+      expect(input()?.value).toBe('Typed text')
+      expect(screen.getByText(/while you were editing/)).toBeTruthy()
+    })
+
+    it('ignores Escape while saving, wherever the focus went', async () => {
+      const save = deferred<boolean>()
+      const closeDrawer = vi.fn()
+      const removeLayer = escapeLayer(closeDrawer)
+      try {
+        renderDetail({ issue: taskA(), drafts: new TaskDrafts(), onEditIssue: () => save.promise })
+        await type('Typed text')
+        await fireEvent.keyDown(input()!, { key: 'Enter', ctrlKey: field === 'description' })
+        await fireEvent.keyDown(document.body, { key: 'Escape' })
+        expect(input()?.value).toBe('Typed text')
+        expect(closeDrawer).not.toHaveBeenCalled()
+        save.resolve(false)
+        await settle()
+        await fireEvent.keyDown(document.body, { key: 'Escape' })
+        expect(input()).toBeNull()
+        expect(closeDrawer).not.toHaveBeenCalled()
+        await fireEvent.keyDown(document.body, { key: 'Escape' })
+        expect(closeDrawer).toHaveBeenCalledOnce()
+      } finally {
+        removeLayer()
+      }
+    })
+  })
+
+  it('closes an unchanged title when the user clicks elsewhere', async () => {
+    const onEditIssue = vi.fn(async () => true)
+    renderDetail({ issue: taskA(), drafts: new TaskDrafts(), onEditIssue })
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
+    await fireEvent.blur(screen.getByRole('textbox', { name: 'Edit title' }))
+    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(onEditIssue).not.toHaveBeenCalled()
+  })
+
+  it('keeps a description closed with Cancel', async () => {
     renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('Typed text')
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(editor()).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    expect(editor()?.value).toBe('Typed text')
   })
 
   it.each([
@@ -965,22 +1066,32 @@ describe('IssueDetail drafts kept while away', () => {
     expect(editor()?.value).toBe('Saved text and more')
   })
 
-  it('discards text canceled after a save through the refresh', async () => {
-    const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
-    await typeBody('Saved text')
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await settle()
-    await fireEvent.input(screen.getByLabelText('Edit description'), {
-      target: { value: 'Saved text and more' },
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
-    expect(editor()?.value).toBe('Saved text')
-    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await view.rerender({
-      issue: taskA({ body: 'Saved text', content_revision: 2 }),
-      draftResetGeneration: 1,
-    })
-    expect(editor()).toBeNull()
-  })
+  it.each(['before', 'after'])(
+    'keeps text canceled after a save and reopened %s the refresh',
+    async (when) => {
+      const view = renderDetail({ issue: taskA(), draftResetGeneration: 0 })
+      await typeBody('Saved text')
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await settle()
+      await fireEvent.input(screen.getByLabelText('Edit description'), {
+        target: { value: 'Saved text and more' },
+      })
+      await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      const reopen = () => fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+      if (when === 'before') {
+        await reopen()
+        await settle()
+        expect(editor()?.value).toBe('Saved text and more')
+        expect(screen.queryByText(/while you were editing/)).toBeNull()
+      }
+      await view.rerender({
+        issue: taskA({ body: 'Saved text', content_revision: 2 }),
+        draftResetGeneration: 1,
+      })
+      if (when === 'after') await reopen()
+      await settle()
+      expect(editor()?.value).toBe('Saved text and more')
+      expect(screen.queryByText(/while you were editing/)).toBeNull()
+    },
+  )
 })

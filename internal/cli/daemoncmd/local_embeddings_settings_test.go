@@ -1,12 +1,10 @@
 package daemoncmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +47,7 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 		{"other", "https://embeddings.example/v1"},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
-			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
+			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"custom-model\"\ndims = 768\n", tc.url))
 			require.NoError(t, err)
 			client, err := embedding.New(embedding.ClientConfig(cfg.Embeddings))
 			require.NoError(t, err)
@@ -58,7 +56,7 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
 			require.Equal(t, tc.url, status.Endpoint)
-			require.Equal(t, "nomic-embed-text", status.Model)
+			require.Equal(t, "custom-model", status.Model)
 			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
 			require.True(t, status.CanTurnOff)
@@ -96,90 +94,53 @@ func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
 	}
 }
 
-func TestLocalEmbeddingsRestart(t *testing.T) {
-	var logs bytes.Buffer
-	previousLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previousLogger) })
-	previous := localEmbeddingsInspect
-	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
-	t.Cleanup(func() { localEmbeddingsInspect = previous })
-	startErr := errors.New("fork/exec /opt/kata: no such file or directory")
-	dataDir := t.TempDir()
-	logPath := filepath.Join(dataDir, "daemon.log")
-	require.NoError(t, os.WriteFile(logPath, []byte("kata-daemon: restart: request refused\n"), 0o600))
-	// What the restart helper prints when the replacement check fails.
-	exitErr := errors.New("restart failed: exit status 1: kata: restart failed: check replacement startup: " +
-		"exit status 1: kata-daemon: AgentsView usage: off\n" +
-		"kata: parse /home/dana/.kata/config.toml: unknown key(s): timezon; inspect " + logPath + "\n" +
-		"hint: run \"kata daemon restart --help\"")
-	for _, tc := range []struct {
-		name              string
-		callback          bool
-		startErr, exitErr error
-		attempts, calls   int
-		wantErr           error
-		canRestart        bool
-	}{
-		{name: "repeated request", callback: true, attempts: 2, calls: 1},
-		{name: "missing callback", attempts: 1, wantErr: httpd.ErrLocalEmbeddingsBusy},
-		{name: "start failure", callback: true, startErr: startErr, attempts: 1, calls: 1, wantErr: startErr, canRestart: true},
-		{name: "helper exit", callback: true, attempts: 1, calls: 1, exitErr: exitErr, canRestart: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			logs.Reset()
-			calls := 0
-			setup := &localEmbeddingsSetup{dataDir: dataDir, job: &api.LocalEmbeddingsJob{State: "restart"}}
-			if tc.callback {
-				setup.restart = func() error { calls++; return tc.startErr }
-			}
-			status, err := setup.Status(t.Context())
-			require.NoError(t, err)
-			require.Equal(t, tc.callback, status.CanRestart)
-			for range tc.attempts {
-				require.ErrorIs(t, setup.Restart(t.Context()), tc.wantErr)
-			}
-			if tc.exitErr != nil {
-				setup.restartExited(tc.exitErr)
-			}
-			status, err = setup.Status(t.Context())
-			require.NoError(t, err)
-			require.Equal(t, "restart", status.Job.State)
-			require.Equal(t, tc.canRestart, status.CanRestart)
-			require.Equal(t, tc.calls, calls)
-			if tc.startErr != nil || tc.exitErr != nil {
-				reason, rawErr := "parse /home/dana/.kata/config.toml: unknown key(s): timezon", tc.exitErr
-				if tc.startErr != nil {
-					reason, rawErr = tc.startErr.Error(), tc.startErr
-				}
-				require.Equal(t, reason+"; inspect "+logPath, status.Job.Error)
-				require.Contains(t, logs.String(), strings.Split(rawErr.Error(), "\n")[0])
-			}
-		})
-	}
-	t.Run("status during restart start", func(t *testing.T) {
-		started, release, finished := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-		setup := &localEmbeddingsSetup{job: &api.LocalEmbeddingsJob{State: "restart"}, restart: func() error {
-			close(started)
-			<-release
-			return nil
-		}}
-		go func() { finished <- setup.Restart(t.Context()) }()
-		defer func() { close(release); <-finished }()
-		<-started
-		statusDone := make(chan api.LocalEmbeddingsStatus, 1)
-		go func() { status, _ := setup.Status(t.Context()); statusDone <- status }()
+func TestLocalEmbeddingsSearchDuringDownload(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	old := localEmbeddingsInstall
+	t.Cleanup(func() { localEmbeddingsInstall = old })
+	release := make(chan struct{})
+	localEmbeddingsInstall = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		select {
-		case status := <-statusDone:
-			require.Equal(t, "restart", status.Job.State)
-			require.False(t, status.CanRestart)
-			require.True(t, status.RestartInProgress)
-		case <-time.After(time.Second):
-			t.Fatal("status blocked while restart was starting")
+		case <-release:
+		case <-ctx.Done():
 		}
-	})
+		return embedlocal.Installation{}, errors.New("offline")
+	}
+	base := startDaemonWithFederationConfig(t, "")
+	project := clitest.PostJSON[struct {
+		Project struct {
+			ID int64 `json:"id"`
+		} `json:"project"`
+	}](t, base+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "tester"})
+	url := fmt.Sprintf("%s/api/v1/projects/%d", base, project.Project.ID)
+	clitest.PostJSONOK(t, url+"/issues", map[string]string{"title": "Repair bicycle brakes", "actor": "tester"})
+	local := base + "/api/v1/embeddings/local"
+	code, _, err := clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "POST", local, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, code)
+	for _, mode := range []string{"auto", "hybrid", "semantic"} {
+		code, body, err := clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "GET", url+"/search?q=bicycle&mode="+mode, nil)
+		require.NoError(t, err)
+		if mode == "semantic" {
+			assert.Equal(t, 503, code)
+		} else {
+			assert.Equal(t, 200, code)
+			assert.Contains(t, string(body), "Repair bicycle brakes")
+			assert.Contains(t, string(body), "degraded_reason")
+		}
+		assert.Contains(t, string(body), "downloading")
+	}
+	close(release)
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: wait for setup to record the failed download
+		status := clitest.GetJSON[api.LocalEmbeddingsStatus](t, local)
+		return status.Job != nil && status.Job.State == "failed"
+	}, time.Second, 10*time.Millisecond)
+	code, _, err = clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "GET", url+"/search?q=bicycle&mode=hybrid", nil)
+	require.NoError(t, err)
+	require.Equal(t, 400, code)
 }
-func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
+
+func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		postgres func(*testing.T, context.Context) (string, func())
@@ -213,7 +174,30 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 			oldTelemetry := newTelemetryReporter
 			newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &clitest.FakeTelemetryReporter{} }
 			t.Cleanup(func() { newTelemetryReporter = oldTelemetry })
-			provider := testenv.NewEmbeddingServer(t, func(string) []float32 {
+			var first, second atomic.Int32
+			indexing, canceled := make(chan struct{}), make(chan struct{})
+			started, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			provider := testenv.NewEmbeddingServerWithContext(t, func(ctx context.Context, input string) []float32 {
+				if strings.Contains(input, "pedaling") {
+					close(started)
+					<-resume
+				}
+				if strings.Contains(input, "bicycle") {
+					first.Add(1)
+				}
+				if strings.Contains(input, "helmet") {
+					if second.Add(1) == 1 {
+						close(indexing)
+						select {
+						case <-ctx.Done():
+							close(canceled)
+						case <-t.Context().Done():
+						}
+						return nil
+					}
+				}
 				v := make([]float32, 384)
 				v[0] = 1
 				return v
@@ -260,7 +244,7 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				return "http://" + record.Address, stop
 			}
 			client := &http.Client{Timeout: time.Second}
-			baseURL, stop := launch()
+			baseURL, _ := launch()
 			request := func(method, path, body string, expected int, output any) {
 				req, err := http.NewRequestWithContext(t.Context(), method, baseURL+path, strings.NewReader(body))
 				require.NoError(t, err)
@@ -280,17 +264,19 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 			}
 			request("POST", "/api/v1/projects", `{"name":"example-project","actor":"tester"}`, 200, &project)
 			request("POST", fmt.Sprintf("/api/v1/projects/%d/issues", project.Project.ID), `{"title":"Repair the bicycle brakes","actor":"tester"}`, 200, nil)
-			request("POST", "/api/v1/embeddings/local", `{}`, 202, nil)
+			request("POST", "/api/v1/embeddings/local", "", 202, nil)
 			var status api.LocalEmbeddingsStatus
 			require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: observes the admitted setup worker
+				status = api.LocalEmbeddingsStatus{}
 				request("GET", "/api/v1/embeddings/local", "", 200, &status)
-				return status.Job != nil && (status.Job.State == "restart" || status.Job.State == "failed")
+				return status.Job == nil || status.Job.State == "failed"
 			}, 5*time.Second, 10*time.Millisecond)
-			require.Equal(t, "none", status.Provider, "the running daemon keeps its startup configuration")
+
 			data, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
 			require.NoError(t, err)
 			if tc.ready {
-				require.Equal(t, "restart", status.Job.State, status.Job.Error)
+				require.Nil(t, status.Job)
+				require.Equal(t, "built_in", status.Provider)
 				require.False(t, status.CanChange)
 			} else {
 				require.Equal(t, "failed", status.Job.State)
@@ -298,54 +284,90 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				require.Equal(t, original, data)
 				require.True(t, status.CanChange, "the owner can retry after database preparation")
 			}
-			search := func() (string, int, error) {
-				api, err := kataapi.NewWithHTTPClient(baseURL, client)
-				if err != nil {
-					return "", 0, err
-				}
-				response, err := api.SearchIssuesWithResponse(t.Context(), &generated.SearchIssuesRequestOptions{
+			kata, err := kataapi.NewWithHTTPClient(baseURL, client)
+			require.NoError(t, err)
+			search := func(query, mode string, count int) {
+				t.Helper()
+				require.EventuallyWithT(t, func(c *assert.CollectT) { //nolint:kennlint // sleeptest: waits for the real reconciler after live setup
+					response, err := kata.SearchIssuesWithResponse(t.Context(), &generated.SearchIssuesRequestOptions{
+						PathParams: &generated.SearchIssuesPath{ProjectID: project.Project.ID},
+						Query:      &generated.SearchIssuesQuery{Q: query},
+					})
+					if assert.NoError(c, err) && assert.NotNil(c, response.JSON200) {
+						assert.Equal(c, mode, response.JSON200.Mode)
+						assert.Len(c, response.JSON200.Results, count)
+						assert.Equal(c, fmt.Sprint(mode == "hybrid"), response.Headers200.XKataEmbeddingsConfigured)
+					}
+				}, 10*time.Second, 20*time.Millisecond)
+			}
+			if !tc.ready {
+				search("bicycle", "lexical", 1)
+				return
+			}
+			search("cycling", "hybrid", 1)
+			request("POST", fmt.Sprintf("/api/v1/projects/%d/issues", project.Project.ID), `{"title":"Buy a helmet","actor":"tester"}`, 200, nil)
+			select {
+			case <-indexing:
+			case <-time.After(10 * time.Second):
+				t.Fatal("indexer never requested the helmet embedding")
+			}
+			result := make(chan error, 1)
+			go func() {
+				mode := generated.Semantic
+				response, err := kata.SearchIssuesWithResponse(t.Context(), &generated.SearchIssuesRequestOptions{
 					PathParams: &generated.SearchIssuesPath{ProjectID: project.Project.ID},
-					Query:      &generated.SearchIssuesQuery{Q: "bicycle"},
+					Query:      &generated.SearchIssuesQuery{Q: "pedaling", Mode: &mode},
 				})
-				if err != nil {
-					return "", 0, err
+				if err == nil && (response.JSON200 == nil || len(response.JSON200.Results) != 1) {
+					err = fmt.Errorf("semantic search: %s", response.Body)
 				}
-				if response.JSON200 == nil {
-					return "", 0, fmt.Errorf("search: %s", response.Body)
-				}
-				return response.JSON200.Mode, len(response.JSON200.Results), nil
+				result <- err
+			}()
+			select {
+			case <-started:
+			case err := <-result:
+				t.Fatalf("search ended before reaching the provider: %v", err)
 			}
-			stop()
-			baseURL, _ = launch()
-			wantMode := "lexical"
-			if tc.ready {
-				saved, err := os.ReadFile(path) // #nosec G304 -- isolated test configuration
-				require.NoError(t, err)
-				require.Equal(t, data, saved, "startup preserves the saved configuration")
-				request("GET", "/api/v1/embeddings/local", "", 200, &status)
-				require.Equal(t, "built_in", status.Provider)
-				wantMode = "hybrid"
+			request("DELETE", "/api/v1/embeddings/local", "", 202, &status)
+			release()
+			require.NoError(t, <-result)
+			select {
+			case <-canceled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("turning off search did not cancel the indexer request")
 			}
-			require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the real reconciler after explicit restart
-				mode, count, err := search()
-				return err == nil && mode == wantMode && count == 1
-			}, 10*time.Second, 20*time.Millisecond)
+			search("bicycle", "lexical", 1)
+			require.Nil(t, status.Job)
+			require.True(t, status.CanChange)
+			health, err := kata.Health(t.Context())
+			require.NoError(t, err)
+			require.Nil(t, health.Embeddings)
+			request("POST", "/api/v1/embeddings/local", "", 202, nil)
+			search("cycling", "hybrid", 2)
+			require.EqualValues(t, 1, first.Load())
+			require.EqualValues(t, 2, second.Load())
+			require.EqualValues(t, 1, installs.Load())
 		})
 	}
+}
+
+func acceptSearch(ec config.EmbeddingsConfig, emb *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
+	return ec, emb, nil
 }
 
 func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	clitest.ClearLocalEmbeddingsEnv(t)
 	home := clitest.SetupKataEnv(t)
-	original := []byte("[search.embeddings]\nbase_url = \"http://127.0.0.1:11434/v1\"\nmodel = \"nomic-embed-text\"\ndims = 768\n")
+	original := []byte("[search.embeddings]\nbase_url = \"http://127.0.0.1:11434/v1\"\nmodel = \"custom-model\"\ndims = 768\n")
 	path := filepath.Join(home, "config.toml")
 	require.NoError(t, os.WriteFile(path, original, 0o600))
 	var run func(context.Context)
-	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+	setup := &localEmbeddingsSetup{activate: acceptSearch, start: func(work func(context.Context)) bool { run = work; return true }}
 	require.NoError(t, setup.TurnOn(t.Context()))
 	require.ErrorIs(t, setup.TurnOn(t.Context()), httpd.ErrLocalEmbeddingsBusy)
 	run(t.Context())
-	require.Equal(t, "restart", setup.job.State)
+	require.Nil(t, setup.job)
+	require.Equal(t, "custom-model", setup.embedder.Space().Model.Name)
 	got, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
 	require.NoError(t, err)
 	require.Equal(t, original, got, "a page loaded while search was off cannot switch a provider saved later")
@@ -362,6 +384,15 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 		{name: "missing config link target", want: "The config.toml link points to a missing file. Create its target or remove the link, then try again.", prepare: func(t *testing.T, _ *localEmbeddingsSetup, home string) {
 			if err := os.Symlink("missing.toml", filepath.Join(home, "config.toml")); err != nil {
 				t.Skipf("symlink unavailable: %v", err)
+			}
+		}},
+		{name: "activation failure", want: "Search setup stopped. Check the server logs for details.", prepare: func(t *testing.T, setup *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:12345/v1", nil }
+			setup.activate = func(ec config.EmbeddingsConfig, _ *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
+				status, err := setup.Status(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, "downloading", status.Job.State)
+				return ec, nil, errors.New("cannot open index")
 			}
 		}},
 		{name: "endpoint unavailable", want: "Search setup stopped. Check the server logs for details.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
@@ -408,7 +439,7 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
 			stubLocalEmbeddingsInstall(t)
 			var run func(context.Context)
-			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+			setup := &localEmbeddingsSetup{activate: acceptSearch, start: func(work func(context.Context)) bool { run = work; return true }}
 			if tc.prepare != nil {
 				tc.prepare(t, setup, home)
 			}
@@ -416,6 +447,12 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 			run(t.Context())
 			require.Equal(t, "failed", setup.job.State)
 			require.Equal(t, tc.want, setup.job.Error)
+			if tc.name == "activation failure" {
+				status, err := setup.Status(t.Context())
+				require.NoError(t, err)
+				require.True(t, status.CanChange)
+				require.NoFileExists(t, filepath.Join(home, "config.toml"))
+			}
 		})
 	}
 }
@@ -622,6 +659,30 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsTurnOffBeforeSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		job  *api.LocalEmbeddingsJob
+	}{
+		{name: "never configured"},
+		{name: "failed setup", job: &api.LocalEmbeddingsJob{State: "failed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clitest.ClearLocalEmbeddingsEnv(t)
+			clitest.SetupKataEnv(t)
+			setup := &localEmbeddingsSetup{activate: acceptSearch, job: tc.job}
+			require.NoError(t, setup.TurnOff(t.Context()))
+			cfg, err := config.ReadSearchConfig()
+			require.NoError(t, err)
+			require.True(t, cfg.Embeddings.Off)
+			status, err := setup.Status(t.Context())
+			require.NoError(t, err)
+			require.Nil(t, status.Job)
+			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsOff)
+		})
+	}
+}
+
 func TestLocalEmbeddingsTurnOff(t *testing.T) {
 	for _, spoke := range []bool{false, true} {
 		t.Run(fmt.Sprintf("spoke=%t", spoke), func(t *testing.T) {
@@ -639,7 +700,7 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 				require.NoError(t, err)
 				embeddings = cfg.Embeddings
 			}
-			setup := &localEmbeddingsSetup{embeddings: embeddings, bindings: bindings}
+			setup := &localEmbeddingsSetup{activate: acceptSearch, embeddings: embeddings, bindings: bindings}
 			status, err := setup.Status(t.Context())
 			require.NoError(t, err)
 			require.True(t, status.CanTurnOff)
@@ -650,9 +711,9 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 			status, err = setup.Status(t.Context())
 			require.NoError(t, err)
 			require.False(t, status.CanTurnOff)
-			require.Equal(t, "restart", status.Job.State)
-			require.True(t, status.Job.TurningOff)
-			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsBusy)
+			require.Nil(t, status.Job)
+			require.True(t, status.CanChange)
+			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsOff)
 			cfg, err := config.ReadSearchConfig()
 			require.NoError(t, err)
 			require.True(t, cfg.Embeddings.Off)
@@ -665,8 +726,6 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 				require.Equal(t, "http://localhost:11434/v1", saved.Embeddings.BaseURL)
 				require.Equal(t, "example", saved.Embeddings.Model)
 			}
-			setup = &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings}
-			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsOff)
 		})
 	}
 }
@@ -687,10 +746,11 @@ func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 		return "", errors.New("unexpected local model download")
 	}
 	var work func(context.Context)
-	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
+	setup := &localEmbeddingsSetup{activate: acceptSearch, embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
 	require.NoError(t, setup.TurnOn(t.Context()))
 	work(t.Context())
-	require.Equal(t, "restart", setup.job.State, setup.job.Error)
+	require.Nil(t, setup.job)
+	require.False(t, setup.embeddings.Off)
 	cfg, err = config.ReadSearchConfig()
 	require.NoError(t, err)
 	require.False(t, cfg.Embeddings.Off)
@@ -765,6 +825,104 @@ func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsSavedChangesNeedFileSetup(t *testing.T) {
+	if !config.BuiltInAvailable() {
+		t.Skip("no built-in server for this platform")
+	}
+	for _, tc := range []struct{ name, startup, saved string }{
+		{"provider added", "", "base_url = 'http://127.0.0.1:1/v1'\nmodel = 'example'\ndims = 768\n"},
+		{"built-in turned off", "local = true\n", "off = true\nlocal = true\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clitest.ClearLocalEmbeddingsEnv(t)
+			stubLocalEmbeddingsInstall(t)
+			const section = "[search.embeddings]\n"
+			startDaemonWithFederationConfig(t, section+tc.startup)
+			path, err := config.DaemonConfigPath()
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, []byte(section+tc.saved), 0o600))
+			index, err := enableRunningSearch(t.Context(), localEmbeddingsRun{notice: func(string) error { return nil }})
+			require.NoError(t, err)
+			require.Empty(t, index, "let file setup reconcile the saved provider")
+		})
+	}
+}
+
+func TestLocalEmbeddingsTurnOnSharedDownload(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	home := clitest.SetupKataEnv(t)
+	var work func(context.Context)
+	setup := &localEmbeddingsSetup{activate: acceptSearch, start: func(f func(context.Context)) bool { work = f; return true }}
+	require.NoError(t, embedlocal.RecordChoice())
+	var notice string
+	run := localEmbeddingsRun{dsn: "kata.db", notice: func(message string) error { notice = message; return nil }}
+	_, err := run.runningSearchIndex(t.Context(), 35_000_000)
+	require.NoError(t, err)
+	assert.Contains(t, notice, "Download about 35 MB")
+
+	oldInstall := localEmbeddingsInstall
+	t.Cleanup(func() { localEmbeddingsInstall = oldInstall })
+	localEmbeddingsInstall = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		opts.Progress(10, 35)
+		return embedlocal.Installation{}, syscall.ENOSPC
+	}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	work(t.Context())
+	require.NotNil(t, setup.job)
+	require.Equal(t, "failed", setup.job.State)
+	require.EqualValues(t, 10, setup.job.Downloaded)
+	require.Contains(t, setup.job.Error, "Not enough disk space")
+	require.NoFileExists(t, filepath.Join(home, "config.toml"))
+}
+
+func TestLocalEmbeddingsTurnOnFollowsSharedServer(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	baseURL := startDaemonWithFederationConfig(t, "# No provider selected here.\n")
+	client, err := kataapi.New(baseURL)
+	require.NoError(t, err)
+	for i, model := range []string{"server-a", "server-b"} {
+		if i > 0 {
+			response, err := client.TurnOffLocalEmbeddingsWithResponse(t.Context())
+			require.NoError(t, err)
+			require.NotNil(t, response.JSON202)
+			require.True(t, response.JSON202.CanChange)
+		}
+		server, _, err := embedlocal.ReadServer()
+		require.NoError(t, err)
+		server.URL, server.Model, server.Dimensions, server.Apps = "http://127.0.0.1:12345/v1", model, 4, []string{"kata"}
+		require.NoError(t, embedlocal.RecordServer(t.Context(), server))
+		var notice string
+		if i == 0 {
+			postgres := localEmbeddingsRun{dsn: "postgres://localhost/example", notice: func(message string) error { notice = message; return nil }}
+			index, err := postgres.runningSearchIndex(t.Context(), 35_000_000)
+			require.NoError(t, err)
+			require.Equal(t, "new", index)
+			require.NotEmpty(t, notice)
+		}
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+		require.NoError(t, err)
+		require.NotContains(t, stderr, "Download")
+		require.Contains(t, out, "Embeddings configured, index "+[]string{"new", "kept"}[i])
+		status := clitest.GetJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
+		require.Equal(t, model, status.Model)
+		require.Equal(t, server.URL, status.Endpoint)
+		cfg, err := config.ReadSearchConfig()
+		require.NoError(t, err)
+		require.False(t, cfg.Embeddings.HasProvider())
+		require.False(t, cfg.Embeddings.Off)
+	}
+}
+
+func TestLocalEmbeddingsCommandRestoresRunningIndex(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	startDaemonWithFederationConfig(t, "[search.embeddings]\noff = true\nbase_url = 'http://127.0.0.1:1/v1'\nmodel = 'example'\n")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--json")
+	require.NoError(t, err)
+	var result struct{ Index string }
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, "kept", result.Index)
+}
+
 func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 	for _, choice := range []string{"saved", "environment", "server", "recorded", "postgres", "install"} {
 		t.Run(choice, func(t *testing.T) {
@@ -789,6 +947,7 @@ func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 			var setupReached error
 			if choice == "postgres" {
 				run.dsn = "postgres://localhost/example"
+				stubLocalEmbeddingsInstall(t)
 				oldEndpoint := localEmbeddingsEndpoint
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
 				setupReached = errors.New("setup reached")

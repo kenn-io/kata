@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, FolderBrowser, TextInput } from '@kenn-io/kit-ui'
+  import { Button, FolderBrowser, isComposingKey, TextInput } from '@kenn-io/kit-ui'
   import { untrack } from 'svelte'
   import Modal from './Modal.svelte'
   import type { UIFoldersResponseBody } from '../lib/api/generated'
@@ -23,12 +23,14 @@
   let showHidden = $state(false)
   let loading = $state(false)
   let linking = $state(false)
+  let linked = false
   let readError = $state<string>()
   let linkError = $state<string>()
   let loadGeneration = 0
   let linkGeneration = 0
   let pathEditGeneration = 0
   const projectName = $derived(name.trim())
+  const unsent = $derived(chosen || name !== '')
 
   $effect(() => {
     if (nameInput) nameInput.setAttribute('list', projectListID)
@@ -36,18 +38,34 @@
   $effect(() => {
     if (!open) return
     untrack(() => {
-      path = ''
-      name = ''
-      chosen = false
       linking = false
-      listing = undefined
-      void load()
+      linkError = undefined
+      if (linked) reset()
+      linked = false
+      if (!unsent) {
+        path = ''
+        listing = undefined
+      }
+      if (!listing || loading) void load(chosen ? path : undefined)
     })
     return () => {
       loadGeneration++
       linkGeneration++
     }
   })
+  // A closed dialog keeps what was entered until it's linked or discarded.
+  function reset(): void {
+    path = ''
+    name = ''
+    chosen = false
+  }
+  function close(): void {
+    if (!linking) onClose()
+  }
+  function discard(): void {
+    reset()
+    onClose()
+  }
   const unquote = (value: string) => value.match(/^\s*"([^"]+)"\s*$/)?.[1] ?? value
   async function load(nextPath?: string): Promise<void> {
     if (nextPath !== undefined) {
@@ -85,6 +103,7 @@
       const selectedPath = homeRelative ? (await onListFolders(path)).path : path
       if (generation !== linkGeneration) return
       await onLink(selectedPath, projectName || undefined)
+      linked = true
     } catch (err) {
       if (generation === linkGeneration)
         linkError =
@@ -95,14 +114,7 @@
   }
 </script>
 
-<Modal
-  {open}
-  title="Add repository"
-  width={560}
-  onClose={() => {
-    if (!linking) onClose()
-  }}
->
+<Modal {open} title="Add repository" width={560} onClose={close}>
   <div class="repo-picker">
     <fieldset class="repo-browser" disabled={linking} aria-busy={loading}>
       <FolderBrowser
@@ -137,7 +149,7 @@
         placeholder="Project name"
         disabled={linking}
         onkeydown={(event) => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !isComposingKey(event)) {
             event.preventDefault()
             void link()
           }
@@ -152,7 +164,10 @@
     {#if linkError}<p class="repo-error" role="alert">{linkError}</p>{/if}
   </div>
   {#snippet footer()}
-    <Button size="sm" label="Cancel" disabled={linking} onclick={() => onClose()} />
+    {#if unsent}
+      <Button size="sm" label="Discard" disabled={linking} onclick={discard} />
+    {/if}
+    <Button size="sm" label="Cancel" disabled={linking} onclick={close} />
     <Button
       size="sm"
       tone="info"

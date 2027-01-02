@@ -224,10 +224,11 @@ func (d *Store) ClearFederationSyncError(ctx context.Context, projectID int64) e
 	})
 }
 
-// RecordFederationQuarantine creates or returns the active quarantine for one
-// project/direction. A second failure while a quarantine is active preserves
-// the original poisoned batch so status and skip stay stable. Like the
-// sync-status writers, it no-ops (zero quarantine, nil error) when the
+// RecordFederationQuarantine creates or returns the active quarantine that
+// starts at one event. A direct spoke can hold several refused groups at once.
+// A relay delivers in order, so its first active quarantine in a direction
+// stands for everything after it, and a second failure returns that one. Like
+// the sync-status writers, it no-ops (zero quarantine, nil error) when the
 // project has no federation binding: an in-flight sync pass that loaded the
 // binding before a leave must not recreate quarantine state for a standalone
 // or archived project.
@@ -267,6 +268,10 @@ func (d *Store) recordFederationQuarantine(
 		if grant.ProjectID == nil || *grant.ProjectID != p.ProjectID || grant.RelayResetEpoch != p.RelayResetEpoch {
 			return db.FederationQuarantine{}, db.ErrNotFound
 		}
+		active, err := activeFederationQuarantine(ctx, tx, p.ProjectID, p.Direction)
+		if !errors.Is(err, db.ErrNotFound) {
+			return active, err
+		}
 	}
 
 	_, err = tx.ExecContext(ctx, `
@@ -275,13 +280,15 @@ func (d *Store) recordFederationQuarantine(
 		)
 		SELECT ?, ?, ?, ?, ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = ?)
-		ON CONFLICT(project_id, direction) WHERE skipped_at IS NULL DO NOTHING`,
+		ON CONFLICT(project_id, direction, first_event_id) WHERE skipped_at IS NULL DO NOTHING`,
 		p.ProjectID, string(p.Direction), p.FirstEventID, p.LastEventID, string(eventUIDs),
 		p.Error, p.CreatedAt.UTC().Format(sqliteTimeFormat), p.ProjectID)
 	if err != nil {
 		return db.FederationQuarantine{}, fmt.Errorf("record federation quarantine: %w", err)
 	}
-	quarantine, err := activeFederationQuarantine(ctx, tx, p.ProjectID, p.Direction)
+	quarantine, err := scanFederationQuarantine(tx.QueryRowContext(ctx,
+		federationQuarantineSelect+` WHERE project_id = ? AND direction = ? AND first_event_id = ? AND skipped_at IS NULL`,
+		p.ProjectID, string(p.Direction), p.FirstEventID))
 	if errors.Is(err, db.ErrNotFound) {
 		// The guarded insert no-opped: no binding row, so leave already tore
 		// this project down (or it was never federated). Surface the no-op,
@@ -300,7 +307,7 @@ func (d *Store) recordFederationQuarantine(
 	return quarantine, nil
 }
 
-// ActiveFederationQuarantine returns the unresolved quarantine for one
+// ActiveFederationQuarantine returns the oldest unresolved quarantine for one
 // project/direction.
 func (d *Store) ActiveFederationQuarantine(
 	ctx context.Context,
@@ -317,7 +324,7 @@ func activeFederationQuarantine(
 	direction db.FederationQuarantineDirection,
 ) (db.FederationQuarantine, error) {
 	return scanFederationQuarantine(q.QueryRowContext(ctx,
-		federationQuarantineSelect+` WHERE project_id = ? AND direction = ? AND skipped_at IS NULL`,
+		federationQuarantineSelect+` WHERE project_id = ? AND direction = ? AND skipped_at IS NULL ORDER BY id ASC LIMIT 1`,
 		projectID, string(direction)))
 }
 
@@ -351,9 +358,10 @@ func (d *Store) CountActiveFederationEnrollments(ctx context.Context, projectID 
 	return count, nil
 }
 
-// SkipFederationQuarantine marks a quarantine skipped and advances the matching
-// cursor. Push quarantine skip never deletes local events; it only records that
-// the operator intentionally moved the outbound cursor past them.
+// SkipFederationQuarantine marks a quarantine skipped and resolves exactly the
+// events it lists. Push quarantine skip never deletes local events; it only
+// records that the operator gave up sending them. The cursor then passes the
+// resolved prefix, so an earlier event that still waits is not passed over.
 func (d *Store) SkipFederationQuarantine(ctx context.Context, p db.SkipFederationQuarantineParams) (db.FederationQuarantine, error) {
 	return retryWrite1(ctx, d, func() (db.FederationQuarantine, error) {
 		return d.skipFederationQuarantine(ctx, p)
@@ -389,16 +397,10 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 	}
 	switch q.Direction {
 	case db.FederationQuarantineDirectionPush:
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE federation_bindings
-			   SET push_cursor_event_id = CASE
-			         WHEN push_cursor_event_id < ? THEN ?
-			         ELSE push_cursor_event_id
-			       END,
-			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE project_id = ?`,
-			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
+			return db.FederationQuarantine{}, fmt.Errorf("resolve skipped quarantine events: %w", err)
+		}
+		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, q.ProjectID, d.InstanceUID()); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)
 		}
 	default:
@@ -555,6 +557,12 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err := feddb.CheckRelayBindingUpdate(previous, b); err != nil {
 		return db.FederationBinding{}, err
 	}
+	joining := previous == nil && b.Role == db.FederationRoleSpoke
+	if joining {
+		if err := db.PreparePrivateIssuesForShare(ctx, tx, b.ProjectID, true, d.privateIssueWriter(ctx, tx)); err != nil {
+			return db.FederationBinding{}, err
+		}
+	}
 	if b.PushEnabled && b.Enabled && b.RelayConfig == nil {
 		var prior int64
 		if previous != nil {
@@ -602,6 +610,33 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err := reconcileFederationBindingTransitionLinks(ctx, tx, previous, binding); err != nil {
 		return db.FederationBinding{}, err
 	}
+	if joining {
+		returned, err := db.ReturnedPrivateIssues(ctx, tx, b.ProjectID)
+		if err != nil {
+			return db.FederationBinding{}, err
+		}
+		if len(returned) > 0 {
+			// The rebuild changes visible rows without an event of its own, so
+			// move every reader's cursor past the old state.
+			project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, b.ProjectID))
+			if err != nil {
+				return db.FederationBinding{}, err
+			}
+			reset, err := d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+				Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+			})
+			if err != nil {
+				return db.FederationBinding{}, err
+			}
+			if err := feddb.RecordFederationProjectUIReset(ctx, tx, project, reset.ID); err != nil {
+				return db.FederationBinding{}, err
+			}
+			if err := d.materializeFederatedProjectScopedTx(ctx, tx, b.ProjectID, federatedMaterializeOptions{issueScope: returned, reconcileLinks: true}); err != nil {
+				return db.FederationBinding{}, err
+			}
+		}
+	}
 	if !db.PreserveFederationLeaveFenceOnStop(previous, b) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=? || (SELECT uid FROM projects WHERE id=?)`, db.FederationLeaveFencePrefix, b.ProjectID); err != nil {
 			return db.FederationBinding{}, err
@@ -627,6 +662,16 @@ WHERE project_id=? AND active=1 LIMIT 1`, projectID).Scan(&bindingID)
 		return fmt.Errorf("check external root federation ownership: %w", err)
 	}
 	return db.ErrExternalRootFederationConflict
+}
+
+// LocallyMovedIssues lists issues that syncing leaves in another local project.
+func (d *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return db.ListLocallyMovedIssues(ctx, tx, projectID)
 }
 
 // LeaveFederationReplica detaches a spoke project: it deletes the binding,
@@ -899,7 +944,8 @@ func (d *Store) insertRemoteEventTx(
 			return false, err
 		}
 	}
-	if err := db.ReplaceRetainedClose(ctx, tx, ev); err != nil {
+	replacedRetainedClose, err := db.ReplaceRetainedClose(ctx, tx, ev)
+	if err != nil {
 		return false, err
 	}
 	var existingHash string
@@ -933,7 +979,12 @@ func (d *Store) insertRemoteEventTx(
 	}); err != nil {
 		return false, err
 	}
-	return true, nil
+	if (replacedRetainedClose || db.FederationHubPulled(ctx)) && ev.OriginInstanceUID == d.InstanceUID() && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{ev.EventUID}); err != nil {
+			return false, err
+		}
+	}
+	return !replacedRetainedClose, nil
 }
 
 func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int64, ev db.RemoteEvent) (bool, error) {
@@ -972,7 +1023,8 @@ func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int6
 	if err != nil {
 		return false, err
 	}
-	if !matches && !db.IsRetainedCloseEcho(existing, ev) {
+	retainedClose := db.IsRetainedCloseEcho(existing, ev)
+	if !matches && !retainedClose {
 		return true, fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, ev.EventUID)
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -983,6 +1035,11 @@ func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int6
 		 WHERE id = ?`,
 		string(payload), ev.ContentHash, ev.HLCPhysicalMS, id); err != nil {
 		return false, fmt.Errorf("canonicalize local federation echo %s: %w", ev.EventUID, err)
+	}
+	if retainedClose {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, []string{ev.EventUID}); err != nil {
+			return false, fmt.Errorf("acknowledge reconciled close %s: %w", ev.EventUID, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit local federation echo canonicalization: %w", err)
@@ -1059,6 +1116,9 @@ func (d *Store) enableProjectFederationTx(
 		return db.FederationBinding{}, err
 	}
 
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false, d.privateIssueWriter(ctx, tx)); err != nil {
+		return db.FederationBinding{}, err
+	}
 	enableEvent, err := d.insertFederationBaselineEventsTx(ctx, tx, project, actor)
 	if err != nil {
 		return db.FederationBinding{}, err
@@ -1206,13 +1266,27 @@ func (d *Store) insertFederationBaselineEventsTx(
 		return db.Event{}, err
 	}
 	var omitted feddb.RelayOmittedIssueClocks
+	var issueClocks map[string]db.EventHLCTimestamp
 	if feddb.RelayStateCapture(ctx) {
-		if omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID); err != nil {
+		omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID)
+	} else {
+		issueClocks, err = feddb.BaselineIssueClocks(ctx, tx, project.ID, d.instanceUID, issues)
+	}
+	if err != nil {
+		return db.Event{}, err
+	}
+	var (
+		baselineCloses        []db.AdoptionClose
+		effectiveCloseByIssue map[string]string
+	)
+	if !feddb.RelayStateCapture(ctx) {
+		baselineCloses, effectiveCloseByIssue, err = db.BaselineEffectiveCloses(ctx, tx, project.ID, issues, false)
+		if err != nil {
 			return db.Event{}, err
 		}
 	}
 	for _, issue := range issues {
-		issueClock := boundary
+		issueClock := issueClocks[issue.UID]
 		if feddb.RelayStateCapture(ctx) {
 			if issueClock, err = feddb.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
 				return db.Event{}, err
@@ -1221,6 +1295,13 @@ func (d *Store) insertFederationBaselineEventsTx(
 		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.Event{}, err
+		}
+		if !feddb.RelayStateCapture(ctx) && issue.Status == "closed" {
+			if closeUID := effectiveCloseByIssue[issue.UID]; closeUID != "" {
+				if payload, err = db.WithBaselineEffectiveClose(payload, closeUID); err != nil {
+					return db.Event{}, err
+				}
+			}
 		}
 		issueUID := issue.UID
 		if _, err := d.insertEventTx(ctx, tx, eventInsert{
@@ -1234,6 +1315,27 @@ func (d *Store) insertFederationBaselineEventsTx(
 			Payload:     payload,
 			HLC:         &issueClock,
 			CreatedAt:   baselineCreatedAt,
+		}); err != nil {
+			return db.Event{}, err
+		}
+	}
+	for _, closeEvent := range baselineCloses {
+		payload, err := closeEvent.HistoryPayload()
+		if err != nil {
+			return db.Event{}, err
+		}
+		if _, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID:   project.ID,
+			ProjectUID:  project.UID,
+			ProjectName: project.Name,
+			IssueID:     &closeEvent.IssueID,
+			IssueUID:    &closeEvent.IssueUID,
+			Type:        "issue.close_history",
+			Actor:       actor,
+			Payload:     payload,
+			HLC:         &boundary,
+			CreatedAt:   baselineCreatedAt,
+			SkipRelay:   true,
 		}); err != nil {
 			return db.Event{}, err
 		}
@@ -1995,11 +2097,19 @@ func federationIssuesForSnapshot(ctx context.Context, tx *sql.Tx, projectID int6
 }
 
 func (d *Store) federationIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue) (string, error) {
+	return d.federationIssueSnapshotPayloadWithLinks(ctx, tx, issue, false)
+}
+
+func (d *Store) federationAdoptionIssueSnapshotPayload(ctx context.Context, tx *sql.Tx, issue db.Issue) (string, error) {
+	return d.federationIssueSnapshotPayloadWithLinks(ctx, tx, issue, true)
+}
+
+func (d *Store) federationIssueSnapshotPayloadWithLinks(ctx context.Context, tx *sql.Tx, issue db.Issue, includeSameProjectIncoming bool) (string, error) {
 	labels, err := federationIssueLabels(ctx, tx, issue.ID)
 	if err != nil {
 		return "", err
 	}
-	links, err := federationIssueLinks(ctx, tx, issue.ID)
+	links, err := federationIssueLinks(ctx, tx, issue.ID, includeSameProjectIncoming)
 	if err != nil {
 		return "", err
 	}
@@ -2058,7 +2168,17 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 	return out, rows.Err()
 }
 
-func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
+func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64, includeSameProjectIncoming bool) ([]db.IssueDocumentLink, error) {
+	// For adoption and repeated-adoption comparison snapshots, include incoming
+	// same-project blocks and related links so a new or newer issue carries
+	// links pointing to it from an unchanged peer. Move snapshots keep incoming
+	// links cross-project-only so a stale link authored by another user is not
+	// embedded without historical proof on the moved issue.
+	incomingFilter := `peer.project_id <> (SELECT project_id FROM issues WHERE id = ?)`
+	if includeSameProjectIncoming {
+		incomingFilter = `(l.type IN ('blocks', 'related') OR ` + incomingFilter + `)`
+	}
+	//nolint:gosec // Only a fixed SQL predicate is selected; issueID stays bound.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.type, peer.short_id, peer.uid, 0 AS incoming, l.author, CAST(l.created_at AS TEXT)
 		  FROM links l
@@ -2071,7 +2191,7 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.from_issue_id
 		 WHERE l.to_issue_id = ?
-		   AND peer.project_id <> (SELECT project_id FROM issues WHERE id = ?)
+		   AND `+incomingFilter+`
 		 ORDER BY type ASC, uid ASC, incoming ASC`, issueID, issueID, issueID)
 	if err != nil {
 		return nil, fmt.Errorf("list federation snapshot links: %w", err)
@@ -3769,6 +3889,9 @@ func (d *Store) adoptProjectIntoFederation(
 	if err := rejectExternalRootFederationProject(ctx, tx, p.ProjectID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, p.ProjectID, false, d.privateIssueWriter(ctx, tx)); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
 	if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
@@ -3863,7 +3986,7 @@ func (d *Store) adoptProjectIntoFederation(
 	}
 	snapshotPayloads := make([]string, len(issues))
 	for i, issue := range issues {
-		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
+		payload, err := d.federationAdoptionIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
@@ -4139,6 +4262,9 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, uid s
 		return err
 	}
 	if err := crondb.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, uid); err != nil {
+		return err
+	}
+	if err := db.ReplacePrivateIssueHome(ctx, tx, oldUID, uid); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, uid)

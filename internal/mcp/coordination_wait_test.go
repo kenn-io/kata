@@ -520,12 +520,14 @@ func TestMCPCoordinationWaitStatusPollsPastStalledPeer(t *testing.T) {
 	for _, nonmatchFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("nonmatchFirst=%t", nonmatchFirst), func(t *testing.T) {
 			var aReads, bReads atomic.Int64
+			aFirst := make(chan struct{})
 			aSecond := make(chan struct{})
 			bSecond := make(chan struct{})
 			session := coordinationWaitSession(t, func(r *http.Request) map[string]any {
 				if strings.HasSuffix(r.URL.Path, "/abc1") {
 					issue := issueJSON(1, "spoke-project", "abc1")
 					if aReads.Add(1) == 1 {
+						close(aFirst)
 						if nonmatchFirst {
 							<-bSecond
 						}
@@ -539,7 +541,12 @@ func TestMCPCoordinationWaitStatusPollsPastStalledPeer(t *testing.T) {
 				issue := issueJSON(1, "spoke-project", "def1")
 				bRead := bReads.Add(1)
 				if bRead == 1 {
-					if !nonmatchFirst {
+					if nonmatchFirst {
+						// Start the matching read before returning the nonmatch.
+						// Otherwise both matching reads can start after it and
+						// legitimately complete a fresh status snapshot.
+						<-aFirst
+					} else {
 						<-aSecond
 					}
 					return issue

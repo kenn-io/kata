@@ -22,8 +22,12 @@ func TestProgressClaimOwnership(t *testing.T) {
 	got := tracker.Snapshot(1, successor)
 	require.NotNil(t, got)
 	require.Equal(t, "source", got.Phase)
+	tracker.Update(1, successor, "issues", 20, 50, successor)
+	alive := successor.Add(time.Minute)
+	tracker.Update(1, successor, "", 0, 0, alive)
+	require.Equal(t, &Progress{Phase: "issues", Completed: 20, Total: 50, StartedAt: successor, UpdatedAt: alive}, tracker.Snapshot(1, successor))
 	got.Completed = 999
-	require.Zero(t, tracker.Snapshot(1, successor).Completed)
+	require.Equal(t, 20, tracker.Snapshot(1, successor).Completed)
 	require.Nil(t, tracker.Snapshot(1, at))
 	tracker.Finish(1, successor)
 	require.Nil(t, tracker.Snapshot(1, successor))

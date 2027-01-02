@@ -400,17 +400,26 @@ func parseCreateMeta(meta []string) (map[string]any, error) {
 	}
 	out := make(map[string]any, len(meta))
 	for _, entry := range meta {
-		key, value, ok := strings.Cut(entry, "=")
-		if !ok || key == "" {
-			return nil, &cli.Error{
-				Message:  fmt.Sprintf("--meta %q must be key=value with a non-empty key", entry),
-				Kind:     cli.KindUsage,
-				ExitCode: cli.ExitUsage,
-			}
+		key, value, err := splitMetaFlag(entry)
+		if err != nil {
+			return nil, err
 		}
 		out[key] = value
 	}
 	return out, nil
+}
+
+// splitMetaFlag splits one --meta key=value entry at its first "=".
+func splitMetaFlag(entry string) (key, value string, err error) {
+	key, value, ok := strings.Cut(entry, "=")
+	if !ok || key == "" {
+		return "", "", &cli.Error{
+			Message:  fmt.Sprintf("--meta %q must be key=value with a non-empty key", entry),
+			Kind:     cli.KindUsage,
+			ExitCode: cli.ExitUsage,
+		}
+	}
+	return key, value, nil
 }
 
 func validateCreateLabels(labels []string) error {

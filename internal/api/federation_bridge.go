@@ -20,20 +20,39 @@ type ConnectFederationBridgeRequest struct {
 	}
 }
 
+// FederationMovedIssueOut names an issue that left the shared project for
+// another local project while the shared project was disconnected.
+type FederationMovedIssueOut struct {
+	UID         string `json:"uid"`
+	ShortID     string `json:"short_id"`
+	Title       string `json:"title"`
+	ProjectName string `json:"project_name" doc:"Local project that holds the issue now."`
+}
+
+// FederationMovedIssuesOut converts stored issues to their API form.
+func FederationMovedIssuesOut(issues []db.LocallyMovedIssue) []FederationMovedIssueOut {
+	out := make([]FederationMovedIssueOut, 0, len(issues))
+	for _, issue := range issues {
+		out = append(out, FederationMovedIssueOut{UID: issue.UID, ShortID: issue.ShortID, Title: issue.Title, ProjectName: issue.ProjectName})
+	}
+	return out
+}
+
 // FederationBridgeBody describes the selected project, account and connection without credentials.
 type FederationBridgeBody struct {
-	HubCatalog      string `json:"hub_catalog"`
-	HubURL          string `json:"hub_url"`
-	HubInstanceUID  string `json:"hub_instance_uid"`
-	HubProjectUID   string `json:"hub_project_uid"`
-	HubProjectID    int64  `json:"hub_project_id"`
-	ProjectName     string `json:"project_name"`
-	ProjectID       int64  `json:"project_id,omitempty"`
-	LocalAccount    string `json:"local_account"`
-	UpstreamAccount string `json:"upstream_account"`
-	Direction       string `json:"direction" enum:"bidirectional"`
-	Status          string `json:"status" enum:"ready,connected"`
-	HubLinksChecked bool   `json:"hub_links_checked" doc:"True when the hub confirmed the project has no cross-project issue links. False when the hub predates that check; connect can still fail if links exist."`
+	HubCatalog      string                    `json:"hub_catalog"`
+	HubURL          string                    `json:"hub_url"`
+	HubInstanceUID  string                    `json:"hub_instance_uid"`
+	HubProjectUID   string                    `json:"hub_project_uid"`
+	HubProjectID    int64                     `json:"hub_project_id"`
+	ProjectName     string                    `json:"project_name"`
+	ProjectID       int64                     `json:"project_id,omitempty"`
+	LocalAccount    string                    `json:"local_account"`
+	UpstreamAccount string                    `json:"upstream_account"`
+	Direction       string                    `json:"direction" enum:"bidirectional"`
+	Status          string                    `json:"status" enum:"ready,connected"`
+	HubLinksChecked bool                      `json:"hub_links_checked" doc:"True when the hub confirmed the project has no cross-project issue links. False when the hub predates that check; connect can still fail if links exist."`
+	MovedIssues     []FederationMovedIssueOut `json:"moved_issues,omitempty" doc:"Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub."`
 }
 
 // ConnectFederationBridgeResponse returns the selected bridge preflight or enrollment result.

@@ -32,6 +32,26 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // with the version that the migration under test will read.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 77 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`
+			CREATE OR REPLACE FUNCTION %[1]s.kata_search_vector(value text) RETURNS tsvector
+			LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path = %[1]s AS $$
+			BEGIN
+			  RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
+			EXCEPTION WHEN program_limit_exceeded THEN
+			  RETURN to_tsvector('kata_simple_unaccent', value);
+			END $$;
+		`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 76 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_events_issue_status`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 75 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.uniq_federation_quarantine_active; CREATE UNIQUE INDEX uniq_federation_quarantine_active ON %[1]s.federation_quarantine(project_id, direction) WHERE skipped_at IS NULL`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 74 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`
 			ALTER TABLE IF EXISTS %[1]s.issues_search DROP COLUMN IF EXISTS title_fold, DROP COLUMN IF EXISTS body_fold;

@@ -55,8 +55,9 @@ func registerHealthHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if diagnostics {
 			out.Body.DBPath = cfg.DB.Path()
 		}
-		if diagnostics && cfg.ReconcilerHealth != nil {
-			h := cfg.ReconcilerHealth()
+		state := cfg.Search()
+		if diagnostics && state.ReconcilerHealth != nil {
+			h := state.ReconcilerHealth()
 			out.Body.Embeddings = &api.EmbeddingsHealth{
 				Configured:      h.Configured,
 				ErrorPresent:    h.LastError != "",
@@ -70,8 +71,8 @@ func registerHealthHandlers(humaAPI huma.API, cfg httpd.Config) {
 				StartedAt:       h.StartedAt,
 				LastProgressAt:  h.LastProgressAt,
 			}
-			if cfg.Embedder != nil {
-				c := cfg.Embedder.CredentialHealth()
+			if state.Embedder != nil {
+				c := state.Embedder.CredentialHealth()
 				out.Body.Embeddings.Credential = c.Credential
 				out.Body.Embeddings.CredentialSource = c.CredentialSource
 				out.Body.Embeddings.CredentialReason = c.CredentialReason
@@ -140,14 +141,17 @@ func docbankHealth(client *docbank.Client) (*api.DocbankConfigHealth, *api.Docba
 	state := "unconfigured"
 	var checked bool
 	var err error
+	var localHome string
 	if client != nil {
 		checked, err = client.CheckKey()
 		state = "local"
 		if checked {
 			state = "remote"
+		} else if home, ok := client.LocalHome(); ok {
+			localHome = home
 		}
 	}
-	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state}
+	cfg := &api.DocbankConfigHealth{Configured: state != "unconfigured", State: state, LocalHome: localHome}
 	if !checked {
 		return cfg, nil
 	}

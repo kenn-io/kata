@@ -1,7 +1,7 @@
 ---
 title: Notion sync
 description: Mirror a Notion task data source into Kata with workflow groups, optional two-way status, and bounded polling.
-last_edited: 2026-12-23
+last_edited: 2026-12-30
 ---
 
 # Notion sync
@@ -29,7 +29,13 @@ updates the same Kata issue UID, with the existing source formatting and
 source-newer rules. The first newer Notion version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
-The shared database must grant the daemon connection read-content and insert-content capabilities. Two-way status still requires update-content. Publishing uses the configured title property and synchronous Markdown content. The live workflow must supply a known open status. Re-enable a one-way binding with `--todo-group` to set its initial open target without changing status direction. Legacy bindings without a live workflow-group mapping cannot publish.
+The shared database must grant the daemon connection read-content and
+insert-content capabilities, and two-way status still requires update-content.
+Publishing uses the configured title property and synchronous Markdown content,
+and the live workflow must supply a known open status. To set a one-way
+binding's initial open target without changing status direction, re-enable it
+with `--todo-group`. Legacy bindings without a live workflow-group mapping
+cannot publish.
 
 If the result is uncertain, inspect the pending attempt in `status` and inspect
 Notion before acting. To attach a confirmed object without creating another,
@@ -207,8 +213,8 @@ when the source timestamp has not changed, while keeping your local title edits
 intact. Kata adds or removes its source-managed presentation tag without losing
 local labels, and a pre-existing local `notion` label stays local.
 
-Each imported issue body contains the complete page Markdown followed by an
-attribution link. A selected completed option or a live Complete-group member
+Each imported issue body contains the complete page Markdown, with an empty line
+between blocks, followed by an attribution link. A selected completed option or a live Complete-group member
 maps to `closed` with reason `done`, while all other statuses (including a null
 status) map to `open`. Kata does not infer native in-progress states.
 
@@ -218,7 +224,7 @@ user is listed. The page creator becomes the author in the same stable ID
 format, or `notion-unknown` when absent. Kata does not automatically map these
 external identities to local users.
 
-Kata compares the title, body, owner, and one-way status with the last values it saw in Notion. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Notion edit or close. If both sides change the same field, Notion wins, except that a reopen in Kata made after Notion closed the issue keeps the issue open. In one-way mode, editing a completed page in Notion after you reopen its issue in Kata leaves the issue open.
+Kata compares the title, body, owner, and one-way status with the last values it saw in Notion. A field you changed only in Kata keeps your value. Notion signs the address of an uploaded image or file again on each read, so a new signature alone doesn't count as an edit. A local comment or label doesn't block a Notion edit or close. If both sides change the same field, Notion wins, except that a reopen in Kata made after Notion closed the issue keeps the issue open. In one-way mode, editing a completed page in Notion after you reopen its issue in Kata leaves the issue open.
 
 After upgrading to schema 67, one sync that finds an issue unchanged saves Notion's current values, so the next Notion update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them. Ordinary syncs read only recently edited pages, so an older page's next edit is usually the first version Kata sees.
 
@@ -296,12 +302,18 @@ batches are outside v1.
 
 Page bodies come directly from Notion's
 [Markdown endpoint](https://developers.notion.com/reference/retrieve-page-markdown).
-Sync keeps the returned Markdown and appends source attribution instead of
-fetching or converting block JSON. Notion's
+Sync adds an empty line between top-level blocks, because Notion separates them
+with a single newline and Markdown readers would join a paragraph to the quote or
+list item above it. A page imported by an older version gets the empty lines when
+its text next changes in Notion. Blocks nested inside callouts, toggles, or columns
+stay as Notion returned them. Sync then appends source attribution and doesn't
+fetch or convert block JSON. Notion's
 [enhanced Markdown](https://developers.notion.com/guides/data-apis/enhanced-markdown)
 can include tags for callouts, toggles, columns, and mentions, and those tags
 stay in the imported body. Unsupported content can appear as visible
-placeholders, and media URLs supplied by Notion can expire.
+placeholders. Addresses of files uploaded to Notion expire within an hour, and
+Kata only replaces them when the page's text changes. Open the page in Notion to
+see an older file.
 
 Separate hard read limits guard each run: 10,000 unique pages, 1,000 query
 response pages, 100 response pages or 10,000 values per property, 8 MiB per

@@ -380,6 +380,10 @@ func purgeCascade(
 	if err != nil {
 		return 0, fmt.Errorf("collect affected federation streams: %w", err)
 	}
+	unlinkedProjects, err := db.PurgeUnlinkedProjects(ctx, c, issue.ProjectID, issue.ID)
+	if err != nil {
+		return 0, fmt.Errorf("collect unlinked projects: %w", err)
+	}
 
 	// Step 4: cascade-delete dependents. Order is bounded by foreign keys —
 	// events (which can reference issues via issue_id/related_issue_id) and
@@ -439,6 +443,9 @@ func purgeCascade(
 		`DELETE FROM issue_claims WHERE issue_id = ?`, issue.ID); err != nil {
 		return 0, fmt.Errorf("delete issue claims: %w", err)
 	}
+	if err := db.DeletePrivateIssueMark(ctx, c, issue.UID); err != nil {
+		return 0, err
+	}
 	if issue.RecurrenceID != nil {
 		if _, err := c.ExecContext(ctx, `UPDATE recurrences
 			   SET last_materialized_uid = (
@@ -464,6 +471,9 @@ func purgeCascade(
 
 	if err := db.RecordProjectStreamResets(ctx, c, affectedProjects, reservedCursor.Int64); err != nil {
 		return 0, fmt.Errorf("invalidate former federation streams: %w", err)
+	}
+	if err := db.RecordProjectUnlinkResets(ctx, c, unlinkedProjects, reservedCursor.Int64); err != nil {
+		return 0, fmt.Errorf("invalidate unlinked projects: %w", err)
 	}
 
 	purgeUID, err := katauid.New()

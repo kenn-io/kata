@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -27,10 +28,28 @@ import (
 
 const docbankService = "docbank"
 
+// absoluteDocbankHome resolves relative paths against the working directory.
+// On Windows, filepath.Abs handles rooted and drive-relative paths (\vault,
+// C:vault) and matches Windows' lexical cleaning before junctions. On Unix, it
+// preserves .. segments so symlinks are resolved before parent traversal.
+func absoluteDocbankHome(h string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(h)
+	}
+	if filepath.IsAbs(h) {
+		return h, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return wd + string(filepath.Separator) + h, nil
+}
+
 // LocalHome returns Docbank's home: DOCBANK_HOME when set, else ~/.docbank.
 func LocalHome() (string, error) {
 	if h := os.Getenv("DOCBANK_HOME"); h != "" {
-		abs, err := filepath.Abs(h)
+		abs, err := absoluteDocbankHome(h)
 		if err != nil {
 			return "", fmt.Errorf("resolve DOCBANK_HOME: %w", err)
 		}
@@ -44,16 +63,31 @@ func LocalHome() (string, error) {
 }
 
 // Local finds the Docbank running on this machine through its runtime record.
-// The home is always LocalHome.
+// When Home is set, it always uses that vault and ignores DOCBANK_HOME;
+// otherwise it resolves LocalHome on each call.
 type Local struct {
+	// Home pins the local Docbank directory instead of reading DOCBANK_HOME.
+	Home string
 	// Start launches Docbank in home; nil runs `docbank daemon start`.
 	Start func(ctx context.Context, home string) error
 }
 
+// ResolveHome returns the pinned Home when set, else LocalHome.
+func (l Local) ResolveHome() (string, error) {
+	if l.Home != "" {
+		abs, err := absoluteDocbankHome(l.Home)
+		if err != nil {
+			return "", fmt.Errorf("resolve docbank home: %w", err)
+		}
+		return abs, nil
+	}
+	return LocalHome()
+}
+
 // Found reports whether this machine has a Docbank: one is running, or the
 // docbank command is on PATH. It starts nothing.
-func (Local) Found(ctx context.Context) bool {
-	if home, err := LocalHome(); err == nil {
+func (l Local) Found(ctx context.Context) bool {
+	if home, err := l.ResolveHome(); err == nil {
 		if _, running, err := discoverDocbank(ctx, home); err == nil && running {
 			return true
 		}
@@ -79,7 +113,7 @@ func (l Local) Ready(ctx context.Context) error {
 // locate finds the running Docbank, starting it when none is running, and
 // returns its endpoint and the API key its runtime record names.
 func (l Local) locate(ctx context.Context) (kitdaemon.Endpoint, string, error) {
-	home, err := LocalHome()
+	home, err := l.ResolveHome()
 	if err != nil {
 		return kitdaemon.Endpoint{}, "", err
 	}
@@ -237,7 +271,7 @@ func startDocbank(ctx context.Context, home string) error {
 // a new port and key is picked up by the next call.
 func NewLocalClient(l Local) *Client {
 	slot := make(chan struct{}, 1)
-	return &Client{target: func(ctx context.Context) (string, string, *http.Client, error) {
+	return &Client{localHome: l.ResolveHome, target: func(ctx context.Context) (string, string, *http.Client, error) {
 		select {
 		case slot <- struct{}{}:
 			defer func() { <-slot }()

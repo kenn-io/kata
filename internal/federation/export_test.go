@@ -10,6 +10,14 @@ func SetRelaySyncTurnBudgetForTest(batches, batchLimit int) func() {
 	return func() { relaySyncTurnBatches, relaySyncBatchLimit = previousBatches, previousLimit }
 }
 
+// SetRelayPushBatchBodyBytesForTest overrides the relay push request byte
+// budget for the duration of a test and returns a restore function.
+func SetRelayPushBatchBodyBytesForTest(limit int) func() {
+	previous := relayPushBatchBodyBytes
+	relayPushBatchBodyBytes = limit
+	return func() { relayPushBatchBodyBytes = previous }
+}
+
 // SetEmbeddingProducerClockForTest replaces the clock that bounds how long a
 // pending artifact offer defers local fill.
 func SetEmbeddingProducerClockForTest(now func() time.Time) func() {

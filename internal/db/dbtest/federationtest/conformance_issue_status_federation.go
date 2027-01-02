@@ -148,5 +148,20 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 			}
 		})
 	}
+
+	// A legacy import issue.updated carrying closed_reason/closed_at without
+	// status replaying after an earlier offline reopen must drop the stale
+	// close fields instead of failing the database CHECK constraint.
+	legacyUpdate := dbtest.NewRemoteEvent(t, fixture.Project, &fixture.Issue.UID, "issue.updated", "worker", spoke,
+		base+120, jsontext.Value(`{"closed_reason":"done","closed_at":"2026-09-29T12:05:00Z"}`))
+	ingest(legacyUpdate)
+	earlierReopen := dbtest.NewRemoteEvent(t, fixture.Project, &fixture.Issue.UID, "issue.reopened", "worker", spoke,
+		base+110, jsontext.Value(`{"reopened_at":"2026-09-29T12:04:00Z"}`))
+	ingest(earlierReopen)
+	gotIssue, err := store.IssueByUID(ctx, fixture.Issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "open", gotIssue.Status)
+	require.Nil(t, gotIssue.ClosedReason)
+	require.Nil(t, gotIssue.ClosedAt)
 	return nil
 }

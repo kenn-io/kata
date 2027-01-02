@@ -1,0 +1,1 @@
+Index only the beginning of a text that is too long for PostgreSQL search.

@@ -187,11 +187,10 @@ func federationEnrollCmd() *cobra.Command {
 				}
 			}
 			hubBaseURL := strings.TrimRight(hubURL, "/")
-			hubClient, effectiveAllowInsecure, err := federationEnrollHTTPClientPolicy(ctx, hubBaseURL, allowInsecure, hubTokenEnv)
+			hubClient, policy, err := federationEnrollHTTPClientPolicy(ctx, hubBaseURL, allowInsecure, hubTokenEnv)
 			if err != nil {
 				return federationEnrollHTTPClientError(err)
 			}
-			allowInsecure = effectiveAllowInsecure
 			hub := cli.HubAPI(ctx, hubBaseURL, hubClient)
 			requestActor := strings.TrimSpace(actor)
 			if requestActor == "" {
@@ -237,6 +236,7 @@ func federationEnrollCmd() *cobra.Command {
 			}
 			bundle := federationJoinBundle{
 				HubURL:                 hubBaseURL,
+				Certificate:            policy.CertificatePEM(),
 				HubProjectID:           metadata.ProjectID,
 				HubProjectUID:          metadata.ProjectUID,
 				ProjectName:            metadata.ProjectName,
@@ -247,7 +247,7 @@ func federationEnrollCmd() *cobra.Command {
 				DisplayCapabilities:    externalCaps,
 				Actor:                  enrollment.Actor,
 				PushEnabled:            pushCapable,
-				AllowInsecure:          allowInsecure,
+				AllowInsecure:          policy.AllowInsecurePlaintext,
 			}
 			bundle.AdoptExisting = adoptExisting
 			return printFederationEnrollment(cmd, project.Name, spokeInstance, enrollment, bundle)
@@ -270,12 +270,13 @@ func federationEnrollHTTPClient(ctx context.Context, hubBaseURL string, allowIns
 	return client, err
 }
 
-func federationEnrollHTTPClientPolicy(ctx context.Context, hubBaseURL string, allowInsecure bool, hubTokenEnv string) (*http.Client, bool, error) {
+func federationEnrollHTTPClientPolicy(ctx context.Context, hubBaseURL string, allowInsecure bool, hubTokenEnv string) (*http.Client, config.BearerPolicy, error) {
+	var policy config.BearerPolicy
 	// Hub credentials come only from hub-specific catalog entries whose origin
 	// matches this target. The local daemon's global token never authorizes a hub.
 	cat, err := config.ReadDaemonCatalogAndAuthPolicy()
 	if err != nil {
-		return nil, false, err
+		return nil, policy, err
 	}
 	in := hubAuthInputs{hubURL: hubBaseURL, hubTokenEnv: hubTokenEnv, allowInsecure: allowInsecure}
 	if selected := catalogByName(cat, cli.Flags.Daemon); selected != nil {
@@ -288,21 +289,21 @@ func federationEnrollHTTPClientPolicy(ctx context.Context, hubBaseURL string, al
 	}
 	auth, err := resolveHubAdminAuth(cat, in)
 	if err != nil {
-		return nil, false, err
+		return nil, policy, err
 	}
-	allowInsecure = auth.allowInsecure
 	httpClient, err := hubAdminClient(ctx, auth)
 	if err != nil {
-		return nil, false, err
+		return nil, policy, err
 	}
 	if err := clientpkg.ConfigureOriginPinnedRedirects(httpClient, hubBaseURL); err != nil {
-		return nil, false, err
+		return nil, policy, err
 	}
-	effective, err := httpurl.EffectiveHTTPAllowInsecure(hubBaseURL, allowInsecure)
+	policy.AllowInsecurePlaintext, err = httpurl.EffectiveHTTPAllowInsecure(hubBaseURL, auth.allowInsecure)
 	if err != nil {
-		return nil, false, err
+		return nil, policy, err
 	}
-	return httpClient, effective, nil
+	policy.CatalogTransport = auth.transport.Anonymous()
+	return httpClient, policy, nil
 }
 
 func federationEnrollHTTPClientError(err error) error {
@@ -442,6 +443,7 @@ func federationSpokeTargetAuth(ctx context.Context, resolved clientpkg.ResolvedD
 		if err != nil || !same {
 			return auth, err
 		}
+		auth.Transport = entry.Transport
 		auth.Token, err = selectedCatalogToken(entry)
 		return auth, err
 	}
@@ -514,6 +516,7 @@ func federationSpokeHTTPClientForTarget(ctx context.Context, spokeURL string) (*
 		clientpkg.TargetAuth{
 			Token:               token,
 			AllowInsecure:       entry.AllowInsecure,
+			Transport:           entry.Transport,
 			TrustPrivateNetwork: config.ResolvedBearerTrustPrivateNetwork(),
 		}, opts)
 }
@@ -569,6 +572,7 @@ func federationImplicitSpokeTargetAuth(ctx context.Context, spokeURL string) (cl
 		return targetAuth, nil
 	}
 	targetAuth.AllowInsecure = entry.AllowInsecure
+	targetAuth.Transport = entry.Transport
 	token, err := selectedCatalogToken(entry)
 	if err != nil {
 		return clientpkg.TargetAuth{}, err
@@ -776,6 +780,7 @@ func federationRevokeCmd() *cobra.Command {
 
 func federationJoinCmd() *cobra.Command {
 	var bundle federationJoinBundle
+	var certificatePEM []byte
 	var signingID, signingFile, signingEnv string
 	cmd := &cobra.Command{
 		Use:   "join",
@@ -817,6 +822,14 @@ func federationJoinCmd() *cobra.Command {
 				return err
 			}
 			bundle.Signing = source
+			var certificate *string
+			if cmd.Flags().Changed("hub-certificate-base64") {
+				bundle.Certificate = string(certificatePEM)
+				if _, err := config.CertificateTransport(bundle.HubURL, bundle.Certificate); err != nil {
+					return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+				}
+				certificate = &bundle.Certificate
+			}
 			ctx := cmd.Context()
 			if err := hydrateFederationJoinMetadata(ctx, &bundle); err != nil {
 				return err
@@ -848,7 +861,14 @@ func federationJoinCmd() *cobra.Command {
 				signingKeyFile = &bundle.Signing.KeyFile
 				signingKeyEnv = &bundle.Signing.KeyEnv
 			}
-			callResp, callErr := apiClient.CreateFederationReplicaWithResponse(a.Ctx, &generated.CreateFederationReplicaRequestOptions{Body: &generated.CreateFederationReplicaBody{HubURL: strings.TrimRight(bundle.HubURL, "/"), HubProjectID: bundle.HubProjectID, HubProjectUID: bundle.HubProjectUID, ProjectName: bundle.ProjectName, ReplayHorizonEventID: bundle.ReplayHorizonEventID, BaselineThroughEventID: &bundle.BaselineThroughEventID, Token: &bundle.Token, Capabilities: &internalCaps, Actor: new(strings.TrimSpace(bundle.Actor)), AllowInsecure: &bundle.AllowInsecure, PushEnabled: &bundle.PushEnabled, AdoptExisting: &bundle.AdoptExisting, SigningKeyID: signingKeyID, SigningKeyFile: signingKeyFile, SigningKeyEnv: signingKeyEnv}})
+			callResp, callErr := apiClient.CreateFederationReplicaWithResponse(a.Ctx, &generated.CreateFederationReplicaRequestOptions{Body: &generated.CreateFederationReplicaBody{
+				HubURL: strings.TrimRight(bundle.HubURL, "/"), Certificate: certificate,
+				HubProjectID: bundle.HubProjectID, HubProjectUID: bundle.HubProjectUID, ProjectName: bundle.ProjectName,
+				ReplayHorizonEventID: bundle.ReplayHorizonEventID, BaselineThroughEventID: &bundle.BaselineThroughEventID,
+				Token: &bundle.Token, Capabilities: &internalCaps, Actor: new(strings.TrimSpace(bundle.Actor)),
+				AllowInsecure: &bundle.AllowInsecure, PushEnabled: &bundle.PushEnabled, AdoptExisting: &bundle.AdoptExisting,
+				SigningKeyID: signingKeyID, SigningKeyFile: signingKeyFile, SigningKeyEnv: signingKeyEnv,
+			}})
 			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
@@ -869,6 +889,7 @@ func federationJoinCmd() *cobra.Command {
 	cmd.Flags().StringVar(&signingFile, "signing-key-file", "", "owner-only signing secret file on the spoke (absolute, relative, or ~/ path)")
 	cmd.Flags().StringVar(&signingEnv, "signing-key-env", "", "signing secret environment variable on the spoke")
 	cmd.Flags().StringVar(&bundle.HubURL, "hub-url", "", "hub URL")
+	cmd.Flags().BytesBase64Var(&certificatePEM, "hub-certificate-base64", nil, "base64-encoded PEM certificate bundle for this HTTPS hub")
 	cmd.Flags().Int64Var(&bundle.HubProjectID, "hub-project-id", 0, "hub project ID")
 	cmd.Flags().StringVar(&bundle.HubProjectUID, "hub-project-uid", "", "hub project UID")
 	cmd.Flags().Int64Var(&bundle.ReplayHorizonEventID, "replay-horizon", 0, "hub replay horizon event ID")
@@ -1513,6 +1534,7 @@ func filterFederationStatusProject(body []byte, name string, filterByName bool) 
 
 type federationJoinBundle struct {
 	HubURL                 string                `json:"hub_url"`
+	Certificate            string                `json:"certificate,omitempty"`
 	HubProjectID           int64                 `json:"hub_project_id"`
 	HubProjectUID          string                `json:"hub_project_uid"`
 	ProjectName            string                `json:"project_name"`
@@ -1531,7 +1553,7 @@ type federationJoinBundle struct {
 
 var fetchFederationJoinMetadata = func(ctx context.Context, bundle federationJoinBundle) (api.ProjectFederationBody, error) {
 	client, err := hubclient.NewClient(ctx, bundle.HubURL, bundle.Token,
-		clientpkg.Opts{Timeout: cli.EnvHTTPTimeout(cli.BusyRetryBudget), AllowInsecure: bundle.AllowInsecure, FederationSigning: bundle.Signing})
+		clientpkg.Opts{Timeout: cli.EnvHTTPTimeout(cli.BusyRetryBudget), AllowInsecure: bundle.AllowInsecure, FederationSigning: bundle.Signing, FederationCertificate: bundle.Certificate})
 	if err != nil {
 		return api.ProjectFederationBody{}, err
 	}
@@ -1708,12 +1730,20 @@ func printFederationEnrollment(
 	bundle federationJoinBundle,
 ) error {
 	if enrollment.Join != nil && enrollment.Join.JoinCommand != "" {
+		// A signing hub can advertise a different external origin. The
+		// operator's pin only applies to the origin selected for enrollment.
+		origin, err := httpurl.CanonicalHTTPOrigin(bundle.HubURL)
+		joinOrigin, joinErr := httpurl.CanonicalHTTPOrigin(enrollment.Join.HubURL)
+		if err != nil || joinErr != nil || origin != joinOrigin {
+			bundle.Certificate = ""
+		}
 		bundle.HubURL = enrollment.Join.HubURL
 		bundle.AllowInsecure = enrollment.Join.AllowInsecure
 		bundle.JoinCommand = joinCommandWithInvokedBinary(enrollment.Join.JoinCommand)
 	} else {
 		bundle.JoinCommand = federationJoinCommand(bundle)
 	}
+	bundle.JoinCommand = joincommand.WithCertificate(bundle.JoinCommand, bundle.Certificate)
 	enrollment.Join = nil // The CLI exposes its own join bundle with the invoked binary name.
 	if cli.CurrentOutputMode() == cli.OutputJSON {
 		return cli.EmitJSON(cmd.OutOrStdout(), struct {
@@ -1869,6 +1899,7 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 			cli.AgentRowField("push_enabled", strconv.FormatBool(body.Binding.PushEnabled)),
 			cli.AgentRowField("adopted", strconv.FormatBool(body.Adopted)),
 			cli.AgentRowField("adoption_snapshots", strconv.FormatInt(body.AdoptionSnapshotCount, 10)),
+			agentMovedIssues(body.MovedIssues),
 		)
 	}
 	if cli.Flags.Quiet {
@@ -1878,11 +1909,16 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
 			"adopted existing project %s into federation\nqueued %d issue snapshots for hub push; closing records were kept; other local history from before the join was removed\nfuture edits remain local-first; acquire leases only for exclusive coordination\n",
 			textsafe.Line(body.Project.Name), body.AdoptionSnapshotCount)
+		if err != nil {
+			return err
+		}
+		return printMovedIssues(cmd, body.MovedIssues)
+	}
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "joined federation project %s (push-enabled: %t)\n",
+		textsafe.Line(body.Project.Name), body.Binding.PushEnabled); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "joined federation project %s (push-enabled: %t)\n",
-		textsafe.Line(body.Project.Name), body.Binding.PushEnabled)
-	return err
+	return printMovedIssues(cmd, body.MovedIssues)
 }
 
 func normalizeFederationCapabilities(raw string) (internalCaps, displayCaps string, err error) {
@@ -2252,9 +2288,8 @@ func federationQuarantineRetryCmd() *cobra.Command {
 }
 
 // runFederationQuarantineAction applies one of the two operator decisions for
-// an active push quarantine. Skip advances past the rejected batch; retry
-// releases the batch without advancing the cursor so the events can be sent
-// again on the next sync.
+// an active push quarantine. Skip gives up exactly the listed events; retry
+// releases them so they are sent again on the next sync.
 func runFederationQuarantineAction(ctx context.Context, cmd *cobra.Command, id int64, action, confirm, reason string) error {
 	a, err := cli.DialDaemon(ctx)
 	if err != nil {
@@ -2366,6 +2401,12 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("reset blocker: %s", formatFederationResetBlocker(status.ResetBlocker)),
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
+		}
+		if status.HubURL != "" {
+			lines = append(lines, "hub: "+textsafe.Line(status.HubURL))
+		}
+		if status.HubCatalog != "" {
+			lines = append(lines, "hub catalog: "+textsafe.Line(status.HubCatalog))
 		}
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
@@ -2620,6 +2661,8 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			cli.AgentOptionalRowField("relay_checkpoint_error", &checkpointError),
 			cli.AgentRowField("unresolved_violations", strconv.FormatInt(status.UnresolvedViolationCount, 10)),
 			cli.AgentRowField("recent_violations", strconv.FormatInt(status.RecentViolationCount, 10)),
+			cli.AgentOptionalRowField("hub_url", &status.HubURL),
+			cli.AgentOptionalRowField("hub_catalog", &status.HubCatalog),
 		); err != nil {
 			return err
 		}

@@ -48,19 +48,24 @@ func RepeatedSnapshotSQLLookups(ctx context.Context, tx federationHistoryQuery, 
 			continue
 		}
 		batch[issueUID] = struct{}{}
-		// Only a fresh snapshot establishes its parent links by being stored.
-		// A repeated snapshot's parent is a request, which
-		// RepeatedSnapshotDeltas accepts or refuses and then reserves.
+		// Only a fresh snapshot establishes its links by being stored.
+		// Reserving them keeps a winning repeated snapshot for the peer from
+		// emitting a redundant issue.linked event without the original date,
+		// and prevents conflicting parent assignments in the same push.
 		fresh, checked := false, false
 		for _, link := range doc.Links {
-			key := db.SnapshotLinkKey(issueUID, link)
-			if key.Type != "parent" || link.ToIssueUID == "" {
+			if link.ToIssueUID == "" {
 				continue
 			}
 			if !checked {
 				fresh, checked = !held(issueUID), true
 			}
-			if fresh {
+			if !fresh {
+				continue
+			}
+			key := db.SnapshotLinkKey(issueUID, link)
+			lookups.SetLink(key)
+			if key.Type == "parent" {
 				lookups.SetParent(key.FromUID, key.ToUID)
 			}
 		}

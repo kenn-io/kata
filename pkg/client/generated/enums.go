@@ -373,17 +373,18 @@ func (d DocbankConfigHealthState) Validate() error {
 type DoctorAgentsViewState string
 
 const (
-	DoctorAgentsViewStateNotAgentsView DoctorAgentsViewState = "not_agentsview"
-	DoctorAgentsViewStateOK            DoctorAgentsViewState = "ok"
-	DoctorAgentsViewStateOff           DoctorAgentsViewState = "off"
-	DoctorAgentsViewStateUnauthorized  DoctorAgentsViewState = "unauthorized"
-	DoctorAgentsViewStateUnreachable   DoctorAgentsViewState = "unreachable"
+	DoctorAgentsViewStateNotAgentsView      DoctorAgentsViewState = "not_agentsview"
+	DoctorAgentsViewStateOK                 DoctorAgentsViewState = "ok"
+	DoctorAgentsViewStateOff                DoctorAgentsViewState = "off"
+	DoctorAgentsViewStateUnauthorized       DoctorAgentsViewState = "unauthorized"
+	DoctorAgentsViewStateUnreachable        DoctorAgentsViewState = "unreachable"
+	DoctorAgentsViewStateUnsupportedVersion DoctorAgentsViewState = "unsupported_version"
 )
 
 // Validate checks if the DoctorAgentsViewState value is valid
 func (d DoctorAgentsViewState) Validate() error {
 	switch d {
-	case DoctorAgentsViewStateNotAgentsView, DoctorAgentsViewStateOK, DoctorAgentsViewStateOff, DoctorAgentsViewStateUnauthorized, DoctorAgentsViewStateUnreachable:
+	case DoctorAgentsViewStateNotAgentsView, DoctorAgentsViewStateOK, DoctorAgentsViewStateOff, DoctorAgentsViewStateUnauthorized, DoctorAgentsViewStateUnreachable, DoctorAgentsViewStateUnsupportedVersion:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DoctorAgentsViewState value, got: %v", d))
@@ -1505,6 +1506,39 @@ func (r ReadyIssuesGlobalQuerySort) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ReadyIssuesGlobalQuerySort value, got: %v", r))
+	}
+}
+
+type SearchAllIssuesQueryMode string
+
+const (
+	SearchAllIssuesQueryModeLexical SearchAllIssuesQueryMode = "lexical"
+)
+
+// Validate checks if the SearchAllIssuesQueryMode value is valid
+func (s SearchAllIssuesQueryMode) Validate() error {
+	switch s {
+	case SearchAllIssuesQueryModeLexical:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SearchAllIssuesQueryMode value, got: %v", s))
+	}
+}
+
+type SearchAllIssuesQueryStatus string
+
+const (
+	SearchAllIssuesQueryStatusClosed SearchAllIssuesQueryStatus = "closed"
+	SearchAllIssuesQueryStatusOpen   SearchAllIssuesQueryStatus = "open"
+)
+
+// Validate checks if the SearchAllIssuesQueryStatus value is valid
+func (s SearchAllIssuesQueryStatus) Validate() error {
+	switch s {
+	case SearchAllIssuesQueryStatusClosed, SearchAllIssuesQueryStatusOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SearchAllIssuesQueryStatus value, got: %v", s))
 	}
 }
 

@@ -74,6 +74,10 @@ func (s *Store) PurgeIssue(ctx context.Context, issueID int64, actor string, rea
 		if err != nil {
 			return err
 		}
+		unlinkedProjects, err := db.PurgeUnlinkedProjects(ctx, tx, issue.ProjectID, issue.ID)
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
 		//nolint:gosec // G202: eventsWhere uses a fixed dialect expression; values are bound.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id IN
 (SELECT e.id FROM events e WHERE `+eventsWhere+`)`, issue.ID, issue.UID); err != nil {
@@ -142,6 +146,9 @@ WHERE id = $1 AND last_materialized_uid = $4`,
 		if err := db.RecordProjectStreamResets(ctx, tx, affectedProjects, value); err != nil {
 			return err
 		}
+		if err := db.RecordProjectUnlinkResets(ctx, tx, unlinkedProjects, value); err != nil {
+			return mapSQLError(err, nil)
+		}
 		purgeUID, err := katauid.New()
 		if err != nil {
 			return fmt.Errorf("generate purge uid: %w", err)
@@ -163,6 +170,9 @@ WHERE id = $1 AND last_materialized_uid = $4`,
 		}
 		// Portable vectors are issue data even when their input is stale.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_embedding_artifacts WHERE issue_uid=$1`, issue.UID); err != nil {
+			return mapSQLError(err, nil)
+		}
+		if err := db.DeletePrivateIssueMark(ctx, tx, issue.UID); err != nil {
 			return mapSQLError(err, nil)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = $1`, issue.ID); err != nil {

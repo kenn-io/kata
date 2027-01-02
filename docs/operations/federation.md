@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-24
+last_edited: 2027-01-01
 ---
 
 # Federation
@@ -186,11 +186,11 @@ Kata refuses to move an issue that the hub syncs with an external service such
 as GitHub or TickTick, even while that sync is disabled. A spoke doesn't have the
 hub's sync settings, so a move made there, or its `--dry-run`, can succeed
 locally. The hub then rejects the push, and the spoke
-[quarantines](#quarantine) it, which stops the destination project's later
-changes from reaching the hub. The issue stays in its original project on the
-hub, and retrying the same move fails again. To let later changes through, use
-`kata federation quarantine skip`; the spoke then still shows the issue in the
-destination project. Move only issues the hub doesn't sync.
+[quarantines](#quarantine) it. That issue's later changes wait on the spoke,
+and the rest of your work still reaches the hub. The issue stays in its original
+project on the hub, and retrying the same move fails again. To let its later
+changes through, use `kata federation quarantine skip`; the spoke then still
+shows the issue in the destination project. Move only issues the hub doesn't sync.
 
 Moves between different hubs, mixed local and federated projects, and paused
 bindings return `federated_move_unsupported`. Create an issue in the target
@@ -248,9 +248,9 @@ releasing events or checkpoints.
 
 Fresh direct-spoke pushes also reject additions, close parents, and duplicate
 or superseded evidence that name a stored sibling issue when either project has
-a relay binding or an active relay enrollment. The whole batch returns
-`400 validation` and the spoke quarantines it; check [Quarantine](#quarantine)
-before retrying or skipping. Removals and missing peers remain admissible.
+a relay binding or an active relay enrollment. The push returns
+`400 validation` and the spoke quarantines that issue's changes; check
+[Quarantine](#quarantine) before retrying or skipping. Removals and missing peers remain admissible.
 Already accepted events keep their delivery order and retry identities, and
 retained crossing history uses the existing checkpoint recovery.
 
@@ -409,7 +409,65 @@ Local-only disconnect also resumes an ordinary disconnect that is stuck because
 the hub stopped answering. After it finishes, repeat bridge connect to
 reconnect the project to a hub. The new binding offers the hub any edits made
 while the hub was gone or while the project was detached before any reset, so
-reconnecting does not delete them.
+reconnecting does not delete them. Issues you moved to another project in the
+meantime [stay there](#issues-moved-while-disconnected).
+
+### Issues moved while disconnected
+
+While a shared project is disconnected, you can move its issues to other local
+projects. Kata marks each one as private. Until you move it back, no hub can
+change it, move it, or learn anything new about it. This holds after you
+reconnect with `bridge connect` or `federation join`:
+
+- The issue keeps the text, comments, and state you gave it.
+- The hub gets nothing about it: not the move, not your edits, and not edits
+  you made in the shared project after disconnecting and before the move. After
+  a direct `federation join`, a link from a shared issue still carries the
+  private issue's UID; a bridge refuses such links until you remove them.
+- The hub's own copy stays in the shared project, for you to close or delete
+  there if nobody else needs it. This computer doesn't show that copy, because
+  an issue lives in one project at a time.
+
+`bridge connect --preflight` lists private issues before anything changes.
+Connecting and joining list them again, and the API returns them as
+`moved_issues`.
+
+To share an issue again, disconnect the shared project, move the issue back, and
+reconnect. The hub then gets the edits and comments it missed, except links to
+issues that are still in other projects.
+
+Kata refuses the move back if the hub purged the issue while it was private.
+Create a new issue in the shared project instead.
+
+**Two servers never share a private issue at the same time.** While the project
+it left is connected, you can't enable the project that holds it as a hub
+project, or adopt that project into another hub. Kata refuses with
+`private_issues` and names the issues and the project they came from. Disconnect
+that project first, or disconnect it and move the issues back.
+
+If you left the first hub for good, you can share the project that holds the
+issues. The issues then sync with the new hub as usual, and the first project
+can't reconnect until you disconnect the new one. A project that this computer
+serves as hub can't be disconnected, so move issues you want to keep in the
+first project back before you enable it. After another hub shared an issue, you
+can't move it back to the project it first left; create a new issue there
+instead.
+
+This rule covers only the project that the issue left. If you stay connected to
+another project on the first hub, and someone there moves the hub's old copy of
+the issue into it, the first hub can still take the issue and replace its text.
+Before you share the issue through a second hub, disconnect your other projects
+from the first one, or have its copy deleted there.
+
+Two more cases fail with `private_issues`: reconnecting a disconnected project
+that holds private issues from another one, and merging a project into the
+shared project its issues left. Move the issues back instead, so that the hub
+gets their edits.
+
+Issues that moved before you upgraded become private when you reconnect the
+shared project. If one of them is in a project that is itself shared by then,
+the reconnect fails until you disconnect that project. An issue that an earlier
+version already moved back stays in the shared project.
 
 ## Team visibility
 
@@ -823,22 +881,24 @@ not bring a waiting project forward. A refused move of one pushed issue,
 `403 federation_project_not_enrolled`, does not count as a refused credential.
 
 Queued lease requests retry at most once every 15 minutes after a credential
-refusal, a `404`, a pending response, or a hub or connection failure. A
-credential or hub fix normally takes up to 15 minutes to take effect. A failed lease
-request leaves the project's pull running. A hub's `Retry-After` pauses that
-lease request for up to one hour. A fresh `401`,
-`403 auth_invalid`, `404`, or another client error besides `403`, `409`, or
-`429` can appear in sync status. Kata sets aside a queued hard claim after it
-has waited more than 24 hours, and a timed claim once it has waited its requested
-TTL. Retries and relay handoffs retain the wait once the queuing spoke and every
-relay on its path run the new version. Kata measures the wait on each Kata and
-rounds it down to whole seconds. A request sent just before its limit can be
-granted shortly afterward.
-Upgrade relays first, then spokes. Each
-Kata sets aside requests pending when it upgrades to schema 58; an active
-requester can ask again. Setting aside a request is local and does not cancel it: a
-forwarding hub may still hold a request it accepted before a lost response and
-may later grant it.
+refusal, a `404`, a pending response, or a hub or connection failure, and a
+credential or hub fix normally takes up to 15 minutes to take effect. A failed
+lease request leaves the project's pull running, while a hub's `Retry-After`
+pauses that lease request for up to one hour. A fresh `401`, `403 auth_invalid`,
+`404`, or another client error besides `403`, `409`, or `429` can appear in sync
+status.
+
+Kata sets aside a queued hard claim after it has waited more than 24 hours, and
+a timed claim once it has waited its requested TTL. Once the queuing spoke and
+every relay on its path run the new version, retries and relay handoffs retain
+that wait. Kata measures the wait on each Kata and rounds it down to whole
+seconds, and a request sent right before its limit can be granted shortly
+afterward.
+
+Upgrade relays first, then spokes. Each Kata sets aside requests pending when it
+upgrades to schema 58, and an active requester can ask again. Setting aside a
+request is local and does not cancel it: a forwarding hub may still hold a
+request it accepted before a lost response and may later grant it.
 
 When a pull or watch receives `429` or `503`, Kata also applies a shared
 pull/watch cooldown for that hub address (starting at the sync interval,
@@ -1299,11 +1359,12 @@ has no root receipt and stays in place. New enrollments also use this path when
 a purge boundary or missing creation history makes ordinary replay incomplete,
 while uncompacted enrollment keeps the existing small-batch replay.
 
-Manual [cron run pruning](../reference/cron.md#run-retention) uses the same durable
-project reset boundary. Each nonempty batch forces direct spokes and relay
-descendants to rebuild without the removed runs. Pending relay deliveries and
-prepared resets awaiting activation block pruning until drained or revoked.
-Spokes and upstream-bound relays refuse both preview and deletion.
+Manual [cron run pruning](../reference/cron.md#run-retention) uses the same
+durable project reset boundary, and each nonempty batch forces direct spokes and
+relay descendants to rebuild without the removed runs. Pending relay deliveries
+and prepared resets awaiting activation block pruning until they are drained or
+revoked, while spokes and upstream-bound relays refuse both preview and
+deletion.
 
 The signed snapshot includes complete ordered manifests for retained artifacts
 that match each issue's current content, without vector bytes. Reset
@@ -2173,9 +2234,11 @@ soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
 also keeps each issue's closing records: the message, evidence, who closed it,
 and when. They stay on the spoke, including after it leaves and rejoins, and the
 hub receives them when the project syncs. If someone later purges an issue on the
-hub, the resulting [reset](#purge-and-reset) deletes the project's closing
-records from the spoke, including those of other issues. Servers connected to
-that hub as relays do not receive the restored old closing records live.
+hub, the resulting [reset](#purge-and-reset) reloads the current close record for
+each remaining closed issue (message, evidence, author, timestamp, and
+successor); earlier closes of issues that were later reopened are not part of the
+baseline. Servers connected to that hub as relays do not receive the restored old
+closing records live.
 
 Kata removes the rest of the old local event history, queues fresh snapshots for
 the hub with each issue's links embedded in the snapshot payloads, and reports
@@ -2298,8 +2361,10 @@ Keep these limits in mind:
 
 - A Kata home that already completed an adoption of a project cannot adopt the
   same project into the same hub again. Push a newer copy from another home.
-- A link from a held issue to an issue that arrives in a later chunk of the
-  same adoption is not created. Add that link on the hub afterward.
+- A parent link from a held issue to an issue that arrives in a later chunk of
+  the same adoption is not created. Add that parent link on the hub afterward.
+  Same-project `blocks` and `related` links travel on both endpoints' snapshots,
+  so they survive when the arriving issue lands.
 - Links are compared only when a copy wins and are not part of the `updated_at`
   rule. An unlink arriving at the hub later still removes a link that a winning
   copy added.
@@ -2474,7 +2539,7 @@ Toggle detach or archive and local-only, then confirm to apply the change.
 
 Removing the spoke's already-pushed data from the hub project is a separate
 hub-admin action. To permanently delete the archived local project, run
-`kata projects purge <project> --force`.
+`kata projects purge <project> --force --confirm "PURGE <project>"`.
 
 ### Rejoining after a leave
 
@@ -2494,18 +2559,19 @@ project identity to bind that existing project.
 
 On rejoin, pull restarts from the hub's replay horizon, and Kata deduplicates
 already-applied events by event UID. When push resumes under a different actor,
-Kata offers older events in batches. Events the hub already has are
-acknowledged; events it rejects stay on this computer. Later changes to a
-local-only task also stay here. Links
-from shared tasks to local-only tasks reach the hub but remain unresolved there.
-The first push can take one request per rejected event. A hub reset preserves
-local-only events. Once kept local, an event stays local even if the original
-actor rejoins later.
-A push paused by an earlier version after rejoin resumes after upgrading.
-Edits and replies to comments stay local unless this computer already has evidence
-that the hub supplied or acknowledged the comment when it pushes. Tasks cannot move into or out of
-a project while it has retained local events. Moves received from the hub still
-apply.
+Kata offers older events in batches: the hub acknowledges events it already has,
+while events it rejects stay on this computer. The first push can take one
+request per rejected event, and a push paused by an earlier version after rejoin
+resumes after upgrading.
+
+Later changes to a local-only task also stay on this computer, and links from
+shared tasks to local-only tasks reach the hub but remain unresolved there. A
+hub reset preserves local-only events; once kept local, an event stays local
+even if the original actor rejoins later. Edits and replies to comments stay
+local unless this computer already has evidence that the hub supplied or
+acknowledged the comment when it pushes. While a project has retained local
+events, tasks cannot move into or out of it, though moves received from the hub
+still apply.
 
 A read-only rejoin keeps held offline edits local until push is enabled.
 
@@ -2612,8 +2678,8 @@ While the fallback holds the writer, other local writes wait, so a slow
 preparation can make local CLI writes time out until it commits.
 
 If a response is lost after the hub commits, retrying the same batch is safe.
-Permanent validation failures or hash conflicts record a quarantine on the
-spoke instead of retrying forever.
+Permanent validation failures or hash conflicts record a
+[quarantine](#quarantine) on the spoke instead of retrying forever.
 
 ## Leases and write gates
 
@@ -2873,6 +2939,11 @@ hub's may hold changes older than the date shown. Hubs, relay spokes, and spokes
 that have not pulled the project yet show no date. `--agent` and `--json` output
 give the full time as `history_starts_at`.
 
+For a spoke project, status also prints the hub URL. Daemon owners also see the
+hub's name in the daemon catalog, read from the stored credential. The name is
+omitted when the project joined by URL, no credential is stored, or the
+credential belongs to a different hub or hub project.
+
 Pass `--project <name>` to show only that project's status. If the project has
 no federation status entry, the command exits with a not-found error. This
 filter applies to human, agent, and JSON output.
@@ -2957,11 +3028,40 @@ team access, then retry the quarantined batch. The policy applies to direct
 spokes and negotiated relay hops. See [cron permissions](../reference/cron.md#permissions)
 for setup and the preserved upstream/baseline exceptions.
 
-A spoke records an active quarantine when it encounters a permanently poisoned
-push batch. Quarantine blocks further push and can block reset. Direct spokes
-continue pulling hub work while the push is quarantined.
+When the hub refuses a change, a direct spoke holds back that task and sends the
+rest of its work. Each refused task gets its own quarantine, which lists exactly
+the changes that wait. The spoke keeps pulling hub work. While a quarantine is
+active:
 
-Inspect the retained event range and error before choosing a disposition:
+- Later changes to the same task wait on the spoke. So do changes to tasks tied
+  to it by a new link or by a comment that replies across tasks.
+- All cron changes of a project wait together: definitions, runs, pauses, and
+  the recurring tasks Kata creates.
+- `kata next --claim` and changes to native recurring jobs are refused, because
+  they need the hub to have all of your earlier work. Claiming a named task
+  works.
+- The hub can't [reset](#reset-recovery) the project on this spoke.
+
+A move to another shared project can arrive before the hub has the task's earlier
+changes. Then only that task waits in the new project, without a quarantine, and
+`kata federation status` says `a moved task waits`. Each sync tries the move
+again. A move carries the task as it is on your computer, so it can bring a
+change to the hub that a quarantine in the old project still holds.
+
+To find the refused task, the spoke sends at most 32 extra requests in one sync
+and continues in the next one. A project holds at most 20 quarantines. When the
+hub refuses more tasks than that, the project's push stops until you retry or
+skip one. Nothing is lost, and `kata federation status` shows the reason.
+
+Some refusals are about the whole project, such as a missing cron grant. The
+spoke then quarantines the whole batch, and its tasks wait. A refused adoption
+baseline stops the project's push.
+
+A quarantine that an older version recorded can list a whole batch, with good
+changes in it. Retry it once before you skip anything. Kata then sends the good
+changes and holds only the refused task.
+
+Inspect the held changes and the error before choosing what to do:
 
 ```sh
 kata federation quarantine list
@@ -2992,25 +3092,64 @@ are pushed into the replacement, because an archived project keeps its issues,
 so their UIDs stay taken. The error does not name the other project, because
 the spoke may not be allowed to see it.
 
-A retry cannot succeed while the other project holds the issue. The hub
-operator must free the UIDs first by purging the archived project or moving the
-issues, and then the spoke operator retries the quarantine.
+A retry cannot succeed while the other project holds the issue. For a
+quarantined adoption snapshot (`fresh issue.snapshot`), a federated hub project
+cannot be purged, so the hub operator must restore the archived project
+(`kata projects restore <archived-project>`), move the held issues into the
+replacement project (`kata --project <archived-project> move <ref> <replacement-project>`),
+and archive the old project again if desired. If any held issue was
+soft-deleted before the old project was archived, restoring the project leaves
+that issue deleted and `move` fails with `not found`; restore each soft-deleted
+issue first (`kata restore <ref>`), move it into the replacement project, and
+delete it again (`kata delete <ref> --force`, adding
+`--confirm "DELETE <qualified-id>"` when non-interactive) if it should stay
+deleted.
+
+Before retrying the quarantine on the spoke, back up local state with
+`kata export --allow-running-daemon --output <backup.jsonl>` (or
+`kata export --output <backup.jsonl>` if the local daemon is stopped) whenever
+the spoke may have offline edits, comments, labels, links, or status changes
+made after its last sync. Moving an issue on the hub advances its `updated_at`,
+so the hub rejects the spoke's older adoption snapshot on retry and the spoke
+drops its unpushed snapshot copy; `kata federation quarantine show <id>` only
+lists event metadata and IDs, so any offline changes must be restored from the
+backup and re-applied after sync resumes. Retrying a quarantined `issue.created`
+batch still fails with `targets existing issue` once the replacement project
+holds that UID, so inspect the held events before retrying or skipping.
+
+### Two parents that form a cycle
+
+While two computers are apart, one can make A the parent of B and the other B
+the parent of A. The hub then refuses the spoke's link with `parent cycle` and
+both tasks wait. Until you remove the link on the spoke, new hub work doesn't
+reach that project on the spoke either. Skipping alone doesn't fix that. Remove
+the link, then retry:
+
+```sh
+kata edit <child> --remove-parent <parent>
+kata federation quarantine retry <id> --confirm "RETRY FEDERATION BATCH <id>"
+```
+
+The hub accepts the link and its removal when they arrive in one batch. If much
+other work lies between them, they can go in separate batches, and the hub
+refuses the link again. Look at the new quarantine before you skip it: it can
+list other changes to these tasks.
 
 ### Other validation quarantines
 
 A fresh direct-spoke cross-project addition involving a relayed project also
-returns `400 validation` and quarantines the whole push batch, including
-earlier valid events. The error names the offending event UID. Unlinking
+returns `400 validation`. The error names the offending event UID. Unlinking
 locally and retrying resends the same stored addition, so the hub refuses it
-again while either project still uses a relay. Inspect the retained event range
-before using the explicit skip command below. Skipping advances past every
-event in that batch. None of that skipped work reaches the hub, and later
-removals do not restore it.
+again while either project still uses a relay. Inspect the held events
+before using the explicit skip command below. None of the skipped work reaches
+the hub, and later removals do not restore it.
 
-Unknown primary issues are different. Errors such as `issue.updated references
-unknown issue` still indicate a poisoned mutation, stay quarantined, and stop
-before another network request. Fix the root cause, then retry other
-recoverable push quarantines explicitly:
+Errors such as `issue.commented references unknown issue` mean that the hub
+doesn't have the task, for example because someone purged it there. A retry
+can't succeed until the hub has the task. If you skip, the next change to the
+same task is refused again.
+
+Fix the root cause, then retry other recoverable push quarantines explicitly:
 
 ```sh
 kata federation quarantine retry <id> \
@@ -3018,10 +3157,50 @@ kata federation quarantine retry <id> \
   --reason "hub upgraded"
 ```
 
-For legacy spokes, retry supports push quarantines. It marks the quarantine
-resolved without advancing the push cursor, so the next sync sends the same
-local events again. Retrying a legacy pull quarantine returns
+For direct spokes, retry supports push quarantines. It releases the held changes
+without giving any up, so the next sync sends them again with the rest of your
+pending work. Retrying a legacy pull quarantine returns
 `federation_quarantine_retry_unsupported`.
+
+#### Text with a NUL character
+
+Older Kata versions saved a NUL character (U+0000) in text on SQLite. A
+PostgreSQL hub can't store it and refuses the change. Update the hub and the
+computers that send to it. Version 0.28.0 and older quarantine the whole batch,
+so [retry that quarantine](#quarantine) once after the update. Kata then holds
+only the tasks with the character.
+
+**If you join with an existing project,** replace the text with
+`kata comment edit` or `kata edit` before you join. An old close message can't
+be edited; purge that task or keep the project off the hub. If you already
+joined, don't skip the quarantine:
+
+- If the hub has none of the project's tasks, [leave](#leaving-a-federation),
+  replace the text, then enroll and join again, both with `--adopt-existing`.
+- If the hub has some of them, the rest can't be sent. Leave and join again
+  without `--adopt-existing`, create the missing tasks again, and then skip each
+  quarantine.
+
+**If a later change is held,** list what quarantine `3` holds. Run this in the
+project's folder. It needs `jq`:
+
+```sh
+held=$(kata federation quarantine show 3 --json)
+first=$(printf '%s' "$held" | jq '.first_event_id - 1')
+kata events --after "$first" --limit 1000 --json | jq --argjson held "$held" \
+  '.events[] | select(.event_uid | IN($held.event_uids[])) | {type, payload}'
+```
+
+Count the results before you go on. `kata federation quarantine list` shows how
+many events the quarantine holds. If some are missing, add 1000 to `first` and
+run the last command again until you have seen them all.
+
+If `issue.created` is listed, create a new task without the character and use it
+from then on. Otherwise, add a clean comment or edit the description. Skipping
+gives up every listed change, so enter the good ones again too. Then skip.
+
+A PostgreSQL spoke that pulls such a change from a SQLite hub stops pulling that
+project, without a quarantine. It still sends its own changes.
 
 #### Direct-spoke history after an actor change
 
@@ -3096,9 +3275,17 @@ kata federation quarantine skip <id> \
   --reason "operator accepted the skipped outbound batch"
 ```
 
-For a legacy spoke, skipping advances its push cursor past the quarantined
-event range. It does not delete local events, and it does not make skipped work
-appear on the hub.
+On a direct spoke, skipping gives up exactly the changes that the quarantine
+lists. Other changes that waited behind it are sent in the next sync, and an
+earlier change that still waits stays pending. Check the whole list first. The
+quarantine for cron changes, for example, can include comments on the recurring
+tasks, and a skip gives those up too. Skipping does not delete local events, and
+it does not make skipped work appear on the hub. The last successful sync time
+does not change.
+
+If you moved the task to another shared project, fix the cause and retry instead
+of skipping. When you skip a comment edit, the hub never gets it, so that task
+keeps waiting in the new project. The rest of that project syncs.
 
 ### Withheld creations after a root checkpoint
 
@@ -3168,13 +3355,26 @@ that downstream hubs follow; deleting one would let a later receipt reuse a
 sequence number that a downstream hub already holds.
 
 When a hub purge removes replay history, it records a reset boundary and writes
-a fresh federation baseline for the remaining project state. A spoke whose pull
-cursor is below that boundary receives `reset_required` and re-bootstraps from
-the current federation horizon. Relays recover from that boundary through a
-signed checkpoint. Purging issues also removes their history from that
-checkpoint, which is how a root hub brings a project back under the
-[relay checkpoint capacity](#relay-checkpoint-capacity). The purged events'
-receipts remain in the checkpoint.
+a fresh federation baseline for the remaining project state, including each
+remaining closed issue's current close message, evidence, author, timestamp, and
+successor when that close was recorded in the same project. Closes recorded in
+another project before a move and baselines written before the hub upgraded are
+not backfilled into the baseline. A spoke whose pull cursor is below that
+boundary receives `reset_required` and re-bootstraps from the current federation
+horizon. Direct spokes need `baseline_closes_v1` support to restore those
+baseline close records (older spokes continue syncing without them). Relays
+recover from that boundary through a signed checkpoint. Purging issues also
+removes their history from that checkpoint, which is how a root hub brings a
+project back under the [relay checkpoint capacity](#relay-checkpoint-capacity).
+The purged events' receipts remain in the checkpoint.
+
+The baseline keeps the order of edits. The hub dates each issue's state at that
+issue's last change, not at the time of the purge. If you edited an issue on an
+offline spoke after that change, your edit wins once the spoke syncs. The
+baseline holds each issue as one record, so if the hub changed the issue after
+your edit, the hub's title, body, status, owner, priority, and metadata all
+replace yours, even in fields the hub did not touch. Comments on both sides are
+kept, and a comment on the hub does not count as such a change.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
 events or an active quarantine. Negotiated relays use the full
@@ -3190,21 +3390,21 @@ Federation has expected stale or deferred states:
 - Lease violation signals are best-effort at ingest time, not proof of causal
   authorization at the original edit time. Unleased edits are expected and are
   not violations.
-- Poisoned push batches require an operator decision.
+- A change the hub refuses waits with its task for an operator decision.
 - Hub outages degrade lease acquisition, pull, push, and status freshness.
 - Future-schema push skew pauses push until you upgrade the hub. Stale
   schema-skew quarantines from older spoke builds release automatically after
   you upgrade and restart the spoke.
 - Stale peer-validation quarantines from older builds release automatically when
   a compatible spoke syncs against a compatible hub. Unknown-primary and other
-  validation failures stay blocked for operator diagnosis.
+  validation failures wait for operator diagnosis.
 - Purge causes spoke re-bootstrap.
 - Enrollment creation uses normal daemon authentication. The generated
   enrollment token authorizes only the spoke transport grant and is not a user
   daemon API token.
 - Direct-spoke push binds fresh event actors to the enrollment actor. If a
   spoke pushes a new event with a different actor, the hub rejects it and the
-  spoke records the batch in quarantine. Exact retained history can be
+  spoke quarantines it. Exact retained history can be
   acknowledged after an
   [actor change](#direct-spoke-history-after-an-actor-change). Negotiated
   relays keep source actors separate from accountable attribution; see

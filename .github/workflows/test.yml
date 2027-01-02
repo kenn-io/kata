@@ -56,6 +56,12 @@ jobs:
               # Keep aligned with the go:embed directive in docs/docs.go.
               - 'docs/index.md'
               - 'docs/{get-started,guide,workflows,reference,operations}/*.md'
+            icons:
+              - 'docs/website/favicon.svg'
+              - 'assets/icons/**'
+              - 'internal/mcpicon/assets/icon.png'
+              - 'scripts/generate-icons.sh'
+              - 'scripts/icons.Dockerfile'
             frontend:
               - 'web/**'
               - 'packages/**'
@@ -80,6 +86,7 @@ jobs:
             # Pull requests that touch these run the Windows tests. main always does.
             windows:
               - '**/*windows*'
+              - 'internal/cli/**'
               - 'scripts/install.ps1'
               - 'scripts/install_ps1_test.ps1'
               - 'internal/db/dbtest/**'
@@ -90,6 +97,24 @@ jobs:
               - 'scripts/install.sh'
               - 'scripts/install.ps1'
               - '.github/workflows/**'
+
+  icons:
+    name: Generated icons
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'icons')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build pinned icon generator
+        run: docker build --platform linux/amd64 -f scripts/icons.Dockerfile -t kata-icon-generator .
+      - name: Compare generated assets
+        run: |
+          docker run --rm --platform linux/amd64 --network none \
+            --volume "$PWD:/work:ro" --workdir /work kata-icon-generator \
+            scripts/generate-icons.sh --check
 
   release-commands:
     needs: changes
@@ -120,7 +145,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -187,7 +212,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -209,7 +234,7 @@ jobs:
           fi
           cli=$(node -p "require.resolve('@playwright/test/cli')")
           kit-retry 3 5 docker pull "$PLAYWRIGHT_IMAGE"
-          container_id=$(docker run --detach --interactive --init --network host --ipc host \
+          container_id=$(docker run --detach --interactive --init --user pwuser --network host --ipc host \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" \
             --workdir "$GITHUB_WORKSPACE/web" \
             "$PLAYWRIGHT_IMAGE" node "$cli" run-server --host 127.0.0.1 --port 3000)
@@ -316,7 +341,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -331,8 +356,14 @@ jobs:
             '.version == $version and .commit == $commit and .built == $built and .distribution == ""' \
             "$RUNNER_TEMP/version.json"
 
+      - name: Fetch the docs screenshots
+        run: kit-retry 3 5 bash docs/screenshots/hydrate-assets.sh
+
       - name: Build the docs site
         run: make docs-install docs-build
+
+      - name: Validate the built site
+        run: python3 docs/scripts/check_built_site.py
 
       # Check the web UI as the daemon serves it.
       - name: Start an isolated daemon
@@ -356,7 +387,7 @@ jobs:
       # and the check's fetch does not ask for it. /index.html is the same page
       # with the same headers.
       - name: Check first paint
-        uses: kenn-io/actions/first-paint@07df0497945658aa66e515c5063ce64d73e48129  # main
+        uses: kenn-io/actions/first-paint@7747a78d459fad0b7e690ea04e9b3fb74f37bacd  # main
         with:
           dist: docs/site
           urls: http://127.0.0.1:7777/index.html
@@ -421,11 +452,11 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Check Huma API conventions
         run: |
-          huma=go.kenn.io/kit/cmd/huma-check@b1f14b1ca30b680f023dff9467bde0eb70768c68
+          huma=go.kenn.io/kit/cmd/huma-check@v0.86.0
           kit-retry 3 5 go run -n "$huma"
           go run "$huma" ./...
 
@@ -490,7 +521,7 @@ jobs:
             TestLocalProfilePostgresStorageInspectionRetainsUnsupportedSchema|\
             TestBroadcastHistoryIncludesFractionalBoundaryPostgres|\
             TestProjectAccessMCPScopeRefresh|TestExternalRootBridgeEndToEnd|\
-            TestLocalEmbeddingsSetupSavesUntilManualRestart|TestFederationMixedBackendMatrix|\
+            TestLocalEmbeddingsSetupStartsSearch|TestFederationMixedBackendMatrix|\
             TestDirectSpokePushPendingPublishesAdoptionResetPostgres|\
             TestEmbeddingSelectedRelayProducer|\
             TestOnDemandSyncRecoversRevokedUpstreamAcrossTurns|\
@@ -503,11 +534,15 @@ jobs:
             TestRunnerRepollsOnlySpokesWithRemainingWork|\
             TestSyncAfterApprovedMoveReturnsBeforeLeave|\
             TestSyncFederationHeldEditsAfterDestinationReset|\
+            TestSyncFederationHoldsOnlyTheRefusedTask|TestSyncFederationHoldsReplyChain|\
             TestSyncFederationOldSpokeSessionRaceRefusesWinningRunOnly|\
+            TestSyncFederationParentCycleArrivesAfterUnlinkAndRetry|\
             TestSyncFederationPushHeldOlderHubStillPulls|\
             TestSyncFederationPushHeldQuarantineStillPulls|\
             TestSyncFederationPushHeldSchemaRefusalAfterHubUpgrade|\
             TestSyncFederationPushSkippedRunAwaitsHubUpgrade|\
+            TestSyncFederationSplitDeliversEachGoodChangeOnce|\
+            TestSyncFederationSplitKeepsCloseAndReopenTogether|\
             TestSyncFederationUnrelatedEditsPushPastUnenrolledIssue)$"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
           # Test processes are short-lived and hosted runners have spare memory, so collect
@@ -632,7 +667,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -732,9 +767,27 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'postgres')) }}
     # Tests run on the oldest supported PostgreSQL, so newer-only SQL fails here.
-    name: PostgreSQL pg17 conformance
+    name: PostgreSQL pg17 conformance (${{ matrix.shard }})
     runs-on: *linux-runner
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: storage
+            # Runs every package in POSTGRES_PACKAGES not assigned to another shard,
+            # so adding a package to POSTGRES_PACKAGES never drops it silently.
+            packages: ""
+            run_single: false
+          - shard: daemon
+            packages: &postgres-daemon-packages >-
+              .
+              ./internal/daemon/storetest
+              ./internal/mcpevents
+            run_single: true
+          - shard: federation
+            packages: &postgres-federation-packages ./internal/federation/storetest
+            run_single: false
 
     steps:
       - name: Check out repository
@@ -754,7 +807,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with: *linux-go-cache
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
@@ -767,7 +820,7 @@ jobs:
           # Every test package shares this server. Together their serializable
           # transactions need more predicate locks than the default of 64 allows.
           # Keep this in line with internal/testenv/pgenv.
-          docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
+          docker run -d --name kata-postgres --user postgres --tmpfs /pgdata -p 5432:5432 \
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
@@ -783,30 +836,64 @@ jobs:
           exit 1
 
       - name: Run PostgreSQL backend and operator tests
+        # Each package runs parallel tests against isolated databases on one
+        # server. Overlapping packages exhaust its shared predicate-lock table.
         env: &postgres-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
           POSTGRES_PACKAGES: *postgres-packages
           POSTGRES_TESTS: *postgres-tests
+          SHARD_NAME: ${{ matrix.shard }}
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          POSTGRES_DAEMON_PACKAGES: *postgres-daemon-packages
+          POSTGRES_FEDERATION_PACKAGES: *postgres-federation-packages
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
-        run: >-
-          env -u KATA_AUTH_TOKEN
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/postgres-pg17.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/postgres-pg17-reruns.txt"
-          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 4
+        run: |
+          # shellcheck disable=SC2086 # Package lists hold several arguments.
+          all_packages=$(go list $POSTGRES_PACKAGES)
+          # shellcheck disable=SC2086 # Package lists hold several arguments.
+          daemon_packages=$(go list $POSTGRES_DAEMON_PACKAGES)
+          # shellcheck disable=SC2086 # Package lists hold several arguments.
+          federation_packages=$(go list $POSTGRES_FEDERATION_PACKAGES)
+          assigned_packages=$(printf '%s\n%s\n' "$daemon_packages" "$federation_packages")
+          missing=$(printf '%s\n' "$assigned_packages" | grep -vxF "$all_packages" || true)
+          if [ -n "$missing" ]; then
+            echo "PostgreSQL shard packages missing from POSTGRES_PACKAGES: $missing" >&2
+            exit 1
+          fi
+          dupes=$(printf '%s\n' "$assigned_packages" | sort | uniq -d || true)
+          if [ -n "$dupes" ]; then
+            echo "Duplicate PostgreSQL shard packages: $dupes" >&2
+            exit 1
+          fi
+          if [ -n "$SHARD_PACKAGES" ]; then
+            # shellcheck disable=SC2086 # SHARD_PACKAGES holds several arguments.
+            packages=$(go list $SHARD_PACKAGES)
+          else
+            packages=$(printf '%s\n' "$all_packages" | grep -vxF "$assigned_packages" || true)
+          fi
+          if [ -z "$packages" ]; then
+            echo "PostgreSQL shard $SHARD_NAME resolved to no packages." >&2
+            exit 1
+          fi
+          env -u KATA_AUTH_TOKEN \
+            go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+            --jsonfile "gotestsum/postgres-pg17-$SHARD_NAME.json" --rerun-fails=2 \
+            --rerun-fails-report "gotestsum/postgres-pg17-$SHARD_NAME-reruns.txt" \
+            --packages "$packages" -- -count=1 -p 1
 
       - name: Upload PostgreSQL test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-reruns.txt') != ''
+        if: ${{ failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/postgres-pg17-{0}-reruns.txt', matrix.shard)) != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-postgres-pg17-attempt-${{ github.run_attempt }}
-          path: gotestsum/postgres-pg17.json
+          name: gotestsum-postgres-pg17-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: gotestsum/postgres-pg17-${{ matrix.shard }}.json
           retention-days: 14
           if-no-files-found: ignore
 
       # PostgreSQL tests in internal/cli carry Postgres in their name or are in POSTGRES_TESTS.
       - name: Run PostgreSQL CLI tests and single tests
+        if: matrix.run_single
         env: *postgres-test-env
         run: >-
           env -u KATA_AUTH_TOKEN
@@ -814,10 +901,10 @@ jobs:
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
           --packages "./internal/cli/daemoncmd ./internal/cli/transfercmd ./internal/client ./internal/daemon/issueapi ./internal/federation
-          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
+          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 1 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
+        if: ${{ matrix.run_single && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != '') }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-pg17-cli-attempt-${{ github.run_attempt }}
@@ -968,7 +1055,7 @@ jobs:
           install: false
           env: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.86.0
 
       - name: Install mise tools
         env:
@@ -1014,11 +1101,9 @@ jobs:
             cp -a "$RUNNER_TEMP/go-mod-cache/cache/download/sumdb" "$GOMODCACHE/cache/download/"
           fi
           printf 'GOPROXY=file://%s/go-mod-cache/cache/download|%s\n' "$RUNNER_TEMP" "$GOPROXY" >> "$GITHUB_ENV"
-          # Go and golangci-lint refresh entry mtimes at most hourly; age them so every use is recorded.
-          for cache in "$lint_cache" "$GOCACHE"; do
-            find "$cache" -mindepth 2 -maxdepth 2 -path "$cache/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
-              -exec touch -d '2 hours ago' -- {} +
-          done
+          # Go refreshes entry mtimes at most hourly; age them so every use is recorded.
+          find "$GOCACHE" -mindepth 2 -maxdepth 2 -path "$GOCACHE/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
+            -exec touch -d '2 hours ago' -- {} +
           touch "$RUNNER_TEMP/lint-cache-used-after"
 
       - name: Fetch Go checkers
@@ -1044,9 +1129,7 @@ jobs:
         run: make nilaway
 
       - name: Vet for Windows
-        env:
-          GOOS: windows
-        run: make vet
+        run: make vet-windows
 
       - name: Trim unused lint cache entries
         if: *save-lint-cache
@@ -1054,10 +1137,10 @@ jobs:
           lint_cache=.cache/golangci-lint
           echo 'Lint cache sizes before trimming:'
           du -sh "$lint_cache" "$GOCACHE" "$GOMODCACHE"
-          for cache in "$lint_cache" "$GOCACHE"; do
-            find "$cache" -mindepth 2 -maxdepth 2 -path "$cache/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
-              ! -newer "$RUNNER_TEMP/lint-cache-used-after" -exec rm -rf -- {} +
-          done
+          # Not golangci-lint's cache: a run without changes reads only part of the results
+          # that the next change needs. golangci-lint deletes old ones itself.
+          find "$GOCACHE" -mindepth 2 -maxdepth 2 -path "$GOCACHE/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/lint-cache-used-after" -exec rm -rf -- {} +
           echo 'Lint cache sizes after trimming:'
           du -sh "$lint_cache" "$GOCACHE" "$GOMODCACHE"
 

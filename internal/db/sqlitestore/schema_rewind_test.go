@@ -18,6 +18,8 @@ func stampSchemaVersion(ctx context.Context, t *testing.T, store *sqlitestore.St
 		to   int
 		undo string
 	}{
+		{76, `DROP INDEX idx_events_issue_status`},
+		{75, `DROP INDEX uniq_federation_quarantine_active; CREATE UNIQUE INDEX uniq_federation_quarantine_active ON federation_quarantine(project_id, direction) WHERE skipped_at IS NULL`},
 		{73, `DROP INDEX idx_events_next_claim`},
 		{70, `DROP INDEX idx_events_link_history`},
 		{69, testfix.DropCloseMessageSearchSQL},

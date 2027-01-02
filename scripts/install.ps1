@@ -73,15 +73,32 @@ function Install-kata {
     }
 
     function Add-ToUserPath([string]$Directory) {
-        $currentPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        $normalized = $Directory.TrimEnd('\', '/')
-        $present = $currentPath -split ';' | Where-Object {
-            $_.TrimEnd('\', '/') -ieq $normalized
-        }
-        if ($present) { return $false }
+        # GetEnvironmentVariable would replace %VARIABLES% with fixed folders.
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+        try {
+            $currentPath = ''
+            $kind = 'ExpandString'
+            if ($key.GetValueNames() -contains 'Path') {
+                $currentPath = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+                # Never write over a value that could not be read.
+                if ($null -eq $currentPath) { throw 'Cannot read your Path from the registry.' }
+                $kind = $key.GetValueKind('Path')
+            }
+            $expanded = if ($kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($currentPath) } else { $currentPath }
+            $normalized = $Directory.TrimEnd('\', '/')
+            $present = $expanded -split ';' | Where-Object {
+                $_.TrimEnd('\', '/') -ieq $normalized
+            }
+            if ($present) { return $false }
 
-        $newPath = if ($currentPath) { "$currentPath;$Directory" } else { $Directory }
-        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+            $newPath = if ($currentPath) { "$($currentPath.TrimEnd(';'));$Directory" } else { $Directory }
+            $key.SetValue('Path', $newPath, $kind)
+        } finally {
+            $key.Dispose()
+        }
+        # Removing a variable that does not exist tells running programs that the
+        # environment changed, and changes nothing else.
+        [Environment]::SetEnvironmentVariable([guid]::NewGuid().ToString(), [NullString]::Value, 'User')
         $env:Path = "$env:Path;$Directory"
         return $true
     }
@@ -219,7 +236,7 @@ function Install-kata {
         $staged = $null
         # Delete old copies. Windows locks one that is still running, so a later install deletes it.
         $backups = Get-ChildItem -LiteralPath $installDirectory -Filter '.kata-*.old' -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -cmatch '^\.kata-(?:[0-9a-f]{8}|install-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.exe)\.old$' }
+            Where-Object { $_.Name -cmatch '^\.kata-(?:[0-9a-f]{8}|(?:install-)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.exe)\.old$' }
         foreach ($backup in $backups) {
             Remove-Item -LiteralPath $backup.FullName -Force -ErrorAction SilentlyContinue
         }
@@ -229,6 +246,10 @@ function Install-kata {
             if (Add-ToUserPath $installDirectory) {
                 Write-WarningMessage "Added $installDirectory to PATH; restart your terminal to use it."
             }
+        }
+        $first = Get-Command 'kata' -CommandType Application, ExternalScript -ErrorAction Ignore | Select-Object -First 1
+        if ($first -and [IO.Path]::GetFullPath($first.Path) -ine [IO.Path]::GetFullPath($destination)) {
+            Write-WarningMessage "Warning: PATH finds kata at $($first.Path). The install path is $destination."
         }
         Write-Info 'Check the install:'
         Write-Info '  kata version'

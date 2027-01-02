@@ -200,8 +200,11 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), out)
-			return err
+			if _, err := fmt.Fprint(cmd.OutOrStdout(), out); err != nil {
+				return err
+			}
+			cli.ShowPromo(cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return nil
 		},
 	}
 
@@ -626,7 +629,7 @@ func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed
 			out.WriteString(textsafe.Line(result.Reason) + "\n")
 		}
 	}
-	out.WriteString("Run kata agent setup to connect Claude Code or Codex.\n")
+	out.WriteString(agentSetupHint())
 	return out.String(), nil
 }
 

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-24
+last_edited: 2027-01-01
 ---
 
 # Data model and durability
@@ -61,6 +61,10 @@ separated:
    `purge_log` row that is intentionally **outside** the cascade so the audit of
    the deletion survives the data it describes.
 
+The `purge_log` row keeps the purged issue's title. Purging a whole project
+writes one row per issue too, so references from other projects still resolve
+as removed, but leaves the titles empty.
+
 Both destructive verbs require an exact confirmation string (or an interactive
 prompt with a TTY), so neither can fire by accident or from a careless script.
 
@@ -95,7 +99,12 @@ Two details make this correct rather than merely plausible:
 - **Resets are scoped per project.** A per-project stream adds the project
   predicate when searching for reset boundaries, so a purge in one project cannot
   invalidate a client following another. The cross-project stream omits the
-  predicate and sees every boundary.
+  predicate and sees every boundary. The exception is a purge that takes a
+  parent, blocker, or related link away from an issue in another project:
+  clients of that project get the same reset cursor, because their cached
+  relationships are stale. This reset is kept apart from the ones federation
+  reads, so losing a link never makes a spoke re-bootstrap or a hub write a new
+  baseline. A spoke still resets when the purge deletes events from its project.
 
 Saving daemon settings with a timezone also sends `sync.reset_required` to active
 streams, including project-filtered streams, so clients refresh dates computed
@@ -297,6 +306,17 @@ delete issues, comments, or close events, or edit issue or comment text.
 PostgreSQL adds `kata_fold(text)` and stores folded titles, bodies, and comments
 for board search and task pickers while keeping its `unaccent` full-text search.
 
+Schema 75 adds the first event to the unique index on active federation
+quarantines, so a direct spoke can hold several refused groups at once.
+
+Schema 76 adds the partial index `idx_events_issue_status` to both backends. It
+covers only the events that can change an issue's status, so showing a closed
+issue doesn't read its other edits.
+
+Schema 77 changes only PostgreSQL's search function, which now indexes the
+beginning of a text that exceeds PostgreSQL's limit on search data. SQLite
+records the new version.
+
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill
@@ -390,7 +410,11 @@ materialization, can starve paced local writes, and the reverse.
 
 - Read-only transactions, export snapshots and autocommit reads use a separate
   read-only pool so queued writers cannot take every connection a reader needs.
-  Each pool opens up to four SQLite connections on demand and retains them for reuse.
+- HTTP requests that change state look things up through a second read-only
+  pool, so slow searches, digests and exports cannot hold up a write.
+- Connections open on demand and are retained for reuse: up to eight for
+  ordinary reads, and up to four each for writes and for the lookups of
+  requests that change state.
 - Queued writers keep their FIFO position until admitted or their context ends;
   the in-process queue has no timer. Callers that need a bounded wait must
   provide a context deadline.

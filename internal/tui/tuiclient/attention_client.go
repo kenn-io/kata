@@ -73,7 +73,7 @@ func (c *Client) ListAttentionRequests(ctx context.Context, projectID *int64, re
 		}
 		value = notification.DisplayValue(value)
 		rows = append(rows, AttentionRequest{
-			Issue: row.Issue, From: value.From, Teammate: value.Teammate, Message: value.Message,
+			Issue: row.Issue, From: value.From, Teammate: value.Teammate, Message: notification.TerminalMessage(value),
 			Regarding: value.Re, Kind: value.Kind, Broadcast: value.Broadcast,
 			WorkAttention: knownWorkAttention(rawString(row.Metadata["work.attention"])), Key: key, Raw: raw,
 		})

@@ -317,6 +317,9 @@ func MovedClose(t *testing.T, source db.Storage, h Helpers) error {
 	require.Len(t, restatements, 1)
 	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(restatements[0]))
 	require.NoError(t, err)
+	// The restated issue is private to the project it left while that is connected.
+	_, err = source.LeaveFederationReplica(ctx, restatedFrom.ID)
+	require.NoError(t, err)
 	h.Push(t, source, project)
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
 	require.NoError(t, err)

@@ -151,10 +151,12 @@ type Storage interface {
 	SetProjectAccessPolicy(ctx context.Context, policy ProjectAccessPolicy, adminActor string) (ProjectAccessPolicy, Event, error)
 	AccessibleProjectUIDs(ctx context.Context, actor string) ([]string, error)
 	ProjectAccessibleToActor(ctx context.Context, actor, projectUID string) (bool, error)
+	AllProjectsAccessibleToActor(ctx context.Context, actor string) (bool, error)
 	AnonymousProjectAccess(ctx context.Context, projectID int64) (projectUID string, accessible bool, err error)
 	AnonymousAccessibleProjectUIDs(ctx context.Context) ([]string, error)
 	ProjectAccessRevision(ctx context.Context) (int64, error)
 	ProjectAccessTransactionFence(actor string, projectUIDs []string) TransactionFence
+	AllProjectsAccessTransactionFence(actor string) TransactionFence
 	ExportProjectAccess(ctx context.Context) iter.Seq2[ImportRecord, error]
 	// identity / lifecycle
 	// PrepareSetupFinished saves or reuses a delivery identity, or reports completion.
@@ -187,6 +189,7 @@ type Storage interface {
 	ProjectByUIDTx(ctx context.Context, tx Transaction, uid string) (Project, error)
 	ListProjects(ctx context.Context) ([]Project, error)
 	ListProjectsIncludingArchived(ctx context.Context) ([]Project, error)
+	ListProjectsIncludingArchivedTx(ctx context.Context, tx Transaction) ([]Project, error)
 	RenameProject(ctx context.Context, id int64, name string) (Project, error)
 	RenameProjectAndEvent(ctx context.Context, id int64, name, actor string) (Project, *Event, bool, error)
 	RemoveProject(ctx context.Context, p RemoveProjectParams) (Project, *Event, error)
@@ -435,6 +438,7 @@ type Storage interface {
 	NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error)
 	ListDueIssueSyncBindings(ctx context.Context, provider string, now, staleBefore time.Time, limit int) ([]IssueSyncBinding, error)
 	ClaimIssueSyncBinding(ctx context.Context, bindingID int64, provider string, now, staleBefore time.Time) (IssueSyncBinding, bool, error)
+	RenewIssueSyncClaim(ctx context.Context, bindingID int64, startedAt, now time.Time) error
 	RecordIssueSyncSuccess(ctx context.Context, p IssueSyncSuccessParams) (IssueSyncStatus, error)
 	RecordIssueSyncError(ctx context.Context, p IssueSyncErrorParams) (IssueSyncStatus, error)
 	RefreshIssueSyncBinding(ctx context.Context, p IssueSyncBindingUpdateParams) (IssueSyncBinding, error)
@@ -501,6 +505,9 @@ type Storage interface {
 	RetryFederationQuarantine(ctx context.Context, p RetryFederationQuarantineParams) (FederationQuarantine, error)
 	UpsertFederationBinding(ctx context.Context, b FederationBinding) (FederationBinding, error)
 	IsFederationRetainedProject(ctx context.Context, uid string) (bool, error)
+	// LocallyMovedIssues lists issues that moved from the project to another
+	// local project outside federation. Syncing the project leaves them there.
+	LocallyMovedIssues(ctx context.Context, projectID int64) ([]LocallyMovedIssue, error)
 	LeaveFederationReplica(ctx context.Context, projectID int64) (LeaveFederationResult, error)
 	AdoptProjectIntoFederation(ctx context.Context, p AdoptProjectIntoFederationParams) (AdoptProjectIntoFederationResult, error)
 	AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error

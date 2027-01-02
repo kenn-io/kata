@@ -150,11 +150,27 @@ func RunProjectAccessConformance(t *testing.T, store db.Storage) {
 	// A fence admitted before removal must recheck inside the mutation.
 	fenced := db.WithAdditionalTransactionFence(ctx,
 		policy.ProjectAccessTransactionFence("renamed-member", []string{project.UID}))
+	allFenced := db.WithAdditionalTransactionFence(ctx,
+		policy.AllProjectsAccessTransactionFence("renamed-member"))
+	allVisible, err := policy.AllProjectsAccessibleToActor(ctx, "renamed-member")
+	require.NoError(t, err)
+	require.True(t, allVisible)
+	_, _, err = store.CreateIssue(allFenced, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Commits while all projects visible", Author: "renamed-member",
+	})
+	require.NoError(t, err)
 	event, err = policy.SetTeamMembership(ctx, team.UID, "renamed-member", false, "admin")
 	require.NoError(t, err)
 	assertProjectAccessAudit(t, store, event, "team.membership_changed")
+	allVisible, err = policy.AllProjectsAccessibleToActor(ctx, "renamed-member")
+	require.NoError(t, err)
+	require.False(t, allVisible)
 	_, _, err = store.CreateIssue(fenced, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Must not commit", Author: "renamed-member",
+	})
+	require.ErrorIs(t, err, db.ErrNotFound)
+	_, _, err = store.CreateIssue(allFenced, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Must not commit all-projects", Author: "renamed-member",
 	})
 	require.ErrorIs(t, err, db.ErrNotFound)
 	assertProjectAccessUIDs(t, store, "renamed-member", nil)

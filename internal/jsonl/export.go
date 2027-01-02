@@ -15,12 +15,33 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/mcpevent"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // ExportOptions controls which rows are exported.
 type ExportOptions struct {
 	ProjectID      int64
 	IncludeDeleted bool
+	// AttachmentCount, when set, accumulates valid references on exported issues.
+	AttachmentCount *int
+}
+
+func (opts ExportOptions) countAttachments(raw jsontext.Value) {
+	if opts.AttachmentCount == nil || string(raw) == "{}" {
+		return
+	}
+	var values map[string]jsontext.Value
+	if json.Unmarshal(raw, &values) != nil {
+		return
+	}
+	for key, value := range values {
+		if !strings.HasPrefix(key, metadata.AttachmentPrefix) {
+			continue
+		}
+		if _, valid := metadata.Valid(value); valid {
+			*opts.AttachmentCount++
+		}
+	}
 }
 
 type exportQuerier interface {
@@ -289,7 +310,7 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		if err := rows.Scan(&rec.Key, &rec.Value); err != nil {
 			return fmt.Errorf("scan meta: %w", err)
 		}
-		if opts.ProjectID != 0 && (db.IsFederationLocalMetaKey(rec.Key) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
+		if opts.ProjectID != 0 && (omitFederationLocalMeta(rec.Key, selectedProjectUID) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
 		if opts.ProjectID != 0 && rec.Key == "project_access_revision" {
@@ -872,6 +893,7 @@ func exportIssues(ctx context.Context, d exportQuerier, enc *Encoder, opts Expor
 			return rec, fmt.Errorf("issue %d metadata is invalid JSON", rec.ID)
 		}
 		rec.Metadata = jsontext.Value(metadata)
+		opts.countAttachments(rec.Metadata)
 		return rec, nil
 	})
 }

@@ -79,6 +79,12 @@ func prepareDaemonAuth(
 	nonLoopbackAPIListener := endpoint.Network == kitdaemon.NetworkTCP && nonLoopbackListen(endpoint.Address)
 	nonLoopbackBackend := nonLoopbackAPIListener ||
 		(endpoint.Network == kitdaemon.NetworkUnix && nonLoopbackListen(cfg.Web.Listen))
+	if cfg.Web.HasLocalPublicOrigin() {
+		if nonLoopbackBackend {
+			return errors.New("web.local_hostnames requires loopback listen addresses")
+		}
+		webOriginExposed = false
+	}
 	exposed := nonLoopbackBackend || webOriginExposed
 	secureWebOrigin := webOriginExposed && webOriginHTTPS && !nonLoopbackBackend
 	trustedProxySession := trustedProxyBrowserSession(endpoint, cfg.Web, *auth)

@@ -55,6 +55,8 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg httpd.Config) {
 			adopt = *b.Adopt
 		}
 		result, err := publisher.Publish(ctx, issuesync.PublishRequest{ProjectID: in.ProjectID, IssueID: issue.ID, Provider: provider, Actor: actor, Adopt: adopt, ResolveNotCreated: b.ResolveNotCreated, AttemptUID: b.Attempt, Message: b.Message})
+		// The scheduler may have skipped this binding while publishing held it.
+		wakeIssueSync(cfg, provider)
 		if err != nil {
 			return nil, issuePublishError(err, provider, b.Attempt)
 		}

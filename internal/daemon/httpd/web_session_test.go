@@ -81,7 +81,6 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "daemon roster", method: http.MethodGet, path: "/api/v1/ui/daemons", want: http.StatusNoContent},
 		{name: "local embeddings status", method: http.MethodGet, path: "/api/v1/embeddings/local", want: http.StatusNoContent},
 		{name: "local embeddings setup", method: http.MethodPost, path: "/api/v1/embeddings/local", want: http.StatusNoContent},
-		{name: "local embeddings restart", method: http.MethodPost, path: "/api/v1/embeddings/local/restart", want: http.StatusNoContent},
 		{name: "daemon settings", method: http.MethodGet, path: "/api/v1/daemon/settings", want: http.StatusNoContent},
 		{name: "save daemon settings", method: http.MethodPut, path: "/api/v1/daemon/settings", want: http.StatusNoContent},
 		{name: "project sync status", method: http.MethodGet, path: "/api/v1/projects/7/federation/status", want: http.StatusNoContent},
@@ -190,6 +189,7 @@ func TestIssueScopedBrowserSessionUsesSameRouteAllowlist(t *testing.T) {
 	}{
 		{name: "local embeddings status", method: http.MethodGet, path: "/api/v1/embeddings/local", want: http.StatusNoContent},
 		{name: "ordinary issue read", method: http.MethodGet, path: "/api/v1/projects/1/issues/abc4", want: http.StatusNoContent},
+		{name: "attachment link denied", method: http.MethodPost, path: "/api/v1/projects/1/issues/abc4/attachments/links", want: http.StatusForbidden},
 		{name: "cron fleet read denied", method: http.MethodGet, path: "/api/v1/cron/jobs", want: http.StatusForbidden},
 		{name: "cron run pruning denied", method: http.MethodPost, path: "/api/v1/projects/1/cron/runs/actions/prune", want: http.StatusForbidden},
 		{name: "recurrence denied", method: http.MethodGet, path: "/api/v1/projects/1/recurrences", want: http.StatusForbidden},
@@ -475,7 +475,7 @@ func TestBrowserMutation(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	assert.Equal(t, http.StatusForbidden, response.Code)
 
-	request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/embeddings/local/restart", nil)
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/embeddings/local", nil)
 	request.AddCookie(manager.Cookie(bootstrap.Cookie))
 	request.Header.Set(WebSessionHeader, bootstrap.Session)
 	request.Header.Set(WebCSRFHeader, bootstrap.CSRF)

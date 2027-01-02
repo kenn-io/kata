@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Semantic search technical notes
@@ -47,8 +47,9 @@ Federated projects do not each embed everything they store:
 
 - A direct spoke does not embed shared projects. It sends each search over them
   to its hub, which ranks them with its own index and embedding provider.
-- Negotiated relays reuse vectors from one selected producer when the recipe
-  matches; only that producer generates missing shared vectors. See
+- The root and daemons joined with `kata federation bridge connect` reuse
+  issue vectors from one selected producer when the input and recipe match;
+  only that producer generates missing shared vectors. See
   [sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 - Local-only projects embed locally.
 
@@ -209,7 +210,7 @@ One goroutine, started only when embeddings are configured. Each cycle does
 two things: refresh the sidecar mirror from the canonical store (upsert rows
 whose `content_revision` or `project_uid` differs from the mirror's; remove
 rows, and their vectors in every generation, for issues that left the
-feed because they were purged or their project was deleted), then run kit's
+feed because they were soft-deleted, purged, or their project was deleted), then run kit's
 `Fill` for the
 desired generation, which embeds
 any mirror row that generation doesn't yet cover. There is no separate
@@ -257,7 +258,7 @@ The next refresh after a deletion removes the mirror row and its vectors in
 every generation (the same path that handles purge and project deletion), so
 an `include_deleted` search ranks soft-deleted issues lexically only; their
 semantic recall returns when a restore puts them back in the feed and the
-reconciler re-embeds them.
+reconciler indexes them again.
 
 Cycle: wake on a debounced (~1–2s) post-commit nudge, on startup, and on a
 periodic safety sweep (~5m) that recovers anything missed across restarts.
@@ -268,7 +269,7 @@ error mid-fill. Because `content_revision` moves only on real content
 change, status flips and comment adds never enter the issue queue, so there is no
 hash-recompute or no-op-touch step. The one inefficiency is a title/body edit
 that reverts to a prior value (`A→B→A`): the counter advances both times, so
-the unchanged content is re-embedded once. That is rare and harmless, and
+the unchanged content can be re-embedded once. That is rare and harmless, and
 buys a simpler, exact dirty signal over carrying a content hash.
 
 Failure classes:
@@ -333,9 +334,10 @@ share sidecar state. It is derived state, rebuildable from
 `kata.db` at any time: a structural mismatch in the mirror schema version
 (`vector_meta`) deletes and recreates the file rather than migrating it in
 place, and an operator can delete it outright; the reconciler rebuilds it
-by re-embedding on the next cycle. It is therefore excluded from backup
-guidance and not part of the JSONL export contract (see "JSONL export/import"
-below).
+on the next cycle, re-embedding issues without a matching embedding
+artifact and, when enabled, the comments this daemon embeds. It is therefore
+excluded from backup guidance and not part of the JSONL export contract (see
+"JSONL export/import" below).
 
 kata owns two tables in the sidecar: `vector_meta` (the schema-version guard
 above) and `issue_mirror(issue_uid TEXT PRIMARY KEY, project_uid TEXT,
@@ -363,8 +365,9 @@ daemon's runtime role needs DML only. Generations carry `id`, `gen_key`,
 `fingerprint`, `dimension`, and `state`; stamps and chunks use `generation_id`
 and `doc_key`. The mirror has no `embed_gen` column. Chunk embeddings use
 unbounded `public.halfvec` so model dimensions can change without runtime DDL.
-Both forms are derived state and portable JSONL restore deliberately rebuilds
-them from issues and, when enabled, comments.
+Both forms are derived state, and portable JSONL restore deliberately rebuilds
+them from issues, any matching embedding artifacts (see "JSONL export/import"
+below) and, when enabled, comments.
 
 Every PostgreSQL reconciler polls for a database/schema-scoped advisory lease
 on a dedicated connection before touching this derived state and holds it for
@@ -401,10 +404,15 @@ incrementally after that cutover.
 
 ### JSONL export/import
 
-Vectors are not exported. JSONL export dropped the `issue_embedding` record
-kind kata's earlier single-table embeddings design used to emit; the
-sidecar is treated the same as SQLite's FTS index: cheap, trigger- or
-reconciler-rebuilt derived state that does not earn export cost. Import
+The only vectors in JSONL exports are retained embedding artifacts, which the
+reconciler reuses after a restore when the input and recipe match. Issue
+vectors indexed before v0.19.0 and not re-embedded since or too large for an
+artifact are left out and embedded again. Comment vectors are also left out,
+and embedded again after a restore only when comment embeddings are enabled.
+JSONL export dropped the `issue_embedding` record kind kata's earlier
+single-table embeddings design used to emit; the sidecar is treated the same
+as SQLite's FTS index: cheap, trigger- or reconciler-rebuilt derived state that
+does not earn export cost. Import
 still recognizes the `issue_embedding` kind for archives written by older
 kata versions: it acknowledges and drops each such record without error, and
 the reconciler re-embeds the affected issues on the next cycle from live
@@ -478,8 +486,12 @@ batches, skipping hits below the similarity floor. A full comment window
 with no extra chunk to probe needs no deeper search on its own.
 Kata retries at 1,000 chunks per source if the next chunk in either window
 meets the similarity floor and either the result is short or the chunk outranks
-the last retained issue. Only status or
-label filters can trigger the candidate ceiling warning.
+the last retained issue. The candidate ceiling warning appears when that
+retry still leaves relevant chunks unread and too few issues to fill the page.
+Status or label filters can cause this, as can issues with many matching
+chunks. The ceiling makes an explicit mode return 503 only when the page is
+short because of filters or, on a direct spoke, because the hub's hits include
+issues deleted locally.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg
@@ -541,7 +553,7 @@ The CLI has three output surfaces, each handled to a precise shape:
 - `--json`: the response envelope is passed through unchanged
   (`printSearchResults` JSON branch, `internal/cli/issuecmd/search.go`), so `mode`,
   `degraded`, and `degraded_reason` appear automatically.
-- Agent mode (`internal/cli/issuecmd/search.go:116`) is a machine surface governed by
+- Agent mode (`printSearchResults` agent branch, `internal/cli/issuecmd/search.go`) is a machine surface governed by
   `docs/reference/agent-output.md`, where field order is part of the
   contract and new fields may be *appended* without an `agent_format`
   version bump. So `mode` is appended after the existing header fields, in
@@ -554,7 +566,7 @@ The CLI has three output surfaces, each handled to a precise shape:
   takes the `api_schema_version` bump, since its JSON envelope always carries
   `mode`. The compatibility test pins the appended field order, `mode=lexical`
   on an unconfigured daemon, and unchanged lexical score semantics.
-- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `internal/cli/issuecmd/search.go:142`)
+- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `printSearchResults` human branch, `internal/cli/issuecmd/search.go`)
   is an ergonomic surface. The header rule is keyed on whether the output is
   the plain baseline, not on the effective mode alone: a leading
   `# mode=<mode>` line (carrying a `degraded: <reason>` note when present)
@@ -577,7 +589,8 @@ The CLI has three output surfaces, each handled to a precise shape:
 | Embeddings unconfigured | `auto` → lexical, `mode:"lexical"`, not degraded (it is the baseline); explicit `hybrid`/`semantic` → 400 |
 | Embedder unreachable at query | `auto` → lexical + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
 | Query embed dims ≠ configured dims | Treated as embed failure (degraded / 503) + health error |
-| Label-filtered candidate ceiling exhausted before filling the requested limit | `auto` → reachable hybrid results + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
+| Status or label filters exhaust the candidate ceiling before filling the requested limit | `auto` → reachable hybrid results + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
+| Multiple passages from the same issue exhaust the candidate ceiling without filters | `auto`, `hybrid`, and `semantic` return available results with `degraded:true` and a reason |
 | Embedder unreachable in reconciler | Backoff per failure class; backlog grows; search unaffected (FTS carries) |
 | Definitive 4xx in reconciler | Max backoff immediately + health error; no hot loop |
 | Rows not yet embedded (reconciler backlog) | Invisible to vector leg (not yet stamped in the active generation), carried by FTS leg; not degradation |
@@ -593,7 +606,7 @@ the storage-conformance bullet below describes the original v1 test plan
 against the single-table design; `internal/vector`'s actual suite covers
 the backend-native equivalents instead: mirror refresh and staleness, fill and
 backfill, generation cutover with reclaim, project filtering, soft-delete
-retention (removal only on purge or project deletion), and mirror
+removal on the next mirror refresh (re-indexed on restore), and mirror
 version-mismatch handling.
 
 - `internal/embedding` against an `httptest` fake: wire shape, key attached

@@ -1,4 +1,4 @@
-package mcpserver
+package mcpevents
 
 import (
 	"bytes"
@@ -10,8 +10,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-
-	"go.kenn.io/kata/internal/mcpevents"
 )
 
 // maxEventsBodyBytes bounds the body the Mcp-Name guard buffers. Events
@@ -29,7 +27,7 @@ func isEventsNameMethod(method string) bool {
 	return false
 }
 
-// eventsNameHeaderHandler requires Mcp-Name to equal params.name for the
+// NameHeaderHandler requires Mcp-Name to equal params.name for the
 // name-addressed events/* methods. It belongs on the 2026-07-28 path only. It
 // decides from the Mcp-Method header alone and never touches the body of other
 // methods.
@@ -38,11 +36,12 @@ func isEventsNameMethod(method string) bool {
 // single requests the SDK rejects (HTTP 400, -32020) any request whose
 // Mcp-Method is missing or differs from the body's method. A request that
 // lies about its method never reaches the inner handler. If an SDK upgrade
-// drops that check, TestEventsNameHeaderRelyOnSDKMethodHeaderValidation fails.
+// drops that check, TestEventsNameHeaderRelyOnSDKMethodHeaderValidation in
+// internal/mcp fails.
 //
 // Like the SDK, a body over the limit is answered with HTTP 413 and a
 // plain-text "request body exceeds N bytes".
-func eventsNameHeaderHandler(next http.Handler) http.Handler {
+func NameHeaderHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || !isEventsNameMethod(r.Header.Get("Mcp-Method")) {
 			next.ServeHTTP(w, r)
@@ -157,7 +156,7 @@ func writeHeaderMismatch(w http.ResponseWriter, id jsontext.Value) {
 	body, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
-		"error":   map[string]any{"code": mcpevents.CodeHeaderMismatch, "message": mcpevents.WireName(mcpevents.CodeHeaderMismatch), "data": map[string]string{"header": "Mcp-Name"}},
+		"error":   map[string]any{"code": CodeHeaderMismatch, "message": WireName(CodeHeaderMismatch), "data": map[string]string{"header": "Mcp-Name"}},
 	})
 	if err != nil {
 		http.Error(w, "header mismatch: Mcp-Name", http.StatusBadRequest)

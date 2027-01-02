@@ -49,17 +49,19 @@ func (SystemClock) After(d time.Duration) <-chan time.Time { return time.After(d
 type Schedule struct {
 	settings Settings
 	dir      string
+	prepared bool
 }
 
-// New prepares an owner-only subdirectory keyed by the selected storage.
+// New validates settings and prepares a schedule for the storage's backup
+// subdirectory. The subdirectory is created on the first reachable snapshot
+// attempt (and validated thereafter so an unmounted drive is not recreated on
+// an empty mount point), allowing startup to proceed when the destination is
+// unavailable.
 func New(settings Settings) (*Schedule, error) {
 	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || settings.InitialDelay < 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
 		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, non-negative initial delay, and an exporter")
 	}
 	dir := filepath.Join(settings.Dir, settings.StorageID)
-	if err := safefileio.EnsurePrivateDir(dir); err != nil {
-		return nil, fmt.Errorf("backup directory: %w", err)
-	}
 	return &Schedule{settings: settings, dir: dir}, nil
 }
 
@@ -98,6 +100,14 @@ func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
 }
 
 func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
+	checkDir := safefileio.ValidatePrivateDir
+	if !s.prepared {
+		checkDir = safefileio.EnsurePrivateDir
+	}
+	if err := checkDir(s.dir); err != nil {
+		return fmt.Errorf("backup directory: %w", err)
+	}
+	s.prepared = true
 	var suffix [3]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err

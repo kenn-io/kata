@@ -13,12 +13,12 @@ import (
 const (
 	canonicalColumnFingerprint     = "1a377184b35cacf763eed30854ca8d874a73919bef08511acd72268f7334aab1"
 	canonicalConstraintFingerprint = "213ea92fe4e18e8bdf05dcbe43fa780c4a8ca7b9a3eca319a077ff6aa37b0ed5"
-	canonicalIndexFingerprint      = "23c162ec6af6e8263b92e8e84d792e48767a76b2878952c1518a09810de5c4c5"
+	canonicalIndexFingerprint      = "7cb83abe42b0c3be6c461315c9e08b48d52190fa7225d453eda95aa7c0fd8983"
 	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
 	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
 	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
-	canonicalFunctionFingerprint   = "1d6c4c4600d14871d18bd152b2ac3d83cff4a8e673242f11930b19a32e2645e3"
+	canonicalFunctionFingerprint   = "82eaee2def908b6e7b7a1bdcb542b7dc4e6547194d1e7c8722c693921070cd9d"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
 )
 
@@ -92,7 +92,7 @@ idx_issues_project_created idx_issues_created idx_issues_uid_prefix idx_issues_p
 uniq_issues_project_short_id issues_recurrence_occurrence_uniq idx_comments_issue idx_comments_reply_to idx_comments_uid_handle
 uniq_one_parent_per_child idx_links_from idx_links_to idx_links_from_uid idx_links_to_uid
 idx_issue_labels_label idx_events_project idx_events_issue idx_events_related
-idx_events_issue_uid idx_events_issue_uid_id idx_events_moved_from idx_events_moved_from_id idx_events_project_moves idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
+idx_events_issue_uid idx_events_issue_uid_id idx_events_issue_status idx_events_moved_from idx_events_moved_from_id idx_events_project_moves idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
 idx_events_claim_violated idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency idx_events_close_idempotency idx_events_close_message_search idx_events_next_claim
 idx_purge_log_reset idx_purge_log_project_reset idx_purge_log_issue idx_purge_log_issue_uid
 idx_purge_log_project_uid idx_purge_log_origin_instance idx_purge_log_short_id
@@ -237,7 +237,13 @@ func (s *Store) validateCanonicalColumns(ctx context.Context, vectorsInstalled b
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate postgres schema %q columns: %w", s.schema, err)
 	}
-	for table, columns := range expectedTables {
+	tables := make([]string, 0, len(expectedTables))
+	for table := range expectedTables {
+		tables = append(tables, table)
+	}
+	sort.Strings(tables)
+	for _, table := range tables {
+		columns := expectedTables[table]
 		expected := strings.Split(columns, ",")
 		if len(actual[table]) != len(expected) {
 			for _, column := range expected {
