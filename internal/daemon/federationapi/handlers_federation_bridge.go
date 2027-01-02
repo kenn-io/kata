@@ -531,12 +531,19 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 		return db.ErrRelayResetNeedsUpstream
 	}
 	cred, ok, err := credStore.FederationCredential(ctx, binding.HubProjectUID)
-	if err != nil || !ok || strings.TrimSpace(cred.Token) == "" {
+	if err != nil || !ok || strings.TrimSpace(cred.Token) == "" || cred.LeavePending || cred.RelayEnrollmentPending {
 		return db.ErrRelayResetNeedsUpstream
 	}
 	baseURL, err := httpurl.CanonicalHTTPBaseURL(binding.HubURL)
 	if err != nil {
 		return err
+	}
+	credBaseURL, err := httpurl.CanonicalHTTPBaseURL(cred.HubURL)
+	if err != nil || credBaseURL != baseURL || cred.HubProjectID != binding.HubProjectID {
+		return db.ErrRelayResetNeedsUpstream
+	}
+	if cred.Actor != "" && binding.Actor != "" && cred.Actor != binding.Actor {
+		return db.ErrRelayResetNeedsUpstream
 	}
 	opts := clientpkg.Opts{
 		AllowInsecure: binding.AllowInsecure,
@@ -559,6 +566,7 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 			return err
 		}
 	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	nextEpoch := binding.RelayConfig.ResetEpoch + 1
 	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/federation/relay/reset?epoch=%d", baseURL, binding.HubProjectID, nextEpoch)
 	if minRootEpoch > 0 {

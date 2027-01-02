@@ -221,3 +221,78 @@ func TestFederationBridgeSignedUpstreamCheckpointFetch(t *testing.T) {
 		require.EqualValues(t, 2, checkpoint.Translation.Authority.Epoch)
 	})
 }
+
+// Upstream checkpoint fetch for a downstream leaf must refuse to send a saved
+// credential whose hub origin, project ID, or pending-leave state does not
+// match the project's federation binding.
+func TestFederationBridgeUpstreamCheckpointFetchChecksCredentialOrigin(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*config.FederationCredential)
+	}{
+		{
+			name:   "mismatched hub origin",
+			mutate: func(c *config.FederationCredential) { c.HubURL = "https://other-hub.example" },
+		},
+		{
+			name:   "mismatched hub project id",
+			mutate: func(c *config.FederationCredential) { c.HubProjectID += 99 },
+		},
+		{
+			name:   "leave pending",
+			mutate: func(c *config.FederationCredential) { c.LeavePending = true },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newSigningBridgeFixture(t)
+				body := bridgeConnectBody(f.hubProject.Name, false)
+				body["serve_downstream"] = true
+				keyHome := t.TempDir()
+				require.NoError(t, os.Chmod(keyHome, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+				t.Setenv("HOME", keyHome)
+				t.Setenv("USERPROFILE", keyHome)
+				require.NoError(t, atomicfile.WriteFile(filepath.Join(keyHome, "bridge.key"), []byte(strings.Repeat("b", 64)), atomicfile.WithPrivate()))
+				body["signing_key_id"] = f.source.KeyID
+				body["signing_key_file"] = "~/bridge.key"
+				code, _, raw := f.local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
+				require.Equal(t, http.StatusOK, code, string(raw))
+
+				project, err := f.localStore.ProjectByUID(t.Context(), f.hubProject.UID)
+				require.NoError(t, err)
+				_, _, err = f.localStore.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+					PlaintextToken: "local-member-token", Actor: "local-member", AdminActor: "admin",
+				})
+				require.NoError(t, err)
+				const leafAuth = "leaf-origin-check"
+				enrollReq := map[string]any{
+					"spoke_instance_uid": "01JZZZZZZZZZZZZZZZZZZZZZZY",
+					"project_id":         project.ID,
+					"capabilities":       "claim,pull,push",
+					"token":              leafAuth,
+					"relay":              map[string]any{"protocol_version": db.RelayProtocolVersion, "serve_downstream": false},
+				}
+				code, _, raw = f.local.Request(t, http.MethodPost, "/api/v1/federation/enrollments", "", enrollReq, map[string]string{
+					"Authorization": "Bearer local-member-token",
+				})
+				require.Equal(t, http.StatusOK, code, string(raw))
+
+				credStore := config.DefaultFederationCredentialStore()
+				cred, found, err := credStore.FederationCredential(t.Context(), f.hubProject.UID)
+				require.NoError(t, err)
+				require.True(t, found)
+				tc.mutate(&cred)
+				require.NoError(t, credStore.StoreFederationCredential(t.Context(), f.hubProject.UID, cred))
+
+				time.Sleep(federationsigning.Quarantine)
+				path := fmt.Sprintf("/api/v1/projects/%d/federation/relay/reset?epoch=2", project.ID)
+				code, _, raw = f.local.Request(t, http.MethodGet, path, "", nil, map[string]string{
+					"Authorization":         "Bearer " + leafAuth,
+					"X-Kata-Event-Features": db.SupportedEventFeatures,
+				})
+				require.Equal(t, http.StatusConflict, code, "expected 409 when saved credential fails origin/binding check, got %d: %s", code, string(raw))
+			})
+		})
+	}
+}
