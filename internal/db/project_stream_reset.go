@@ -19,10 +19,17 @@ type projectStreamResetQuery interface {
 // PurgeResetProjects finds streams whose retained events will disappear.
 // Move payloads also identify former streams when their creation was compacted.
 func PurgeResetProjects(ctx context.Context, tx projectStreamResetQuery, issue Issue) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT p.uid,e.type,e.payload FROM events e
+	// Keep all four branches at the top level of the OR so both SQLite
+	// (MULTI-INDEX OR) and PostgreSQL (BitmapOr) use the event indexes.
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT p.uid,
+ CASE WHEN e.type='issue.moved' THEN e.type ELSE '' END,
+ CASE WHEN e.type='issue.moved' THEN e.payload ELSE '' END
+ FROM events e
  JOIN projects p ON p.id=e.project_id
- WHERE e.issue_id=$1 OR e.issue_uid=$2 OR ((e.related_issue_id=$1 OR e.related_issue_uid=$2)
- AND e.type NOT IN ('issue.links_changed','issue.commented'))`, issue.ID, issue.UID)
+ WHERE e.issue_id=$1
+    OR e.issue_uid=$2
+    OR (e.related_issue_id=$1 AND e.type NOT IN ('issue.links_changed','issue.commented'))
+    OR (e.related_issue_uid=$2 AND e.type NOT IN ('issue.links_changed','issue.commented'))`, issue.ID, issue.UID)
 	if err != nil {
 		return nil, err
 	}

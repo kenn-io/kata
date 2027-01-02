@@ -346,10 +346,11 @@ func purgeCascade(
 	// to it. Mutation events that ARE about this issue (issue_id matches)
 	// are still removed.
 	eventsWhere, eventsArgs := purgeEventsCleanupWhere(issue)
+	var eventCount int64
 	var minEventID, maxEventID sql.NullInt64
 	if err := c.QueryRowContext(ctx,
-		`SELECT MIN(e.id), MAX(e.id) FROM events e WHERE `+eventsWhere,
-		eventsArgs...).Scan(&minEventID, &maxEventID); err != nil {
+		`SELECT count(*), MIN(e.id), MAX(e.id) FROM events e WHERE `+eventsWhere,
+		eventsArgs...).Scan(&eventCount, &minEventID, &maxEventID); err != nil {
 		return 0, fmt.Errorf("scan event id range: %w", err)
 	}
 
@@ -370,11 +371,6 @@ func purgeCascade(
 	if err != nil {
 		return 0, fmt.Errorf("count labels: %w", err)
 	}
-	eventCount, err := scanCount(ctx, c,
-		`SELECT count(*) FROM events e WHERE `+eventsWhere, eventsArgs...)
-	if err != nil {
-		return 0, fmt.Errorf("count events: %w", err)
-	}
 
 	affectedProjects, err := db.PurgeResetProjects(ctx, c, issue)
 	if err != nil {
@@ -391,7 +387,7 @@ func purgeCascade(
 	// they must go before the issues row in step 7. Mutual ordering between
 	// the four below is otherwise free.
 	if _, err := c.ExecContext(ctx,
-		`DELETE FROM events WHERE id IN (SELECT e.id FROM events e WHERE `+eventsWhere+")", eventsArgs...); err != nil {
+		`DELETE FROM events AS e WHERE `+eventsWhere, eventsArgs...); err != nil {
 		return 0, fmt.Errorf("delete events: %w", err)
 	}
 	// Detach surviving aggregated issue.links_changed events from the
@@ -640,7 +636,9 @@ func lookupIssueIncludingDeleted(ctx context.Context, r sqlReader, issueID int64
 // (issue.created with an initial-link to this issue, issue.links_changed
 // with this issue in a *_uids slice) are likewise PRESERVED.
 func purgeEventsCleanupWhere(issue db.Issue) (string, []any) {
-	clause := `(e.issue_id = ? OR e.issue_uid = ? OR ((e.related_issue_id = ? OR e.related_issue_uid = ?) AND e.type NOT IN ('issue.links_changed', 'issue.commented')))`
+	// Keep all four branches at the top level of the OR so SQLite can use
+	// MULTI-INDEX OR over the existing single-column event indexes.
+	clause := `(e.issue_id = ? OR e.issue_uid = ? OR (e.related_issue_id = ? AND e.type NOT IN ('issue.links_changed', 'issue.commented')) OR (e.related_issue_uid = ? AND e.type NOT IN ('issue.links_changed', 'issue.commented')))`
 	args := []any{issue.ID, issue.UID, issue.ID, issue.UID}
 	return clause, args
 }

@@ -251,6 +251,35 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			args = append(args, string(encoded))
 		}
 	} else {
+		if r.params.ProjectID != 0 {
+			rowFilter = "AND i.project_id = ? " + rowFilter
+			filterArgs = append([]any{r.params.ProjectID}, filterArgs...)
+		} else {
+			rowFilter += " AND i.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)"
+			if ids := r.params.AllowedProjectIDs; ids != nil {
+				encoded, _ := json.Marshal(ids)
+				rowFilter += " AND i.project_id IN (SELECT value FROM json_each(?))"
+				filterArgs = append(filterArgs, string(encoded))
+			}
+		}
+		closeArgs := slices.Clone(filterArgs)
+		closeFilter := "1=1 " + rowFilter + " AND " + authorizedEventPredicate(ctx, &closeArgs)
+		if r.params.CurrentProjectClosesOnly {
+			closeFilter += " AND e.project_id = i.project_id"
+		}
+		// Federation can supply a related issue even on a close event.
+		if scopeFilter.Len() != 0 {
+			closeFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
+ OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"
+			closeArgs = append(closeArgs, scopeArgs...)
+		}
+		if len(substrings) == 0 {
+			fastOut, handled, err := d.searchAllFast(ctx, phrases, colPhrase, limit, r.params.StableOrder, rowFilter, filterArgs, closeFilter, closeArgs)
+			if handled {
+				return fastOut, err
+			}
+		}
+
 		// Match words as rows with a fixed statement shape and one JSON parameter.
 		words, err := json.Marshal(phrases)
 		if err != nil {
@@ -289,17 +318,6 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			closeIn = " AND i.id + 0 IN (SELECT id FROM anchor)"
 			args = append(args, anchor)
 		}
-		if r.params.ProjectID != 0 {
-			rowFilter = "AND i.project_id = ? " + rowFilter
-			filterArgs = append([]any{r.params.ProjectID}, filterArgs...)
-		} else {
-			rowFilter += " AND i.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)"
-			if ids := r.params.AllowedProjectIDs; ids != nil {
-				encoded, _ := json.Marshal(ids)
-				rowFilter += " AND i.project_id IN (SELECT value FROM json_each(?))"
-				filterArgs = append(filterArgs, string(encoded))
-			}
-		}
 		args = append(args, string(words))
 		for range 2 {
 			args = append(args, filterArgs...)
@@ -307,17 +325,6 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		for range 2 {
 			args = append(args, string(cjk))
 			args = append(args, filterArgs...)
-		}
-		closeArgs := slices.Clone(filterArgs)
-		closeFilter := "1=1 " + rowFilter + " AND " + authorizedEventPredicate(ctx, &closeArgs)
-		if r.params.CurrentProjectClosesOnly {
-			closeFilter += " AND e.project_id = i.project_id"
-		}
-		// Federation can supply a related issue even on a close event.
-		if scopeFilter.Len() != 0 {
-			closeFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
- OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"
-			closeArgs = append(closeArgs, scopeArgs...)
 		}
 		args = append(args, closeArgs...)
 		args = append(args, string(cjk))

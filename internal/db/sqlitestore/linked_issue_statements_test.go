@@ -17,3 +17,12 @@ func TestLinkedIssueStatements(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	testenv.CheckLinkedIssueStatements(t, store)
 }
+
+func TestShowIssueLinkStatements(t *testing.T) {
+	// Not parallel: the test swaps a package-wide statement counting hook.
+	t.Cleanup(sqlitestore.CountStatementsForTest())
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	testenv.CheckShowIssueLinkStatements(t, store)
+}

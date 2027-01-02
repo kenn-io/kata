@@ -405,3 +405,101 @@ func TestSearchCommentPage(t *testing.T) {
 	store := openTestDB(t)
 	dbtest.CheckSearchCommentPage(t, store)
 }
+
+func TestSearchFTS_FastPathContracts(t *testing.T) {
+	t.Parallel()
+	d, ctx, p := setupTestProject(t)
+
+	// Seed 5 issues matching "alpha" in title/body (low density) so Limit=3
+	// triggers single-word threshold pruning against comments_fts.
+	pad := "filler filler filler filler filler filler filler filler filler filler"
+	lowIssues := make([]db.Issue, 5)
+	for i := range lowIssues {
+		lowIssues[i] = createTesterIssueWithBody(ctx, t, d, p.ID, "alpha", pad)
+	}
+	// Add a matching comment on lowIssues[0] (must surface "comments" in
+	// MatchedIn even though its comment score is below the top-3 floor).
+	addTesterComment(ctx, t, d, lowIssues[0].ID, "alpha "+pad+" "+pad)
+
+	// Add an issue whose title/body do NOT contain "alpha", but whose dense
+	// comment outscores the low-density issues and must enter the top-3 page.
+	commentWinner := createTesterIssueWithBody(ctx, t, d, p.ID, "unrelated", "nothing")
+	olderC, _, err := d.CreateComment(ctx, db.CreateCommentParams{IssueID: commentWinner.ID, Author: "tester", Body: "alpha alpha alpha"})
+	require.NoError(t, err)
+	newerC, _, err := d.CreateComment(ctx, db.CreateCommentParams{IssueID: commentWinner.ID, Author: "tester", Body: "alpha alpha"})
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `UPDATE comments SET created_at = CASE WHEN id = ? THEN '2020-01-01T00:00:00Z' ELSE '2020-01-02T00:00:00Z' END WHERE id IN (?, ?)`, olderC.ID, olderC.ID, newerC.ID)
+	require.NoError(t, err)
+
+	// Add a close message containing "alpha" to lowIssues[1]; it must surface
+	// "close_message" in MatchedIn without disturbing positive ranking.
+	_, _, changed, err := d.CloseIssue(ctx, lowIssues[1].ID, "done", "tester", "alpha fixed", nil)
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	// Add a close-only issue matching "alpha" only in its close message.
+	closeOnly := createTesterIssueWithBody(ctx, t, d, p.ID, "silent", "quiet")
+	_, _, changed, err = d.CloseIssue(ctx, closeOnly.ID, "done", "tester", "alpha resolved", nil)
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	// Single-word with Limit=3 (threshold active): commentWinner must rank first
+	// with newerC as MatchedComment; lowIssues[0] must include "comments";
+	// lowIssues[1] must include "close_message"; closeOnly must not displace them.
+	top3, err := d.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: "alpha", Limit: 3})
+	require.NoError(t, err)
+	require.Len(t, top3, 3)
+	assert.Equal(t, commentWinner.ID, top3[0].Issue.ID)
+	assert.Equal(t, []string{"comments"}, top3[0].MatchedIn)
+	require.NotNil(t, top3[0].MatchedComment)
+	assert.Equal(t, newerC.ID, top3[0].MatchedComment.ID)
+	assert.Equal(t, lowIssues[0].ID, top3[1].Issue.ID)
+	assert.Equal(t, []string{"title", "comments"}, top3[1].MatchedIn)
+	assert.Nil(t, top3[1].MatchedComment)
+	assert.Equal(t, lowIssues[1].ID, top3[2].Issue.ID)
+	assert.Equal(t, []string{"title", "close_message"}, top3[2].MatchedIn)
+
+	// With Limit=20, closeOnly fills the tail at score 0.
+	allAlpha, err := d.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: "alpha", Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, allAlpha, 7)
+	assert.Equal(t, closeOnly.ID, allAlpha[6].Issue.ID)
+	assert.Zero(t, allAlpha[6].Score)
+	assert.Equal(t, []string{"close_message"}, allAlpha[6].MatchedIn)
+
+	// Multi-word with pure-issue match, comment-assisted match, and close-only
+	// fallback (plus a comment+close issue verifying in_close clears MatchedComment).
+	pureMulti := createTesterIssueWithBody(ctx, t, d, p.ID, "cobalt quartz", "cobalt quartz "+pad)
+	crossMulti := createTesterIssueWithBody(ctx, t, d, p.ID, "cobalt", "")
+	addTesterComment(ctx, t, d, crossMulti.ID, "quartz quartz")
+	closeMulti := createTesterIssueWithBody(ctx, t, d, p.ID, "cobalt", "")
+	_, _, changed, err = d.CloseIssue(ctx, closeMulti.ID, "done", "tester", "quartz close", nil)
+	require.NoError(t, err)
+	require.True(t, changed)
+	// Comment-only match that also has a matching close message: MatchedIn has
+	// both, and in_close must clear MatchedComment.
+	commentAndClose := createTesterIssueWithBody(ctx, t, d, p.ID, "plain", "")
+	addTesterComment(ctx, t, d, commentAndClose.ID, "cobalt quartz")
+	_, _, changed, err = d.CloseIssue(ctx, commentAndClose.ID, "done", "tester", "quartz", nil)
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	multiHits, err := d.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: "cobalt quartz", Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, multiHits, 4)
+	byID := make(map[int64]db.SearchCandidate, len(multiHits))
+	for _, h := range multiHits {
+		byID[h.Issue.ID] = h
+	}
+	assert.Equal(t, []string{"title", "body"}, byID[pureMulti.ID].MatchedIn)
+	assert.Positive(t, byID[pureMulti.ID].Score)
+	assert.Equal(t, []string{"title", "comments"}, byID[crossMulti.ID].MatchedIn)
+	assert.Positive(t, byID[crossMulti.ID].Score)
+	assert.Nil(t, byID[crossMulti.ID].MatchedComment)
+	assert.Equal(t, []string{"comments", "close_message"}, byID[commentAndClose.ID].MatchedIn)
+	assert.Positive(t, byID[commentAndClose.ID].Score)
+	assert.Nil(t, byID[commentAndClose.ID].MatchedComment)
+	assert.Equal(t, closeMulti.ID, multiHits[3].Issue.ID)
+	assert.Zero(t, multiHits[3].Score)
+	assert.Equal(t, []string{"title", "close_message"}, multiHits[3].MatchedIn)
+}

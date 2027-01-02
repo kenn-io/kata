@@ -1744,20 +1744,19 @@ func filterAllowedIssueIDs(ids []int64, allowed map[int64]struct{}) []int64 {
 }
 
 // loadLinkOuts fetches every link involving issueID, resolving both endpoint
-// peers so the wire response carries a fully-populated LinkPeer (UID +
-// short_id + project + qualified_id) for each side. One IssueByID call per
-// endpoint is fine for show; pagination is a Plan 4 concern.
+// peers in one batch so the wire response carries a fully-populated LinkPeer
+// (UID + short_id + project + qualified_id) for each side.
 func loadLinkOuts(ctx context.Context, store db.Storage, issueID int64) ([]api.LinkOut, error) {
 	rows, err := store.LinksByIssue(ctx, issueID)
 	if err != nil {
 		return nil, err
 	}
-	names := &projectNames{store: store}
 	allowed, scoped, err := httpd.IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.LinkOut, 0, len(rows))
+	visible := make([]db.Link, 0, len(rows))
+	wanted := make(map[int64]struct{}, len(rows)+1)
 	for _, l := range rows {
 		if scoped {
 			if _, ok := allowed[l.FromIssueID]; !ok {
@@ -1767,26 +1766,36 @@ func loadLinkOuts(ctx context.Context, store db.Storage, issueID int64) ([]api.L
 				continue
 			}
 		}
-		fromIss, err := store.IssueByID(ctx, l.FromIssueID)
+		visible = append(visible, l)
+		wanted[l.FromIssueID] = struct{}{}
+		wanted[l.ToIssueID] = struct{}{}
+	}
+	if len(visible) == 0 {
+		return []api.LinkOut{}, nil
+	}
+	ids := slices.Sorted(maps.Keys(wanted))
+	issues, err := store.LinkedIssuesByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	names := &projectNames{store: store}
+	peers := make(map[int64]api.LinkPeer, len(ids))
+	for _, id := range ids {
+		issue, ok := issues[id]
+		if !ok {
+			return nil, db.ErrNotFound
+		}
+		peers[id], err = linkPeerForLinked(ctx, names, issue)
 		if err != nil {
 			return nil, err
 		}
-		toIss, err := store.IssueByID(ctx, l.ToIssueID)
-		if err != nil {
-			return nil, err
-		}
-		fromPeer, err := linkPeerFor(ctx, names, fromIss)
-		if err != nil {
-			return nil, err
-		}
-		toPeer, err := linkPeerFor(ctx, names, toIss)
-		if err != nil {
-			return nil, err
-		}
+	}
+	out := make([]api.LinkOut, 0, len(visible))
+	for _, l := range visible {
 		out = append(out, api.LinkOut{
 			ID:        l.ID,
-			From:      fromPeer,
-			To:        toPeer,
+			From:      peers[l.FromIssueID],
+			To:        peers[l.ToIssueID],
 			Type:      l.Type,
 			Author:    l.Author,
 			CreatedAt: l.CreatedAt,
