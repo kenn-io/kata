@@ -12,26 +12,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-type savedResetImportMapping struct {
-	ownerProjectID   int64
-	source           string
-	externalID       string
-	objectType       string
-	issueUID         string
-	commentUID       *string
-	linkFromUID      *string
-	linkToUID        *string
-	linkType         *string
-	label            *string
-	sourceUpdatedAt  *string
-	importedAt       string
-	observedStatus   *string
-	observedStatusAt *string
-	pendingEventUID  *string
-	remoteLocator    *string
-	sourceSnapshot   *string
-}
-
 // SaveFederationImportMappings snapshots a resetting project's import_mappings
 // (plus any cross-project link mappings whose link touches an issue in
 // projectID and will cascade-delete during reset) by immutable issue, comment,
@@ -259,7 +239,7 @@ UPDATE import_mappings
 
 func restoreFederationImportMappingsTx(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	const query = `
-SELECT owner_project_id, source, external_id, object_type, issue_uid,
+SELECT project_id, owner_project_id, source, external_id, object_type, issue_uid,
        comment_uid, link_from_uid, link_to_uid, link_type, label,
        source_updated_at, imported_at, observed_status, observed_status_at,
        pending_event_uid, remote_locator, source_snapshot
@@ -269,14 +249,14 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 	if err != nil {
 		return fmt.Errorf("load saved federation import mappings: %w", err)
 	}
-	var saved []savedResetImportMapping
+	var saved []db.FederationResetImportMappingExport
 	for rows.Next() {
-		var m savedResetImportMapping
+		var m db.FederationResetImportMappingExport
 		if err := rows.Scan(
-			&m.ownerProjectID, &m.source, &m.externalID, &m.objectType, &m.issueUID,
-			&m.commentUID, &m.linkFromUID, &m.linkToUID, &m.linkType, &m.label,
-			&m.sourceUpdatedAt, &m.importedAt, &m.observedStatus, &m.observedStatusAt,
-			&m.pendingEventUID, &m.remoteLocator, &m.sourceSnapshot,
+			&m.ProjectID, &m.OwnerProjectID, &m.Source, &m.ExternalID, &m.ObjectType, &m.IssueUID,
+			&m.CommentUID, &m.LinkFromUID, &m.LinkToUID, &m.LinkType, &m.Label,
+			&m.SourceUpdatedAt, &m.ImportedAt, &m.ObservedStatus, &m.ObservedStatusAt,
+			&m.PendingEventUID, &m.RemoteLocator, &m.SourceSnapshot,
 		); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scan saved federation import mapping: %w", err)
@@ -299,19 +279,22 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 	}
 	issueIDs := make(map[issueKey]int64, len(saved))
 	for _, m := range saved {
-		if !validSavedResetImportMapping(m) {
+		if m.OwnerProjectID <= 0 {
+			m.OwnerProjectID = projectID
+		}
+		if strings.TrimSpace(m.ImportedAt) == "" {
+			m.ImportedAt = time.Now().UTC().Format(db.EventTimestampFormat)
+		}
+		if db.ValidateFederationResetImportMappingExport(m) != nil {
 			continue
 		}
-		ownerProjectID := m.ownerProjectID
-		if ownerProjectID <= 0 {
-			ownerProjectID = projectID
-		}
-		key := issueKey{projectID: ownerProjectID, issueUID: m.issueUID}
+		ownerProjectID := m.OwnerProjectID
+		key := issueKey{projectID: ownerProjectID, issueUID: m.IssueUID}
 		issueID, cached := issueIDs[key]
 		ok := issueID > 0
 		if !cached {
 			var err error
-			issueID, ok, err = lookupReplayedIssueID(ctx, tx, ownerProjectID, m.issueUID)
+			issueID, ok, err = lookupReplayedIssueID(ctx, tx, ownerProjectID, m.IssueUID)
 			if err != nil {
 				return err
 			}
@@ -322,10 +305,10 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 		}
 		var commentID, linkID *int64
 		var label *string
-		switch m.objectType {
+		switch m.ObjectType {
 		case "issue":
 		case "comment":
-			id, ok, err := lookupReplayedCommentID(ctx, tx, issueID, *m.commentUID)
+			id, ok, err := lookupReplayedCommentID(ctx, tx, issueID, *m.CommentUID)
 			if err != nil {
 				return err
 			}
@@ -334,7 +317,7 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 			}
 			commentID = &id
 		case "link":
-			id, ok, err := lookupReplayedLinkID(ctx, tx, *m.linkType, *m.linkFromUID, *m.linkToUID)
+			id, ok, err := lookupReplayedLinkID(ctx, tx, *m.LinkType, *m.LinkFromUID, *m.LinkToUID)
 			if err != nil {
 				return err
 			}
@@ -343,14 +326,14 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 			}
 			linkID = &id
 		case "label":
-			ok, err := replayedLabelExists(ctx, tx, issueID, *m.label)
+			ok, err := replayedLabelExists(ctx, tx, issueID, *m.Label)
 			if err != nil {
 				return err
 			}
 			if !ok {
 				continue
 			}
-			label = m.label
+			label = m.Label
 		default:
 			continue
 		}
@@ -363,25 +346,21 @@ SELECT owner_project_id, source, external_id, object_type, issue_uid,
 SELECT issue_id
   FROM import_mappings
  WHERE source = $1 AND external_id = $2 AND object_type = $3 AND project_id = $4`,
-			m.source, m.externalID, m.objectType, ownerProjectID).Scan(&existingIssueID)
+			m.Source, m.ExternalID, m.ObjectType, ownerProjectID).Scan(&existingIssueID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("check existing federation import mapping: %w", err)
 		}
 		if err == nil && existingIssueID != issueID {
 			return fmt.Errorf("restore federation import mapping: %w", &db.ProjectMergeImportMappingCollisionError{
 				Mappings: []db.ProjectMergeImportMappingCollision{{
-					Source: m.source, ExternalID: m.externalID, ObjectType: m.objectType,
+					Source: m.Source, ExternalID: m.ExternalID, ObjectType: m.ObjectType,
 				}},
 			})
 		}
 
-		pendingEventUID, err := validateReplayedPendingEventUID(ctx, tx, ownerProjectID, m.pendingEventUID)
+		pendingEventUID, err := validateReplayedPendingEventUID(ctx, tx, ownerProjectID, m.PendingEventUID)
 		if err != nil {
 			return err
-		}
-		importedAt := m.importedAt
-		if strings.TrimSpace(importedAt) == "" {
-			importedAt = time.Now().UTC().Format(db.EventTimestampFormat)
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO import_mappings(
@@ -402,34 +381,15 @@ ON CONFLICT(source, external_id, object_type, project_id) DO UPDATE SET
 	pending_event_uid = excluded.pending_event_uid,
 	remote_locator = excluded.remote_locator,
 	source_snapshot = excluded.source_snapshot`,
-			m.source, m.externalID, m.objectType, ownerProjectID,
+			m.Source, m.ExternalID, m.ObjectType, ownerProjectID,
 			issueID, commentID, linkID, label,
-			m.sourceUpdatedAt, importedAt, m.observedStatus, m.observedStatusAt,
-			pendingEventUID, m.remoteLocator, m.sourceSnapshot,
+			m.SourceUpdatedAt, m.ImportedAt, m.ObservedStatus, m.ObservedStatusAt,
+			pendingEventUID, m.RemoteLocator, m.SourceSnapshot,
 		); err != nil {
 			return fmt.Errorf("restore federation import mapping: %w", err)
 		}
 	}
 	return nil
-}
-
-func validSavedResetImportMapping(m savedResetImportMapping) bool {
-	if strings.TrimSpace(m.source) == "" || strings.TrimSpace(m.externalID) == "" || strings.TrimSpace(m.issueUID) == "" {
-		return false
-	}
-	switch m.objectType {
-	case "issue":
-		return true
-	case "comment":
-		return m.commentUID != nil && strings.TrimSpace(*m.commentUID) != ""
-	case "link":
-		return m.linkFromUID != nil && m.linkToUID != nil && m.linkType != nil &&
-			strings.TrimSpace(*m.linkFromUID) != "" && strings.TrimSpace(*m.linkToUID) != "" && strings.TrimSpace(*m.linkType) != ""
-	case "label":
-		return m.label != nil && strings.TrimSpace(*m.label) != ""
-	default:
-		return false
-	}
 }
 
 func lookupReplayedIssueID(ctx context.Context, tx *sql.Tx, projectID int64, issueUID string) (int64, bool, error) {
@@ -515,10 +475,34 @@ func validateReplayedPendingEventUID(ctx context.Context, tx *sql.Tx, projectID 
 // ExportFederationResetImportMappingsSQL streams every saved reset import
 // mapping for a full backup. A project-scoped filter yields nothing because
 // federation reset state and cross-project owner references do not travel in
-// single-project portable exports.
+// single-project portable exports. Filtered exports (IncludeDeleted == false)
+// are refused while saved mappings exist because saved source_snapshot payloads
+// cannot be filtered against deleted tasks until replay finishes.
 func ExportFederationResetImportMappingsSQL(ctx context.Context, query db.CronQuery, filter db.ExportFilter) iter.Seq2[db.FederationResetImportMappingExport, error] {
 	return func(yield func(db.FederationResetImportMappingExport, error) bool) {
 		if filter.ProjectID != nil {
+			return
+		}
+		if !filter.IncludeDeleted {
+			rows, err := query(ctx, `SELECT 1 FROM federation_reset_import_mappings LIMIT 1`)
+			if err != nil {
+				yield(db.FederationResetImportMappingExport{}, err)
+				return
+			}
+			hasSaved := rows.Next()
+			rowsErr := rows.Err()
+			closeErr := rows.Close()
+			if rowsErr != nil {
+				yield(db.FederationResetImportMappingExport{}, rowsErr)
+				return
+			}
+			if closeErr != nil {
+				yield(db.FederationResetImportMappingExport{}, closeErr)
+				return
+			}
+			if hasSaved {
+				yield(db.FederationResetImportMappingExport{}, errors.New("cannot export without deleted issues while a federation reset replay is in progress; wait for sync to finish or export with --include-deleted"))
+			}
 			return
 		}
 		rows, err := query(ctx, `

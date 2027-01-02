@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -119,6 +120,7 @@ func ImportWithOptions(ctx context.Context, r io.Reader, store db.Storage, opts 
 
 func convertEnvelopes(envs []Envelope, exportVersion int, localInstanceUID string, projectUIDByID map[int64]string, asStandalone bool) ([]db.ImportRecord, error) {
 	recs := make([]db.ImportRecord, 0, len(envs))
+	var pendingResetMappings []*db.FederationResetImportMappingExport
 	for i, env := range envs {
 		rec, err := toImportRecord(env, exportVersion, localInstanceUID, projectUIDByID)
 		if err != nil {
@@ -134,6 +136,9 @@ func convertEnvelopes(envs []Envelope, exportVersion int, localInstanceUID strin
 				*db.RootKeyPin, *db.AttributionReceipt, *db.EntityProvenance,
 				*db.RelayOutboxExport, *db.RelayInboxExport, *db.RelayCursorExport,
 				*db.MCPEventSubscriptionExport:
+				continue
+			case *db.FederationResetImportMappingExport:
+				pendingResetMappings = append(pendingResetMappings, record)
 				continue
 			case *db.MetaKV:
 				if db.IsFederationLocalMetaKey(record.Key) ||
@@ -157,7 +162,199 @@ func convertEnvelopes(envs []Envelope, exportVersion int, localInstanceUID strin
 		}
 		recs = append(recs, rec)
 	}
+	if len(pendingResetMappings) > 0 {
+		var err error
+		recs, err = resolveStandaloneResetImportMappings(recs, pendingResetMappings)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return recs, nil
+}
+
+// resolveStandaloneResetImportMappings resolves saved mid-reset import
+// mappings against the issues, comments, links, and labels present in a
+// standalone import and discards mappings whose targets are absent.
+func resolveStandaloneResetImportMappings(
+	recs []db.ImportRecord,
+	pending []*db.FederationResetImportMappingExport,
+) ([]db.ImportRecord, error) {
+	type issueKey struct {
+		projectID int64
+		uid       string
+	}
+	type commentKey struct {
+		issueID int64
+		uid     string
+	}
+	type linkKey struct {
+		linkType string
+		fromUID  string
+		toUID    string
+	}
+	type labelKey struct {
+		issueID int64
+		label   string
+	}
+	type mappingKey struct {
+		source     string
+		externalID string
+		objectType string
+		projectID  int64
+	}
+
+	issues := make(map[issueKey]int64)
+	issueUIDByID := make(map[int64]string)
+	comments := make(map[commentKey]int64)
+	labels := make(map[labelKey]struct{})
+	var linkRecs []*db.LinkExport
+	existingMappings := make(map[mappingKey]struct{})
+	var maxMappingID int64
+	insertAt := len(recs)
+	foundInsertAnchor := false
+
+	for idx, rec := range recs {
+		switch r := rec.(type) {
+		case *db.IssueExport:
+			issues[issueKey{projectID: r.ProjectID, uid: r.UID}] = r.ID
+			issueUIDByID[r.ID] = r.UID
+			insertAt = idx + 1
+			foundInsertAnchor = true
+		case *db.CommentExport:
+			comments[commentKey{issueID: r.IssueID, uid: r.UID}] = r.ID
+			insertAt = idx + 1
+			foundInsertAnchor = true
+		case *db.IssueLabelExport:
+			labels[labelKey{issueID: r.IssueID, label: r.Label}] = struct{}{}
+			insertAt = idx + 1
+			foundInsertAnchor = true
+		case *db.LinkExport:
+			linkRecs = append(linkRecs, r)
+			insertAt = idx + 1
+			foundInsertAnchor = true
+		case *db.ImportMappingExport:
+			existingMappings[mappingKey{
+				source:     r.Source,
+				externalID: r.ExternalID,
+				objectType: r.ObjectType,
+				projectID:  r.ProjectID,
+			}] = struct{}{}
+			if r.ID > maxMappingID {
+				maxMappingID = r.ID
+			}
+			insertAt = idx + 1
+			foundInsertAnchor = true
+		case *db.SequenceExport:
+			if r.Name == "import_mappings" && r.Seq > maxMappingID {
+				maxMappingID = r.Seq
+			}
+		}
+	}
+	if !foundInsertAnchor {
+		insertAt = len(recs)
+	}
+
+	links := make(map[linkKey]int64, len(linkRecs))
+	for _, link := range linkRecs {
+		fromUID := link.FromIssueUID
+		if fromUID == "" {
+			fromUID = issueUIDByID[link.FromIssueID]
+		}
+		toUID := link.ToIssueUID
+		if toUID == "" {
+			toUID = issueUIDByID[link.ToIssueID]
+		}
+		if fromUID == "" || toUID == "" {
+			continue
+		}
+		key := linkKey{linkType: link.Type, fromUID: fromUID, toUID: toUID}
+		if prev, exists := links[key]; !exists || link.ID < prev {
+			links[key] = link.ID
+		}
+	}
+
+	var resolved []db.ImportRecord
+	for _, m := range pending {
+		if m == nil {
+			return nil, fmt.Errorf("nil federation reset import mapping")
+		}
+		if err := db.ValidateFederationResetImportMappingExport(*m); err != nil {
+			return nil, err
+		}
+		issueID, ok := issues[issueKey{projectID: m.OwnerProjectID, uid: m.IssueUID}]
+		if !ok {
+			continue
+		}
+		var commentID, linkID *int64
+		var label *string
+		switch m.ObjectType {
+		case "issue":
+		case "comment":
+			id, ok := comments[commentKey{issueID: issueID, uid: *m.CommentUID}]
+			if !ok {
+				continue
+			}
+			commentID = &id
+		case "link":
+			id, ok := links[linkKey{linkType: *m.LinkType, fromUID: *m.LinkFromUID, toUID: *m.LinkToUID}]
+			if !ok && *m.LinkType == "related" {
+				id, ok = links[linkKey{linkType: *m.LinkType, fromUID: *m.LinkToUID, toUID: *m.LinkFromUID}]
+			}
+			if !ok {
+				continue
+			}
+			linkID = &id
+		case "label":
+			if _, ok := labels[labelKey{issueID: issueID, label: *m.Label}]; !ok {
+				continue
+			}
+			lbl := *m.Label
+			label = &lbl
+		default:
+			continue
+		}
+
+		mk := mappingKey{
+			source:     m.Source,
+			externalID: m.ExternalID,
+			objectType: m.ObjectType,
+			projectID:  m.OwnerProjectID,
+		}
+		if _, exists := existingMappings[mk]; exists {
+			continue
+		}
+		existingMappings[mk] = struct{}{}
+
+		var sourceSnapshot *db.SourceSnapshot
+		if m.SourceSnapshot != nil && strings.TrimSpace(*m.SourceSnapshot) != "" {
+			var snap db.SourceSnapshot
+			if err := json.Unmarshal([]byte(*m.SourceSnapshot), &snap); err != nil {
+				return nil, fmt.Errorf("decode reset import mapping source_snapshot: %w", err)
+			}
+			sourceSnapshot = &snap
+		}
+
+		maxMappingID++
+		id := issueID
+		resolved = append(resolved, &db.ImportMappingExport{
+			ID:              maxMappingID,
+			Source:          m.Source,
+			ExternalID:      m.ExternalID,
+			ObjectType:      m.ObjectType,
+			ProjectID:       m.OwnerProjectID,
+			IssueID:         &id,
+			CommentID:       commentID,
+			LinkID:          linkID,
+			Label:           label,
+			SourceSnapshot:  sourceSnapshot,
+			SourceUpdatedAt: m.SourceUpdatedAt,
+			ImportedAt:      m.ImportedAt,
+		})
+	}
+	if len(resolved) == 0 {
+		return recs, nil
+	}
+	return slices.Insert(recs, insertAt, resolved...), nil
 }
 
 // projectImport embeds the current-shape ProjectExport and adds the legacy

@@ -786,7 +786,7 @@ func runFederationResetPendingStatusAndRestore(t *testing.T, store db.Storage) {
 			require.NoError(t, err)
 			records = append(records, &rec)
 		}
-		for rec, err := range store.ExportFederationResetImportMappings(ctx, db.ExportFilter{}) {
+		for rec, err := range store.ExportFederationResetImportMappings(ctx, db.ExportFilter{IncludeDeleted: true}) {
 			require.NoError(t, err)
 			records = append(records, &rec)
 		}
