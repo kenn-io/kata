@@ -70,7 +70,9 @@ describe('Checklist', () => {
     const notAList = { junk: true } as unknown as typeof malformed
     await rerender({ issue: makeIssue(notAList), onPatchMetadata })
     expect(screen.queryByRole('checkbox')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Add item' })).toBeTruthy()
+    expect(screen.getByText("This checklist can't be read.")).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add item' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'New checklist item' })).toBeNull()
   })
 
   it('removes the chosen row when a repeated ID looks like another row', async () => {

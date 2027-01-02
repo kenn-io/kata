@@ -43,15 +43,16 @@
 
   // Another Kata server can store a checklist with repeated IDs or other
   // values. Edits change one position in the saved list and keep the rest.
-  const saved = $derived.by((): readonly unknown[] => {
-    const value: unknown = issue.issue.metadata.checklist
-    return Array.isArray(value) ? value : []
-  })
+  const savedValue = $derived<unknown>(issue.issue.metadata.checklist)
+  const saved = $derived<readonly unknown[]>(Array.isArray(savedValue) ? savedValue : [])
+  // Adding an item would replace a saved value that is not a list.
+  const unreadable = $derived(savedValue != null && !Array.isArray(savedValue))
   const rows = $derived.by((): ChecklistRow[] => {
     const keys = Object.create(null) as Record<string, true>
     return saved.flatMap((value, index) => {
       const item = value as KataTaskChecklistItem | null
       if (typeof item?.id !== 'string' || typeof item.text !== 'string') return []
+      if (typeof item.done !== 'boolean') return []
       let key = item.id
       while (keys[key]) key += `:${index}`
       keys[key] = true
@@ -164,7 +165,7 @@
 
   async function addChecklistItem(): Promise<void> {
     const text = checklistDraft.trim()
-    if (!text) return
+    if (!text || unreadable) return
     const mutationUID = issue.issue.uid
     const resetGeneration = draftResetGeneration
     const changed = await guarded(() =>
@@ -232,10 +233,10 @@
 <DetailSection
   title="Checklist"
   count={rows.length > 0 ? `${doneItems.length} of ${rows.length} done` : undefined}
-  hideBody={rows.length === 0 && !addingItem}
+  hideBody={rows.length === 0 && !addingItem && !unreadable}
 >
   {#snippet actions()}
-    {#if rows.length === 0 && !addingItem}
+    {#if rows.length === 0 && !addingItem && !unreadable}
       <button
         type="button"
         class="section-action"
@@ -250,7 +251,9 @@
   {#if openItems.length}<div class="checklist-items">
       {#each openItems as row (row.key)}{@render checklistRow(row)}{/each}
     </div>{/if}
-  {#if addingItem}<div class="checklist-add">
+  {#if unreadable}<p class="checklist-unreadable">
+      This checklist can't be read.
+    </p>{:else if addingItem}<div class="checklist-add">
       <PlusIcon size={14} aria-hidden="true" />
       <input
         bind:this={checklistInput}
@@ -287,6 +290,11 @@
 </DetailSection>
 
 <style>
+  .checklist-unreadable {
+    margin: 0;
+    color: var(--text-muted);
+  }
+
   .checklist-items {
     display: grid;
   }
