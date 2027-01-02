@@ -470,6 +470,28 @@ func (c *Client) ReadCronProjectState(ctx context.Context, projectID int64) (Cro
 	return CronProjectState{Pause: response.ProjectPause, Controls: response.Controls, AgentsView: agentsView}, nil
 }
 
+// CronUsageTimeout allows the daemon its five-second lookup budget plus transport time.
+const CronUsageTimeout = 8 * time.Second
+
+// CronRunUsage reads the live cost of one run on the selected daemon.
+func (c *Client) CronRunUsage(ctx context.Context, projectID int64, uid string) (generated.RunUsage, error) {
+	client, err := generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: max(CronUsageTimeout, c.RequestTimeout())}))
+	if err != nil {
+		return generated.RunUsage{}, err
+	}
+	wire, callErr := client.GetCronRunUsageWithResponse(ctx, &generated.GetCronRunUsageRequestOptions{PathParams: &generated.GetCronRunUsagePath{ProjectID: projectID, RunUID: uid}})
+	if wire == nil {
+		return generated.RunUsage{}, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return generated.RunUsage{}, err
+	}
+	if wire.JSON200 == nil || wire.JSON200.RunUID != uid {
+		return generated.RunUsage{}, errors.New("missing or mismatched run usage")
+	}
+	return *wire.JSON200, nil
+}
+
 // ShowCronRun reads the live observation used to confirm cancellation eligibility.
 func (c *Client) ShowCronRun(ctx context.Context, pid int64, id string) (db.CronRunView, error) {
 	client, err := c.GeneratedClient()

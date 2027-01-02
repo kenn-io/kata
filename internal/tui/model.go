@@ -478,7 +478,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd = combineCmds(cmd, m.finishDetailRefresh())
 	var cronCmd tea.Cmd
 	m, cronCmd = m.cronSync()
-	m = m.cronKeepJobRunSelection(previousCron)
+	m = m.cronKeepJobRunSelection(previousCron).cronKeepRunLink(previousCron)
 	cmd = combineCmds(cmd, cronCmd)
 	screenCmd := m.screenViewCommand(visit)
 	return m, tea.Batch(cmd, screenCmd)
@@ -915,6 +915,8 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case cronActionMsg:
 		next, cmd := m.cronActionAnswered(msg)
 		return next, cmd, true
+	case cronUsageMsg:
+		return m.cronUsageLoaded(msg), nil, true
 	case cronLoadedMsg:
 		return m.cronLoaded(msg), nil, true
 	case cronHistoryMsg:

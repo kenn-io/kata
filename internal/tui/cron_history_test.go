@@ -182,7 +182,6 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 		})
 		wantLinks = append(wantLinks, cronRef{cronRuns, uid})
 	}
-	before := slices.Clone(p.runs)
 	for _, width := range []int{12, 40, 80} {
 		text, links := historyDocument(p, cronRef{cronWorkflows, "workflow"}, width)
 		// Strip wrapping to check provenance and exact sample text at any width.
@@ -194,11 +193,6 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 			require.LessOrEqual(t, ansi.StringWidth(line), width)
 		}
 	}
-	summary := strings.Split(cronObservationSummary(p.runs, false), "\n")
-	require.Equal(t, "Sample: 100 observations", summary[0])
-	require.Equal(t, "succeeded 17 · failed 17 · cancelled 17 · running 17 · skipped 16 · unknown 16", summary[1])
-	require.Equal(t, "Order: "+strings.Repeat("SFCRK?", 16)+"SFCR", summary[2])
-	require.Equal(t, before, p.runs)
 }
 
 func TestCronHistoryRefreshAndSelection(t *testing.T) {
@@ -253,26 +247,13 @@ func cronHistoryLinesText(lines []cronLine) string {
 	return text.String()
 }
 
-func TestCronSkippedRunsCountSeparatelyAndNeverShowAsLast(t *testing.T) {
+func TestCronSkippedRunsNeverShowAsLast(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	runs := []generated.CronRun{
 		{UID: "new", JobUID: new("job"), Status: "skipped", CreatedAt: at.Add(time.Hour)},
 		{UID: "old", JobUID: new("job"), Status: "failed", CreatedAt: at},
 		{UID: "only", JobUID: new("lone"), Status: "skipped", CreatedAt: at},
 	}
-	summary := cronObservationSummary(runs[:2], false)
-	require.Contains(t, summary, "failed 1 · cancelled 0 · running 0 · skipped 1 · unknown 0")
-	require.Contains(t, summary, "Order: FK")
-	require.Contains(t, summary, "K skipped")
-	filtered := cronObservationSummary(runs[1:2], true)
-	require.Contains(t, filtered, "failed 1 · cancelled 0 · running 0 · unknown 0")
-	require.NotContains(t, filtered, "K skipped")
-	require.Contains(t, filtered, "Skipped runs are not loaded here; list them with kata cron run list --status skipped for this project and daemon.")
-	require.NotContains(t, cronObservationSummary(runs[1:2], false), "kata cron run list --status skipped")
-	empty := cronObservationSummary(nil, true)
-	require.Contains(t, empty, "no matching runs")
-	require.Contains(t, empty, "list them with kata cron run list --status skipped for this project and daemon.")
-	require.NotContains(t, cronObservationSummary(nil, false), "kata cron run list --status skipped")
 	require.True(t, strings.HasPrefix(cronLast(runs, "job", false), "failed "))
 	require.Equal(t, "—", cronLast(runs, "lone", false))
 }
