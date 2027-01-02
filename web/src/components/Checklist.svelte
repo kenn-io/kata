@@ -27,7 +27,8 @@
   let checklistPending = $state(false)
   let checklistDraft = $state('')
   let addingItem = $state(false)
-  let renaming = $state<{ key: string; id: string; text: string; sharing: number } | null>(null)
+  /** `list` is the whole saved checklist when the item shares its ID, and null otherwise. */
+  let renaming = $state<{ id: string; key: string; text: string; list: string | null } | null>(null)
   let checklistInput: HTMLInputElement | null = $state(null)
   let trackedUID = $state<string | null>(null)
   let lastDraftResetGeneration = $state<number | null>(null)
@@ -60,20 +61,20 @@
     })
   })
 
-  function countSharing(id: string): number {
-    return rows.filter(({ item }) => item.id === id).length
+  function hasUniqueID(id: string): boolean {
+    return rows.filter(({ item }) => item.id === id).length === 1
   }
 
-  // A refresh can remove the item being renamed and give its key to another one
-  // with the same ID, and even the same text. The rename ends then, so it can't
-  // change that one.
+  // Items that share an ID can't be told apart once the list changes, so any
+  // change ends the rename of one. Otherwise only a change to the item itself
+  // does, or another item that takes its ID.
+  function stillRenaming({ id, key, text, list }: NonNullable<typeof renaming>): boolean {
+    if (list !== null) return JSON.stringify(saved) === list
+    return hasUniqueID(id) && rows.some((row) => row.key === key && row.item.text === text)
+  }
+
   const renamingKey = $derived(
-    renaming &&
-      (checklistPending ||
-        (countSharing(renaming.id) === renaming.sharing &&
-          rows.some(({ key, item }) => key === renaming?.key && item.text === renaming.text)))
-      ? renaming.key
-      : null,
+    renaming && (checklistPending || stillRenaming(renaming)) ? renaming.key : null,
   )
   $effect(() => {
     if (renaming && renamingKey === null) renaming = null
@@ -234,7 +235,8 @@
         ariaLabel={`Rename ${item.text}`}
         disabled={disabled || checklistPending}
         onclick={() => {
-          renaming = { key, id: item.id, text: item.text, sharing: countSharing(item.id) }
+          const list = hasUniqueID(item.id) ? null : JSON.stringify(saved)
+          renaming = { id: item.id, key, text: item.text, list }
         }}><PencilIcon size={13} aria-hidden="true" /></IconButton
       >
     {/if}

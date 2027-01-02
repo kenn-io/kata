@@ -75,29 +75,67 @@ describe('Checklist', () => {
     expect(screen.queryByRole('textbox', { name: 'New checklist item' })).toBeNull()
   })
 
+  const shared = (text: string, extra: string) => ({ id: 'same', text, done: false, extra })
   it.each([
-    ['another text', 'Second'],
-    ['the same text', 'First'],
-  ])('ends a rename when a refresh leaves an item with %s in its place', async (_name, text) => {
+    ['its item is removed', [shared('Send', 'a'), shared('Other', 'b')], [1]],
+    ['its item is removed and a twin stays', [shared('Send', 'a'), shared('Send', 'b')], [1]],
+    [
+      'an earlier item is removed',
+      [shared('Other', 'a'), shared('Send', 'b'), shared('Send', 'c')],
+      [1, 2],
+    ],
+    [
+      'the items are reordered',
+      [shared('Other', 'a'), shared('Send', 'b'), shared('Send', 'c')],
+      [0, 2, 1],
+    ],
+  ])('ends the rename of an item with a shared ID when %s', async (_name, items, kept) => {
     const onPatchMetadata = vi.fn(async () => true)
-    const first = { id: 'same', text: 'First', done: false }
-    const second = { id: 'same', text, done: false, extra: 'other data' }
-    const { rerender } = render(Checklist, {
-      props: { issue: makeIssue([first, second]), onPatchMetadata },
-    })
-    await fireEvent.click(screen.getAllByRole('button', { name: 'Rename First' })[0]!)
+    const { rerender } = render(Checklist, { props: { issue: makeIssue(items), onPatchMetadata } })
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Rename Send' })[0]!)
     const field = screen.getByRole('textbox', { name: 'Rename checklist item' })
     await fireEvent.input(field, { target: { value: 'Draft' } })
 
-    // A change to the other item leaves the rename open.
-    await rerender({ issue: makeIssue([first, { ...second, done: true }]), onPatchMetadata })
+    // A refresh that leaves the list as it was does not interrupt.
+    await rerender({ issue: makeIssue(structuredClone(items)), onPatchMetadata })
     expect(field.isConnected).toBe(true)
 
-    await rerender({ issue: makeIssue([second]), onPatchMetadata })
+    await rerender({ issue: makeIssue(kept.map((index) => items[index]!)), onPatchMetadata })
     await fireEvent.keyDown(field, { key: 'Enter' })
     expect(screen.queryByRole('textbox', { name: 'Rename checklist item' })).toBeNull()
-    expect(screen.getByRole('checkbox', { name: text })).toBeTruthy()
+    expect(screen.queryByText('Draft')).toBeNull()
     expect(onPatchMetadata).not.toHaveBeenCalled()
+  })
+
+  it('keeps renaming an item with a unique ID while the rest of the list changes', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const item = { id: 'own', text: 'Send', done: false }
+    const others = [shared('Other', 'a'), shared('Other', 'b')]
+    const { rerender } = render(Checklist, {
+      props: { issue: makeIssue([...others, item]), onPatchMetadata },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Rename Send' }))
+    const field = screen.getByRole('textbox', { name: 'Rename checklist item' })
+    await fireEvent.input(field, { target: { value: 'Send report' } })
+
+    await rerender({ issue: makeIssue([item, { ...others[1]!, done: true }]), onPatchMetadata })
+    expect(field.isConnected).toBe(true)
+    await fireEvent.keyDown(field, { key: 'Enter' })
+    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', {
+      checklist: [
+        { ...item, text: 'Send report' },
+        { ...others[1]!, done: true },
+      ],
+    })
+  })
+
+  it('ends a rename when another item takes its ID', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const item = { id: 'same', text: 'Send', done: false }
+    const { rerender } = render(Checklist, { props: { issue: makeIssue([item]), onPatchMetadata } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Rename Send' }))
+    await rerender({ issue: makeIssue([shared('Send', 'a'), item]), onPatchMetadata })
+    expect(screen.queryByRole('textbox', { name: 'Rename checklist item' })).toBeNull()
   })
 
   it('removes the chosen row when a repeated ID looks like another row', async () => {

@@ -153,22 +153,17 @@ test('comments, links, checklist, and history update without API fan-out', async
   await expect(page.getByRole('heading', { name: 'History' })).toBeVisible()
 })
 
-for (const secondText of ['Second item', 'First item']) {
-  test(`a rename ends when another tab removes its item, leaving "${secondText}"`, async ({
-    page,
-    context,
-    kata,
-  }) => {
+for (const [name, texts, removed] of [
+  ['its item', ['First item', 'Second item'], 0],
+  ['its item and a twin stays', ['First item', 'First item'], 0],
+  ['an earlier item with the same ID', ['Zeroth item', 'First item', 'First item'], 0],
+] as const) {
+  test(`a rename ends when another tab removes ${name}`, async ({ page, context, kata }) => {
     const credentials = await kata.launch(page)
     const id = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
     const issue = await kata.seedIssue(page, credentials, {
       title: 'Repeated checklist IDs',
-      metadata: {
-        checklist: [
-          { id, text: 'First item', done: false },
-          { id, text: secondText, done: false, note: 'Other data' },
-        ],
-      },
+      metadata: { checklist: texts.map((text, note) => ({ id, text, done: false, note })) },
     })
     const url = `${kata.origin}/kata?issue=${issue.uid}`
     await page.goto(url)
@@ -178,14 +173,15 @@ for (const secondText of ['Second item', 'First item']) {
     await page.getByRole('button', { name: 'Rename First item' }).first().click()
     const field = page.getByRole('textbox', { name: 'Rename checklist item' })
     await field.fill('Draft text')
-    await other.getByRole('button', { name: 'Remove First item' }).first().click()
-    await expect(other.getByRole('button', { name: /^Remove / })).toHaveCount(1)
+    const removeButtons = other.getByRole('button', { name: /^Remove .* item$/ })
+    await removeButtons.nth(removed).click()
+    await expect(removeButtons).toHaveCount(texts.length - 1)
 
     await expect(field).toHaveCount(0)
     await page.keyboard.press('Enter')
     for (const tab of [page, other]) {
       await tab.reload()
-      await expect(tab.getByRole('checkbox', { name: secondText })).toBeVisible()
+      await expect(tab.getByRole('checkbox', { name: / item$/ })).toHaveCount(texts.length - 1)
       await expect(tab.getByText('Draft text')).toHaveCount(0)
     }
   })
