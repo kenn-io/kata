@@ -562,6 +562,11 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 	if err != nil {
 		return 0, false, err
 	}
+	if cursorStore, ok := store.(db.RelayCursorStore); ok {
+		if _, err := cursorStore.RewindRelayArtifactDeliveries(ctx, c.BindingUID, epoch, 0); err != nil {
+			return n, false, err
+		}
+	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return n, false, err
 	}
@@ -637,31 +642,38 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 					return n, false, err
 				}
 				// A restored hub regenerating the same epoch assigns fresh
-				// synthetic snapshot event UIDs, so compare committed entities
-				// rather than raw snapshot digest: keep the installed checkpoint
-				// unchanged when the restored checkpoint is identical or a
-				// superset, and require replacement whenever the epoch changed
-				// or any entity from the installed snapshot was purged/omitted.
-				omitsInstalledEntity := false
-				if len(cpMeta.InstalledEntities) > 0 {
-					present := make(map[db.RelayCheckpointEntity]struct{}, len(provenance.Entities)+len(checkpointEvents))
-					for _, ref := range provenance.Entities {
+				// synthetic snapshot event UIDs, so compare committed entity
+				// sets symmetrically rather than raw snapshot digest: keep the
+				// installed checkpoint unchanged only when the entity sets
+				// match, and require replacement whenever the epoch changed, an
+				// installed entity was omitted, or a restored pre-purge backup
+				// brought back an entity absent from the spoke.
+				installed := make(map[db.RelayCheckpointEntity]struct{}, len(cpMeta.InstalledEntities))
+				for _, ent := range cpMeta.InstalledEntities {
+					installed[ent] = struct{}{}
+				}
+				present := make(map[db.RelayCheckpointEntity]struct{}, len(provenance.Entities)+len(checkpointEvents))
+				for _, ref := range provenance.Entities {
+					if ref.Kind != "" && ref.EntityUID != "" {
 						present[db.RelayCheckpointEntity{Kind: ref.Kind, EntityUID: ref.EntityUID}] = struct{}{}
 					}
-					for _, ev := range checkpointEvents {
-						if ev.IssueUID != nil && *ev.IssueUID != "" {
-							present[db.RelayCheckpointEntity{Kind: "issue", EntityUID: *ev.IssueUID}] = struct{}{}
-						}
+				}
+				for _, ev := range checkpointEvents {
+					if ev.IssueUID != nil && *ev.IssueUID != "" {
+						present[db.RelayCheckpointEntity{Kind: "issue", EntityUID: *ev.IssueUID}] = struct{}{}
 					}
-					for _, ent := range cpMeta.InstalledEntities {
+				}
+				entitiesDiffer := len(present) != len(installed)
+				if !entitiesDiffer {
+					for ent := range installed {
 						if _, ok := present[ent]; !ok {
-							omitsInstalledEntity = true
+							entitiesDiffer = true
 							break
 						}
 					}
 				}
 				manifestRequiresReplacement := checkpoint.Manifest.ResetEpoch > installedRootEpoch ||
-					(installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch == installedRootEpoch && omitsInstalledEntity)
+					(installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch == installedRootEpoch && entitiesDiffer)
 				if supersededBlocked || manifestRequiresReplacement {
 					rootOmitted = true
 				}
@@ -744,8 +756,11 @@ func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.Fe
 			return err
 		}
 		pending, err := store.PendingRelayDeliveries(previous, uid, db.RelayStreamEvent, relaySyncBatchLimit)
-		if err != nil || len(pending) == 0 {
+		if err != nil {
 			return err
+		}
+		if len(pending) == 0 {
+			break
 		}
 		after, err := store.RelayAcknowledgedThrough(ctx, uid, epoch, db.RelayStreamEvent)
 		if err != nil {
@@ -770,6 +785,31 @@ func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.Fe
 			return nil
 		}
 	}
+	if cursorStore, ok := store.(db.RelayCursorStore); ok {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		artProbe, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: db.RelayStreamArtifact})
+		if err != nil {
+			return relayArtifactFailure(err)
+		}
+		artAck, err := store.RelayAcknowledgedThrough(ctx, uid, epoch, db.RelayStreamArtifact)
+		if err != nil {
+			return err
+		}
+		if artProbe.Through < artAck {
+			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+				return err
+			}
+			if _, err := cursorStore.RewindRelayArtifactDeliveries(ctx, uid, epoch, artProbe.Through); err != nil {
+				return err
+			}
+		}
+	}
+	if err := syncRelayPushArtifactsForEpoch(ctx, store, binding, remoteProjectID, client, epoch, validateLease, turn); err != nil {
+		return relayArtifactFailure(err)
+	}
+	return nil
 }
 
 // Exchange pending deliveries in both directions with native acceptance and

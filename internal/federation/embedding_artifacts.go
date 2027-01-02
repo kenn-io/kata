@@ -25,16 +25,25 @@ func syncRelayArtifacts(ctx context.Context, store db.Storage, binding db.Federa
 }
 
 func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+	return syncRelayPushArtifactsForEpoch(ctx, store, binding, remoteProjectID, client, binding.RelayConfig.ResetEpoch, validateLease, turn)
+}
+
+func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	downloader, ok := store.(db.RelayArtifactStorage)
 	if !ok {
 		return db.ErrTransactionFinalizationFailed
 	}
 	c := binding.RelayConfig
+	currentEpoch := epoch == c.ResetEpoch
+	pendingCtx := ctx
+	if !currentEpoch {
+		pendingCtx = db.WithRelayRequestedEpoch(ctx, epoch)
+	}
 	for batches := 1; ; batches++ {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		pending, err := store.PendingRelayDeliveries(ctx, c.BindingUID, db.RelayStreamArtifact, relayArtifactBatchLimit)
+		pending, err := store.PendingRelayDeliveries(pendingCtx, c.BindingUID, db.RelayStreamArtifact, relayArtifactBatchLimit)
 		if err != nil {
 			return err
 		}
@@ -48,7 +57,7 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		batch := db.RelayBatch{Stream: db.RelayStreamArtifact, Envelopes: pending}
 		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 		if err != nil {
-			if !db.RelayBatchAfterAuthoritative(ctx) {
+			if currentEpoch && !db.RelayBatchAfterAuthoritative(ctx) {
 				if status, ok := errors.AsType[*HubStatusError](err); ok && status.StatusCode == http.StatusBadRequest {
 					if _, body, parsed := api.ParsePrefixedErrorEnvelope(status.Body); parsed && body.Code == "relay_invalid" {
 						if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
@@ -64,7 +73,7 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
-			artifacts, err := downloader.RelayArtifactPayloads(ctx, c.BindingUID, c.ResetEpoch, accepted.MissingDigests)
+			artifacts, err := downloader.RelayArtifactPayloads(ctx, c.BindingUID, epoch, accepted.MissingDigests)
 			if err != nil {
 				return err
 			}
@@ -83,20 +92,22 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			return err
 		}
 		if accepted.Through > 0 && accepted.Digest != "" {
-			if err := store.AckRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamArtifact, accepted.Through, accepted.Digest); err != nil {
-				if cursorStore, ok := store.(db.RelayCursorStore); ok {
-					if local, cErr := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch); cErr == nil {
-						behind := accepted.Through > local.ArtifactEmitted
-						if !behind && accepted.Digest != "" {
-							if localDigest, found, dErr := cursorStore.RelayOutboxDigestAt(ctx, c.BindingUID, db.RelayStreamArtifact, c.ResetEpoch, accepted.Through); dErr == nil && (!found || localDigest != accepted.Digest) {
-								behind = true
+			if err := store.AckRelayDeliveries(ctx, c.BindingUID, epoch, db.RelayStreamArtifact, accepted.Through, accepted.Digest); err != nil {
+				if currentEpoch {
+					if cursorStore, ok := store.(db.RelayCursorStore); ok {
+						if local, cErr := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, epoch); cErr == nil {
+							behind := accepted.Through > local.ArtifactEmitted
+							if !behind && accepted.Digest != "" {
+								if localDigest, found, dErr := cursorStore.RelayOutboxDigestAt(ctx, c.BindingUID, db.RelayStreamArtifact, epoch, accepted.Through); dErr == nil && (!found || localDigest != accepted.Digest) {
+									behind = true
+								}
 							}
-						}
-						if behind {
-							if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
-								return recErr
+							if behind {
+								if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
+									return recErr
+								}
+								return errRelayRecoveredNewEpoch
 							}
-							return errRelayRecoveredNewEpoch
 						}
 					}
 				}

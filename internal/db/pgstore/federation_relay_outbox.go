@@ -70,7 +70,7 @@ func (d *Store) RewindRelayArtifactDeliveries(ctx context.Context, bindingUID st
 		if err != nil {
 			return err
 		}
-		if grant.ID != 0 || grant.RelayResetEpoch != epoch || epoch <= 0 || through < 0 {
+		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && !feddb.RelayUpstreamEarlierEpoch(grant, stream, epoch)) || epoch <= 0 || through < 0 {
 			return db.ErrFederationIngestValidation
 		}
 		var acknowledged int64

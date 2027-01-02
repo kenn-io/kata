@@ -2738,3 +2738,289 @@ func TestRelayRestoredHubRewindDoesNotAdvancePastUnresolvedManifest(t *testing.T
 		})
 	}
 }
+
+func TestRelayRestoredHubPrePurgeBackupReinstallsRestoredIssue(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-project", false)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			issueKeep, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Keep across pre-purge restore", Author: root.Account,
+			})
+			require.NoError(t, err)
+			issuePurge, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Purged then restored from hub backup", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			// Back up the hub before the purge while both issues are live in epoch 1.
+			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Purge issuePurge on the hub and advance both peers to epoch 2.
+			_, err = root.Store.PurgeIssue(rootCtx, issuePurge.ID, root.Account, new("purge before restore"))
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			_, err = spoke.Store.IssueByUID(ctx, issuePurge.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "spoke must drop purged issue at epoch 2")
+
+			// Restore the pre-purge hub backup and sync the spoke.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			for range 4 {
+				federationtest.SyncRelayMatrixNode(t, spoke)
+			}
+
+			// Spoke must reinstall the restored issue from the replacement checkpoint.
+			gotRestored, err := spoke.Store.IssueByUID(ctx, issuePurge.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "spoke must recover issue restored by pre-purge hub backup")
+			require.Equal(t, issuePurge.Title, gotRestored.Title)
+			_, err = spoke.Store.IssueByUID(ctx, issueKeep.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+
+			// Editing the restored issue on the hub must sync cleanly without
+			// triggering unknown-issue pull quarantines.
+			rootRestored, err := root.Store.IssueByUID(ctx, issuePurge.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			updatedTitle := "Edited after pre-purge hub restore"
+			_, _, _, err = root.Store.EditIssue(rootCtx, db.EditIssueParams{
+				IssueID: rootRestored.ID, Title: &updatedTitle, Actor: root.Account,
+			})
+			require.NoError(t, err)
+
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, spoke)
+			}
+
+			gotEdited, err := spoke.Store.IssueByUID(ctx, issuePurge.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, updatedTitle, gotEdited.Title)
+			quarantines, err := spoke.Store.ActiveFederationQuarantinesByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			require.Empty(t, quarantines, "editing restored issue must not quarantine pulls")
+		})
+	}
+}
+
+func TestRelayRestoredHubCrossEpochRewindsAcknowledgedArtifacts(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-project", false)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			issueA, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Cross-epoch artifact issue A", Author: root.Account,
+			})
+			require.NoError(t, err)
+			issueB, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Cross-epoch artifact issue B", Author: root.Account,
+			})
+			require.NoError(t, err)
+			issuePurge, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Unrelated purge advancing epoch", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			// Back up hub in epoch 1 before spoke uploads artifact A.
+			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			spokeA, err := spoke.Store.IssueByUID(ctx, issueA.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			artA := relayBackupArtifact(t, root, spokeA)
+			durable, err := spoke.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artA)
+			require.NoError(t, err)
+			require.True(t, durable)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			gotA, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest)
+			require.NoError(t, err)
+			require.Equal(t, artA.Digest, gotA.Digest)
+
+			// Advance both peers to epoch 2 via an unrelated purge.
+			_, err = root.Store.PurgeIssue(rootCtx, issuePurge.ID, root.Account, new("advance epoch"))
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			binding, err := spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), binding.RelayConfig.ResetEpoch)
+
+			// Restore hub to the epoch-1 backup (missing artifact A), sync, and
+			// also upload a new artifact B.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			for range 4 {
+				federationtest.SyncRelayMatrixNode(t, spoke)
+			}
+
+			spokeB, err := spoke.Store.IssueByUID(ctx, issueB.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			artB := relayBackupArtifact(t, root, spokeB)
+			durable, err = spoke.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artB)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, spoke)
+			}
+
+			gotA, err = root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest)
+			require.NoError(t, err, "restored hub must receive rewound epoch-1 artifact A")
+			require.Equal(t, artA.Digest, gotA.Digest)
+			gotB, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artB.Digest)
+			require.NoError(t, err, "restored hub must also receive new artifact B")
+			require.Equal(t, artB.Digest, gotB.Digest)
+
+			binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			pending, err := spoke.Store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 10)
+			require.NoError(t, err)
+			require.Empty(t, pending)
+		})
+	}
+}
+
+func TestRelayRestoredMidUploadHubSettlesRevertedIssueArtifact(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			spoke := federationtest.NewRelayMatrixNode(t, backend, "spoke-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-project", false)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			origTitle := "Revertable artifact issue v1"
+			issueX, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: origTitle, Author: root.Account,
+			})
+			require.NoError(t, err)
+			issueY, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Unrelated issue Y", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			binding, err := spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			bindingUID := binding.RelayConfig.BindingUID
+
+			spokeX, err := spoke.Store.IssueByUID(ctx, issueX.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			artA := relayBackupArtifact(t, root, spokeX)
+			durable, err := spoke.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artA)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			// Capture a mid-upload hub backup where A's manifest is staged
+			// (accepted=0) before A's bytes are retained.
+			var (
+				mu        sync.Mutex
+				captured  bool
+				hubBackup []db.ImportRecord
+			)
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				root.HTTP.Config.Handler.ServeHTTP(w, r)
+				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/relay:accept") {
+					mu.Lock()
+					if !captured {
+						if _, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest); errors.Is(err, db.ErrNotFound) {
+							cur, cErr := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+							if cErr == nil && cur.ArtifactOffered > 0 && cur.ArtifactAccepted == 0 {
+								hubBackup = collectPreparedRelayBackupRecords(t, root.Store)
+								captured = true
+							}
+						}
+					}
+					mu.Unlock()
+				}
+			}))
+			t.Cleanup(proxy.Close)
+
+			cred := spoke.Credential
+			cred.HubURL = proxy.URL
+			require.NoError(t, federation.SyncFederationOnce(ctx, spoke.Store, binding, cred))
+			mu.Lock()
+			require.True(t, captured, "proxy must capture mid-upload hub backup")
+			mu.Unlock()
+
+			// Edit X v1 -> v2, retain B (pruning A on spoke), and sync B.
+			v2Title := "Revertable artifact issue v2"
+			editedX, _, _, err := spoke.Store.EditIssue(ctx, db.EditIssueParams{
+				IssueID: spokeX.ID, Title: &v2Title, Actor: spoke.Account,
+			})
+			require.NoError(t, err)
+			artB := relayBackupArtifact(t, root, editedX)
+			durable, err = spoke.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artB)
+			require.NoError(t, err)
+			require.True(t, durable)
+			federationtest.SyncRelayMatrixNode(t, spoke)
+
+			// Restore the mid-upload hub backup. First sync rewinds B (skipping
+			// pruned A) and reports the lost acknowledged edit.
+			restoredRoot := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRoot.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restoredRoot
+			root.Serve(t)
+
+			binding, err = spoke.Store.FederationBindingByProject(ctx, spoke.Project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, spoke.Store, binding, spoke.Credential), "lost 1 acknowledged relay edit")
+
+			// Revert X v2 -> v1, regenerate A's original vector, and retain an
+			// unrelated artifact C for issue Y.
+			revertedX, _, _, err := spoke.Store.EditIssue(ctx, db.EditIssueParams{
+				IssueID: spokeX.ID, Title: &origTitle, Actor: spoke.Account,
+			})
+			require.NoError(t, err)
+			artA2 := relayBackupArtifact(t, root, revertedX)
+			require.Equal(t, artA.Digest, artA2.Digest)
+			durable, err = spoke.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artA2)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			spokeY, err := spoke.Store.IssueByUID(ctx, issueY.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			artC := relayBackupArtifact(t, root, spokeY)
+			durable, err = spoke.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artC)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, spoke)
+			}
+
+			gotA, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest)
+			require.NoError(t, err, "hub must hold regenerated original vector A")
+			require.Equal(t, artA.Digest, gotA.Digest)
+			gotC, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artC.Digest)
+			require.NoError(t, err, "hub must hold unrelated artifact C")
+			require.Equal(t, artC.Digest, gotC.Digest)
+
+			cur, err := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+			require.NoError(t, err)
+			require.Equal(t, cur.ArtifactOffered, cur.ArtifactAccepted, "hub must accept through the latest offered artifact")
+
+			pending, err := spoke.Store.PendingRelayDeliveries(ctx, bindingUID, db.RelayStreamArtifact, 10)
+			require.NoError(t, err)
+			require.Empty(t, pending, "spoke must have zero pending artifact offers")
+		})
+	}
+}

@@ -200,8 +200,7 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 				if err != nil {
 					return err
 				}
-				blocked = earlierMiss
-				if !blocked {
+				if !earlierMiss {
 					result.Through = envelope.Sequence
 					result.Digest = envelope.Digest
 				}

@@ -8,6 +8,7 @@ import (
 	"reflect"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -25,7 +26,7 @@ func (d *Store) RelayArtifactPayloads(ctx context.Context, bindingUID string, ep
 		if err != nil {
 			return err
 		}
-		if epoch != grant.RelayResetEpoch {
+		if epoch != grant.RelayResetEpoch && !feddb.RelayUpstreamEarlierEpoch(grant, db.RelayStreamArtifact, epoch) {
 			return db.ErrFederationIngestValidation
 		}
 		var projectUID string

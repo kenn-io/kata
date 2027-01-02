@@ -258,6 +258,15 @@ func ResolveSkippedRelayArtifactMisses(ctx context.Context, tx *sql.Tx, projectI
 				superseded = true
 			} else if embedding.ArtifactInputHash(embedding.EmbedText(title, body)) != manifest.InputHash {
 				superseded = true
+			} else {
+				var retained bool
+				if err := tx.QueryRowContext(ctx,
+					`SELECT EXISTS(SELECT 1 FROM federation_embedding_artifacts WHERE project_uid=$1 AND digest=$2 AND issue_uid=$3 AND input_hash=$4 AND staging_expires_at IS NULL)`,
+					projectUID, manifest.Digest, manifest.IssueUID, manifest.InputHash,
+				).Scan(&retained); err != nil {
+					return false, err
+				}
+				superseded = retained
 			}
 		} else {
 			private, err := db.PrivateIssueInStream(ctx, tx, manifest.IssueUID, projectUID)

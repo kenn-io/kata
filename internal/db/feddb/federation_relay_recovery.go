@@ -194,6 +194,14 @@ func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUI
 					}
 				}
 			}
+			var events [][]byte
+			if json.Unmarshal(cp.Snapshot.Events, &events) == nil {
+				for _, rawEv := range events {
+					if ev, dErr := db.DecodeRelaySourceEvent(rawEv); dErr == nil && ev.IssueUID != nil && *ev.IssueUID != "" {
+						addEntity("issue", *ev.IssueUID)
+					}
+				}
+			}
 		}
 	}
 	var rawRollback string
