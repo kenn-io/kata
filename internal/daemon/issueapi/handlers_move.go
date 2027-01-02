@@ -148,6 +148,11 @@ func moveIssueRuleAPIError(err error) *api.APIError {
 		return api.NewError(409, "issue_move_sync_conflict",
 			syncErr.Error(), "disabling sync does not make the issue movable", nil)
 	}
+	if errors.Is(err, db.ErrFederatedMoveResetInProgress) {
+		return api.NewError(409, "federation_reset_in_progress",
+			db.ErrFederatedMoveResetInProgress.Error(),
+			"wait for federation sync to finish, then retry the move", nil)
+	}
 	if collision, ok := errors.AsType[*db.ProjectMergeImportMappingCollisionError](err); ok {
 		return api.NewError(409, "issue_move_import_mapping_collision",
 			"issue has import mappings that already exist in the target project",

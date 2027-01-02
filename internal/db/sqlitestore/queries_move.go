@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 )
 
@@ -127,6 +128,9 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 		return out, &db.RevisionConflictError{CurrentRevision: curRev}
 	}
 	if err := db.CheckFederationKeptIssueMove(ctx, tx, in.FromProjectID, in.ToProjectID); err != nil {
+		return out, err
+	}
+	if err := feddb.RequireNoPendingFederationImportMappingsForMove(ctx, tx, in.FromProjectID); err != nil {
 		return out, err
 	}
 	if recurrenceID != nil {

@@ -457,6 +457,7 @@ func RunFederationResetKeepsImportMappings(t *testing.T, store db.Storage) {
 	runFederationResetPendingStatusAndRestore(t, store)
 	runFederationResetHeldPollAndClaimRetainedStatus(t, store)
 	runFederationResetMoveMappingCollision(t, store)
+	runFederationResetMoveOutRefused(t, store)
 	runFederationResetLinkOwnerLeaveAndArchive(t, store)
 }
 
@@ -1236,4 +1237,117 @@ func runFederationResetLinkOwnerLeaveAndArchive(t *testing.T, store db.Storage) 
 		`SELECT COUNT(*) FROM federation_reset_import_mappings WHERE project_id=$1 AND owner_project_id=$2`,
 		targetArch.ID, ownerArch.ID).Scan(&remaining))
 	require.Zero(t, remaining, "archiving link owner must clear saved mappings under resetting neighbor")
+}
+
+func runFederationResetMoveOutRefused(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	src, err := store.CreateProject(ctx, "beads-move-out-src")
+	require.NoError(t, err)
+	dst, err := store.CreateProject(ctx, "beads-move-out-dst")
+	require.NoError(t, err)
+	srcIssue, srcEv, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "Resetting task", Author: "alice"})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "move-out-1", ObjectType: "issue",
+		ProjectID: src.ID, IssueID: &srcIssue.ID,
+	})
+	require.NoError(t, err)
+
+	for i, proj := range []db.Project{src, dst} {
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://move-out-hub.example",
+			HubProjectID: int64(110 + i), HubProjectUID: proj.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+		})
+		require.NoError(t, err)
+	}
+	require.NoError(t, store.ResetFederatedProject(ctx, src.ID, 1, 0))
+	bSrc, err := store.FederationBindingByProject(ctx, src.ID)
+	require.NoError(t, err)
+
+	// Replay the issue back into src while baseline replay is still incomplete
+	// (saved import mappings are still pending in federation_reset_import_mappings).
+	hub, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.InsertRemoteEvent(ctx, src.ID, dbtest.NewRemoteEvent(t, src, &srcIssue.UID, srcEv.Type, srcEv.Actor, hub, 1100, jsontext.Value(srcEv.Payload)))
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, src.ID))
+	replayed, err := store.IssueByUID(ctx, srcIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+
+	for _, dryRun := range []bool{true, false} {
+		_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+			IssueID: replayed.ID, FromProjectID: src.ID, ToProjectID: dst.ID,
+			IfMatchRev: replayed.Revision, Actor: "alice", DryRun: dryRun,
+		})
+		require.ErrorIs(t, err, db.ErrFederatedMoveResetInProgress, "move out of resetting project must be refused (dryRun=%v)", dryRun)
+	}
+	stillInSrc, err := store.IssueByUID(ctx, srcIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, src.ID, stillInSrc.ProjectID)
+
+	// Also refuse moving an issue out of a project whose cross-project link
+	// mapping is still pending under a resetting neighbor.
+	owner, err := store.CreateProject(ctx, "beads-move-out-link-owner")
+	require.NoError(t, err)
+	neighbor, err := store.CreateProject(ctx, "beads-move-out-link-neighbor")
+	require.NoError(t, err)
+	ownerIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: owner.ID, Title: "Link owner task", Author: "alice"})
+	require.NoError(t, err)
+	neighborIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: neighbor.ID, Title: "Neighbor task", Author: "alice"})
+	require.NoError(t, err)
+	link, _, err := store.CreateLinkAndEvent(ctx, db.CreateLinkParams{
+		FromIssueID: ownerIssue.ID, ToIssueID: neighborIssue.ID, Type: "blocks", Author: "alice",
+	}, db.LinkEventParams{
+		EventType: "issue.linked", EventIssueID: ownerIssue.ID,
+		FromShortID: ownerIssue.ShortID, FromUID: ownerIssue.UID,
+		ToShortID: neighborIssue.ShortID, ToUID: neighborIssue.UID,
+		Actor: "alice",
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+		Source: "beads", ExternalID: "owner-link-1", ObjectType: "link",
+		ProjectID: owner.ID, IssueID: &ownerIssue.ID, LinkID: &link.ID,
+	})
+	require.NoError(t, err)
+	for i, proj := range []db.Project{owner, neighbor} {
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://move-out-hub.example",
+			HubProjectID: int64(115 + i), HubProjectUID: proj.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+		})
+		require.NoError(t, err)
+	}
+	require.NoError(t, store.ResetFederatedProject(ctx, neighbor.ID, 1, 0))
+	ownerIssue, err = store.IssueByUID(ctx, ownerIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: ownerIssue.ID, FromProjectID: owner.ID, ToProjectID: dst.ID,
+		IfMatchRev: ownerIssue.Revision, Actor: "alice",
+	})
+	require.ErrorIs(t, err, db.ErrFederatedMoveResetInProgress, "move out of link-owner project must be refused while neighbor reset holds its link mapping")
+
+	// Once src's reset replay finishes, its mapping is restored and moving
+	// the issue to dst succeeds while keeping the mapping attached in dst.
+	require.NoError(t, store.AdvanceFederationPullCursor(
+		db.WithFederationBaselineComplete(ctx, db.FederationBaselineCompletion{ReplayHorizonEventID: 1, ReplayGeneration: bSrc.ReplayGeneration, ExpectedCursor: 1101}),
+		src.ID, 1101))
+	movedOut, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: stillInSrc.ID, FromProjectID: src.ID, ToProjectID: dst.ID,
+		IfMatchRev: stillInSrc.Revision, Actor: "alice",
+	})
+	require.NoError(t, err)
+	require.Equal(t, dst.ID, movedOut.Issue.ProjectID)
+	rehomed, err := store.ImportMappingBySource(ctx, dst.ID, "beads", "issue", "move-out-1")
+	require.NoError(t, err)
+	require.NotNil(t, rehomed.IssueID)
+	require.Equal(t, movedOut.Issue.ID, *rehomed.IssueID)
+
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	res, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
+		ProjectID: dst.ID, Source: "beads", Actor: "importer",
+		Items: []db.ImportItem{{ExternalID: "move-out-1", Title: "Resetting task updated", Author: "alice", Status: "open", CreatedAt: base, UpdatedAt: base}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.Created, "re-importing after completed reset and move must update rather than duplicate")
+	require.Equal(t, 1, res.Updated+res.Unchanged)
 }

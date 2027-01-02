@@ -13,7 +13,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   a shared project (for both `kata federation join` and
   `kata federation bridge connect`), so running `kata import --source-format beads`
   again stays idempotent instead of duplicating surviving issues, comments, and
-  links. Schema 77 adds `federation_reset_import_mappings` and
+  links. Schema 79 adds `federation_reset_import_mappings` and
   `federation_bindings.replay_generation`; PostgreSQL needs
   `kata storage postgres migrate`, and SQLite upgrades in place.
 - Linking an existing Docbank file now needs access to every project on the

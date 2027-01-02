@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // errMovePreview rolls back provisional validation updates on a successful preview.
@@ -102,6 +103,9 @@ func (s *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, input db.Mov
 		}
 		if err := db.CheckFederationKeptIssueMove(ctx, tx, input.FromProjectID, input.ToProjectID); err != nil {
 			return err
+		}
+		if err := feddb.RequireNoPendingFederationImportMappingsForMove(ctx, tx, input.FromProjectID); err != nil {
+			return mapSQLError(err, nil)
 		}
 		if current.RecurrenceID != nil {
 			return &db.RecurrencePinnedError{}
