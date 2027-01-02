@@ -330,6 +330,36 @@ it('shows run times as dates, not raw timestamps', async () => {
   expect(within(drawer).queryByText(/2026-12-18T/)).toBeNull()
 })
 
+it('shows why each step failed when the run has no summary message', async () => {
+  vi.mocked(listAllCronRuns).mockResolvedValue(
+    ok({
+      runs: [
+        run('run-1', 1, 'failed', {
+          summary: {
+            version: 2,
+            steps: [
+              { key: 'fetch', status: 'succeeded', exit_code: 0 },
+              { key: 'build', status: 'failed', exit_code: 2, message: 'Disk is full' },
+              { key: 'deploy', status: 'skipped', reason: 'dependency_failed' },
+            ],
+          },
+        }),
+      ],
+      projects: [alpha],
+    }),
+  )
+  renderPage({ route: runsRoute })
+  await fireEvent.click(await screen.findByRole('button', { name: /Nightly check/ }))
+  const drawer = await screen.findByRole('dialog')
+  const steps = within(drawer).getAllByRole('listitem')
+  expect(steps.map((step) => step.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+    'fetch succeeded · exit 0',
+    'build failed · exit 2 Disk is full',
+    'deploy skipped · dependency_failed',
+  ])
+  expect(within(drawer).queryByText('No run summary was recorded.')).toBeNull()
+})
+
 it('lets Load more send again after a refresh drops a pending page', async () => {
   let finishStale: (value: never) => void = () => {}
   vi.mocked(listAllCronRuns)

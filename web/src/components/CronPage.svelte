@@ -437,12 +437,17 @@
   {#if selected}
     {@const run = selected}
     {@const status = runStatus(run)}
+    {@const steps = run.summary.steps ?? []}
     <DetailDrawer title="Run detail" ariaLabel="Run detail" onclose={() => (selected = undefined)}>
       <div class="run-detail">
         <p class="status">
           <StatusDot status={status.dot} label={status.label} /><strong>{status.label}</strong>
         </p>
-        <p class="message">{run.summary.message ?? 'No run summary was recorded.'}</p>
+        {#if run.summary.message}
+          <p class="message">{run.summary.message}</p>
+        {:else if !run.summary.reason && steps.length === 0}
+          <p class="message">No run summary was recorded.</p>
+        {/if}
         <dl>
           {#if run.summary.reason}<dt>Reason</dt>
             <dd>{run.summary.reason}</dd>{/if}
@@ -461,6 +466,21 @@
           <dt>Recorded</dt>
           <dd>{moment(run.created_at)}</dd>
         </dl>
+        {#if steps.length > 0}
+          <ol class="steps" aria-label="Steps">
+            {#each steps as step (step.key)}
+              <li>
+                <strong>{step.key}</strong>
+                <span class="muted gap"
+                  >{step.status}{step.exit_code === undefined
+                    ? ''
+                    : ` · exit ${step.exit_code}`}{step.reason ? ` · ${step.reason}` : ''}</span
+                >
+                {#if step.message}<p class="message">{step.message}</p>{/if}
+              </li>
+            {/each}
+          </ol>
+        {/if}
         {#if run.issue_uid && projectUID(run.project_id)}
           <Button
             label={`Open issue ${run.issue_short_id ?? ''}`.trim()}
@@ -575,6 +595,14 @@
   .message {
     margin: 0;
     white-space: pre-wrap;
+  }
+  .steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   dl {
     display: grid;

@@ -1673,8 +1673,8 @@ daemon. It has two tabs:
   runs. This tab needs daemon API `0.117.0` or later.
 - **Runs** lists recorded runs newest first, with the first line of each summary
   and a link to the run's issue. Select a run to read its full summary, reason,
-  trigger, executor, and times in a drawer. Select **Load more** to load older
-  runs.
+  trigger, executor, times, and step results in a drawer. Select **Load more** to
+  load older runs.
 
 Filter by project and status. The URL keeps the tab and filters, so reloading or
 sharing the link returns to the same view. The page does not update

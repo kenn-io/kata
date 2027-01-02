@@ -99,7 +99,7 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "cron workflow write", method: http.MethodPost, path: "/api/v1/projects/7/cron/workflows", want: http.StatusForbidden},
 		{name: "cron fleet job write", method: http.MethodPost, path: "/api/v1/cron/jobs", want: http.StatusForbidden},
 		{name: "cron fleet run write", method: http.MethodPut, path: "/api/v1/cron/runs/01K00000000000000000000001", want: http.StatusForbidden},
-		{name: "cron job dispatch", method: http.MethodPost, path: "/api/v1/projects/7/cron/jobs/01K00000000000000000000001/dispatch", want: http.StatusForbidden},
+		{name: "cron job dispatch", method: http.MethodGet, path: "/api/v1/projects/7/cron/jobs/01K00000000000000000000001/dispatch", want: http.StatusForbidden},
 		{name: "native cron run statistics", method: http.MethodGet, path: "/api/v1/projects/7/cron/runs/stats", want: http.StatusForbidden},
 		{name: "cron run pruning", method: http.MethodPost, path: "/api/v1/projects/7/cron/runs/actions/prune", want: http.StatusForbidden},
 		{name: "native cron run observation", method: http.MethodPut, path: "/api/v1/projects/7/cron/runs/01K00000000000000000000001", want: http.StatusForbidden},

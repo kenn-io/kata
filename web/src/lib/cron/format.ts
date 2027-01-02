@@ -46,7 +46,7 @@ function leadText(seconds: number): string {
   return `${count} ${unit.name}${count === 1 ? '' : 's'}`
 }
 
-/** A once time as `YYYY-MM-DD HH:mm` in its zone, or the raw text when it does not parse or its zone cannot be loaded. */
+/** A once time as `YYYY-MM-DD HH:mm` in its zone, marked when that is UTC, or the raw text when it does not parse or its zone cannot be loaded. */
 function onceText(at: string, timezone: string | undefined): string {
   const time = new Date(at)
   if (Number.isNaN(time.getTime())) return at
@@ -69,7 +69,8 @@ function onceText(at: string, timezone: string | undefined): string {
     // Intl cannot load this zone: show the time as stored rather than a UTC time under its label.
     return at
   }
-  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`
+  const mark = timezone === undefined || timezone === 'UTC' ? ' UTC' : ''
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}${mark}`
 }
 
 /** One line naming when a job fires, with its lead time and timezone. */

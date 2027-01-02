@@ -52,8 +52,11 @@ it('shows a once time in its own zone, falling back to the raw time for an unkno
   expect(scheduleText({ kind: 'once', at, timezone: 'America/Denver' })).toBe(
     'Once at 2026-12-18 09:30 (America/Denver)',
   )
-  expect(scheduleText({ kind: 'once', at })).toBe('Once at 2026-12-18 16:30')
-  expect(scheduleText({ kind: 'once', at, timezone: 'UTC' })).toBe('Once at 2026-12-18 16:30')
+  expect(scheduleText({ kind: 'once', at })).toBe('Once at 2026-12-18 16:30 UTC')
+  expect(scheduleText({ kind: 'once', at, timezone: 'UTC' })).toBe('Once at 2026-12-18 16:30 UTC')
+  expect(scheduleText({ kind: 'once', at: '2026-12-18T09:00:00+05:30' })).toBe(
+    'Once at 2026-12-18 03:30 UTC',
+  )
   expect(scheduleText({ kind: 'once', at, timezone: 'Not/AZone' })).toBe(
     'Once at 2026-12-18T16:30:00Z (Not/AZone)',
   )
