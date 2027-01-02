@@ -897,21 +897,59 @@ func TestReconcileInboundCommentIsNativeDeduplicatedAndAttributed(t *testing.T) 
 	assert.Equal(t, createdAt.Format(time.RFC3339Nano), payload.Source.UpdatedAt)
 }
 
-func TestReconcileRejectsBlankLiveExternalComment(t *testing.T) {
+func TestReconcileImportsBlankLiveExternalCommentAsPlaceholder(t *testing.T) {
 	h := newReconcileHarness(t)
-	createdAt := h.boundAt.Add(time.Minute)
-	h.client.comments = []connector.Comment{{
-		ID: "comment-blank", Revision: "comment-blank-revision-1", Body: " \t\n",
-		Author:    connector.Actor{ID: "actor-4", DisplayName: "Contributor"},
-		CreatedAt: createdAt, UpdatedAt: createdAt,
-	}}
+	firstAt := h.boundAt.Add(time.Minute)
+	secondAt := firstAt.Add(time.Minute)
+	thirdAt := secondAt.Add(time.Minute)
+	h.client.comments = []connector.Comment{
+		{
+			ID: "comment-empty", Revision: "comment-empty-rev-1", Body: "",
+			Author:    connector.Actor{ID: "actor-4", DisplayName: "Contributor"},
+			CreatedAt: firstAt, UpdatedAt: firstAt,
+		},
+		{
+			ID: "comment-blank", Revision: "comment-blank-rev-1", Body: " \t\n",
+			Author:    connector.Actor{ID: "actor-4", DisplayName: "Contributor"},
+			CreatedAt: secondAt, UpdatedAt: secondAt,
+		},
+		{
+			ID: "comment-normal", Revision: "comment-normal-rev-1", Body: "Follow-up text",
+			Author:    connector.Actor{ID: "actor-5", DisplayName: "Reviewer"},
+			CreatedAt: thirdAt, UpdatedAt: thirdAt,
+		},
+	}
 
-	_, err := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
+	first, err := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 3, first.CommentsCreated)
+	comments, err := h.store.CommentsByIssue(t.Context(), h.issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 3)
+	assert.Equal(t, "(no content)", comments[0].Body)
+	assert.Equal(t, "(no content)", comments[1].Body)
+	assert.Equal(t, "Follow-up text", comments[2].Body)
 
-	assert.ErrorIs(t, err, connectorclient.ErrProtocolFailure)
-	comments, readErr := h.store.CommentsByIssue(t.Context(), h.issue.ID)
-	require.NoError(t, readErr)
-	assert.Empty(t, comments)
+	// Re-reconciling the same revisions produces no duplicate edits.
+	repeat, err := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
+	require.NoError(t, err)
+	assert.Zero(t, repeat.CommentsCreated)
+	assert.Zero(t, repeat.CommentsEdited)
+
+	// Editing an empty comment to text and a text comment to empty both apply cleanly.
+	h.client.comments[0].Body = "Added explanation"
+	h.client.comments[0].Revision = "comment-empty-rev-2"
+	h.client.comments[2].Body = "   "
+	h.client.comments[2].Revision = "comment-normal-rev-2"
+	edited, err := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, edited.CommentsEdited)
+	comments, err = h.store.CommentsByIssue(t.Context(), h.issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 3)
+	assert.Equal(t, "Added explanation", comments[0].Body)
+	assert.Equal(t, "(no content)", comments[1].Body)
+	assert.Equal(t, "(no content)", comments[2].Body)
 }
 
 func TestReconcileImportsSameProviderCommentIDForDifferentRoots(t *testing.T) {
