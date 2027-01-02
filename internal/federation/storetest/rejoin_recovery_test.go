@@ -121,7 +121,7 @@ func int64Str(v int64) string {
 
 func verifyBackupContainsIssue(t *testing.T, backupPath, instanceUID, issueUID string) {
 	t.Helper()
-	raw, err := os.ReadFile(backupPath)
+	raw, err := os.ReadFile(backupPath) //nolint:gosec // test temp backup path
 	require.NoError(t, err)
 	require.NoError(t, jsonl.ValidateBackup(t.Context(), bytes.NewReader(raw), instanceUID))
 	require.Contains(t, string(raw), issueUID)

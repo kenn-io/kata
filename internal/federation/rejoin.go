@@ -29,6 +29,7 @@ import (
 // RejoinPhase tracks durable progress across crash/retry boundaries during rejoin.
 type RejoinPhase string
 
+// Ordered rejoin phases persisted across crash/retry boundaries.
 const (
 	RejoinPhasePaused            RejoinPhase = "paused"
 	RejoinPhaseBackedUp          RejoinPhase = "backed_up"

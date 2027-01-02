@@ -106,7 +106,7 @@ func TestFederationRejoinCLIConfirmCancelAndNonInteractive(t *testing.T) {
 	cmd.SetErr(&stderr)
 	cmd.SetIn(strings.NewReader(""))
 	cmd.SetArgs(baseArgs)
-	clitest.RequireCLIError(t, cmd.ExecuteContext(ctx), cli.ExitValidation)
+	_ = clitest.RequireCLIError(t, cmd.ExecuteContext(ctx), cli.ExitValidation)
 	errText := stderr.String()
 	require.Contains(t, errText, "Changes we know of for spoke-project (incomplete")
 	require.Contains(t, errText, "this list is incomplete")
@@ -121,7 +121,7 @@ func TestFederationRejoinCLIConfirmCancelAndNonInteractive(t *testing.T) {
 	cmd.SetErr(&stderr)
 	cmd.SetIn(strings.NewReader("n\n"))
 	cmd.SetArgs(baseArgs)
-	clitest.RequireCLIError(t, cmd.ExecuteContext(ctx), cli.ExitValidation)
+	_ = clitest.RequireCLIError(t, cmd.ExecuteContext(ctx), cli.ExitValidation)
 
 	// Confirming with "y" backs up and rejoins cleanly.
 	backupFile := filepath.Join(home, "custom-backup.jsonl")
@@ -158,7 +158,7 @@ func TestFederationRejoinCLIConfirmCancelAndNonInteractive(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, freshGrant.Token, cred.Token)
-	f, err := os.Open(backupFile)
+	f, err := os.Open(backupFile) //nolint:gosec // test temp backup path
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 	require.NoError(t, jsonl.ValidateBackup(ctx, f, spokeUID))
