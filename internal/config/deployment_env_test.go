@@ -152,6 +152,8 @@ func TestDeploymentEmptyEnvironmentPreservesFile(t *testing.T) {
 	for _, value := range []string{"", " \t "} {
 		t.Run(value, func(t *testing.T) {
 			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("KATA_HOME", home)
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`listen = "127.0.0.1:7000"
 [web]
@@ -166,7 +168,7 @@ document_prefix = "file document: "
 query_prefix = "file query: "
 request_dimensions = true
 [backup]
-dir = "/data/backups"
+dir = "~/backups"
 interval = "24h"
 retain = "720h"
 [mcp]
@@ -188,7 +190,7 @@ startup_sections = ["issue_discovery", "docs"]
 			require.Equal(t, "file document: ", cfg.Search.Embeddings.DocumentPrefix)
 			require.Equal(t, "file query: ", cfg.Search.Embeddings.QueryPrefix)
 			require.True(t, cfg.Search.Embeddings.RequestDimensions)
-			require.Equal(t, config.BackupConfig{Dir: "/data/backups", Interval: "24h", Retain: "720h"}, cfg.Backup)
+			require.Equal(t, config.BackupConfig{Dir: filepath.Join(home, "backups"), Interval: "24h", Retain: "720h"}, cfg.Backup)
 			require.Equal(t, []string{"issue_discovery", "docs"}, cfg.MCP.StartupSections)
 		})
 	}
