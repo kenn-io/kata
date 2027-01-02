@@ -90,7 +90,7 @@ func TestFederationFailpointConcurrentLocalWriteDuringPullApply(t *testing.T) {
 
 	waitForFederatedIssue(t, fx.spokes[0].db, hubIssue.UID, fx.spokes[0].stderr)
 	waitForFederatedIssue(t, fx.hub.db, localIssue.UID, fx.hub.stderr)
-	fx.assertEventOrderValid(t, fx.spokes[0].db, fx.spokes[0].projectID)
+	fx.assertLocalEventClocksAdvance(t, fx.spokes[0].db, fx.spokes[0].projectID)
 	fx.assertDaemonStderrClean(t)
 }
 
@@ -274,28 +274,85 @@ func (fx *federationStressFixture) restartSpoke(t *testing.T, spoke *federationS
 	spoke.running = true
 }
 
-func (fx *federationStressFixture) assertEventOrderValid(t *testing.T, store *sqlitestore.Store, projectID int64) {
+func TestFederationFailpointEventClockAssertion(t *testing.T) {
+	type eventClock struct {
+		local bool
+		ms    int64
+		count int64
+	}
+	for _, tc := range []struct {
+		name   string
+		events []eventClock
+		valid  bool
+	}{
+		{"late remote event", []eventClock{{true, 100, 0}, {false, 90, 0}, {true, 101, 0}}, true},
+		{"local observes remote clock", []eventClock{{false, 100, 0}, {true, 100, 1}}, true},
+		{"local physical regression", []eventClock{{true, 100, 0}, {true, 99, 0}}, false},
+		{"local counter regression", []eventClock{{true, 100, 2}, {true, 100, 1}}, false},
+		{"local repeats clock", []eventClock{{true, 100, 1}, {true, 100, 1}}, false},
+		{"local misses remote clock", []eventClock{{true, 100, 0}, {false, 200, 0}, {true, 150, 0}}, false},
+		{"late remote keeps high water mark", []eventClock{{false, 100, 0}, {false, 90, 0}, {true, 95, 0}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "events.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			project, err := store.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			for i, event := range tc.events {
+				origin := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+				if event.local {
+					origin = store.InstanceUID()
+				}
+				// Seed arrival order and clocks directly, including broken local
+				// clocks that the normal write path would never produce.
+				_, err := store.ExecContext(t.Context(), `
+					INSERT INTO events(uid, origin_instance_uid, project_id, project_name,
+					                   type, actor, payload, hlc_physical_ms, hlc_counter, content_hash)
+					VALUES(?, ?, ?, ?, 'issue.updated', 'tester', '{}', ?, ?, ?)`,
+					fmt.Sprintf("%026d", i+1), origin, project.ID, project.Name,
+					event.ms, event.count, strings.Repeat("a", 64))
+				require.NoError(t, err)
+			}
+			recorder := &stressTBRecorder{federationStressTB: t}
+			fx := &federationStressFixture{}
+			fx.assertLocalEventClocksAdvance(recorder, store, project.ID)
+			if tc.valid {
+				assert.Empty(t, recorder.failures)
+			} else {
+				assert.NotEmpty(t, recorder.failures)
+			}
+		})
+	}
+}
+
+func (fx *federationStressFixture) assertLocalEventClocksAdvance(t federationStressTB, store *sqlitestore.Store, projectID int64) {
 	t.Helper()
 	rows, err := store.QueryContext(t.Context(), `
-		SELECT id, hlc_physical_ms, hlc_counter
+		SELECT id, origin_instance_uid, hlc_physical_ms, hlc_counter
 		  FROM events
 		 WHERE project_id = ?
 		   AND type NOT IN ('project.created', 'project.federation_enabled')
 		 ORDER BY id`, projectID)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
-	var lastID, lastPhysical, lastCounter int64
+	var latest db.EventHLCTimestamp
 	for rows.Next() {
-		var id, physical, counter int64
-		require.NoError(t, rows.Scan(&id, &physical, &counter))
-		assert.Greater(t, id, lastID)
-		if lastPhysical != 0 {
+		var id int64
+		var origin string
+		var clock db.EventHLCTimestamp
+		require.NoError(t, rows.Scan(&id, &origin, &clock.PhysicalMS, &clock.Counter))
+		// Remote events retain their original clocks and can arrive late.
+		// A local write must advance past every event already observed.
+		if origin == store.InstanceUID() {
 			assert.Truef(t,
-				physical > lastPhysical || (physical == lastPhysical && counter >= lastCounter),
-				"event HLC order regressed at id %d: (%d,%d) after (%d,%d)",
-				id, physical, counter, lastPhysical, lastCounter)
+				db.CompareEventHLC(clock, latest) > 0,
+				"local event clock did not advance at id %d: (%d,%d) after (%d,%d)",
+				id, clock.PhysicalMS, clock.Counter, latest.PhysicalMS, latest.Counter)
 		}
-		lastID, lastPhysical, lastCounter = id, physical, counter
+		if db.CompareEventHLC(clock, latest) > 0 {
+			latest = clock
+		}
 	}
 	require.NoError(t, rows.Err())
 }
