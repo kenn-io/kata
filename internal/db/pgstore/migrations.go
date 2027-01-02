@@ -164,6 +164,9 @@ var federationLinkRefsMigrationSQL string
 //go:embed migrations/000079_federation_reset_import_mappings.up.sql
 var federationResetImportMappingsMigrationSQL string
 
+//go:embed migrations/000080_event_window_and_type_indexes.up.sql
+var eventWindowAndTypeIndexesMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -254,6 +257,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 76, ToVersion: 77, Name: "000077_search_vector_size.up.sql", SQL: searchVectorSizeMigrationSQL},
 	{FromVersion: 77, ToVersion: 78, Name: "000078_federation_link_refs.up.sql", SQL: federationLinkRefsMigrationSQL},
 	{FromVersion: 78, ToVersion: 79, Name: "000079_federation_reset_import_mappings.up.sql", SQL: federationResetImportMappingsMigrationSQL},
+	{FromVersion: 79, ToVersion: 80, Name: "000080_event_window_and_type_indexes.up.sql", SQL: eventWindowAndTypeIndexesMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

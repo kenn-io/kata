@@ -344,6 +344,8 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_project_created ON events(project_id, created_at);
+CREATE INDEX idx_events_project_type_id ON events(project_id, type text_pattern_ops, id);
 CREATE INDEX idx_events_project_events ON events(project_id, id) WHERE type LIKE 'project.%';
 CREATE OR REPLACE FUNCTION kata_event_link_uids(
   event_type text,

@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2027-01-01
+last_edited: 2027-01-02
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Project digests and type-filtered event queries (`kata digest` and
+  `kata events --type`) now stay fast on large projects. Schema 80 indexes
+  events by time window and event type, and project digests stream only the
+  fields they aggregate instead of loading full event payloads into memory.
+  SQLite databases upgrade in place on startup; PostgreSQL deployments run
+  `kata storage postgres migrate` before starting the new binary. See
+  [Schema 80](development/postgres-migrations.md#schema-80-event-window-and-type-indexes).
 - Keep Beads and other external import mappings intact when a hub purge resets
   a shared project (for both `kata federation join` and
   `kata federation bridge connect`), so running `kata import --source-format beads`

@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2027-01-01
+last_edited: 2027-01-02
 ---
 
 # PostgreSQL operations
@@ -258,7 +258,7 @@ before starting the matching binary. See the
 for locking, grants, SQLite upgrade, and rollback details.
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, 73, and 75 through 77 add no new tables,
+before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, 73, 75 through 77, and 80 add no new tables,
 sequences, or functions.
 
 Schema 72 adds four optional comment vector tables and a sequence. Apply the
@@ -280,6 +280,10 @@ Schema 79 adds `federation_reset_import_mappings` so external import mappings
 survive federation resets. Apply the runtime grants below if default privileges
 did not cover the new table. See
 [schema 79 migration requirements](../development/postgres-migrations.md#schema-79-federation-reset-import-mappings).
+
+Schema 80 adds `idx_events_project_created` and `idx_events_project_type_id`
+for project digest time windows and type-filtered event queries; see the
+[schema 80 migration requirements](../development/postgres-migrations.md#schema-80-event-window-and-type-indexes).
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:

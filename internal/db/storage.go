@@ -350,6 +350,7 @@ type Storage interface {
 	EventsAfter(ctx context.Context, p EventsAfterParams) ([]Event, error)
 	EventsByUIDs(ctx context.Context, projectID int64, uids []string) ([]Event, error)
 	EventsInWindow(ctx context.Context, p EventsInWindowParams) ([]Event, error)
+	DigestInWindow(ctx context.Context, p EventsInWindowParams) (DigestResult, error)
 	MaxEventID(ctx context.Context) (int64, error)
 	MaxLocalOriginEventID(ctx context.Context, projectID int64) (int64, error)
 	MaxFederationBaselineEventID(ctx context.Context, projectID, sinceEventID int64) (int64, error)

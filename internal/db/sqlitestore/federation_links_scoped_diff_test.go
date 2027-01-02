@@ -106,6 +106,8 @@ func TestSQLiteLinkEndpointParserParity(t *testing.T) {
 	require.NotEmpty(t, wantAllRefs)
 
 	_, err = d.ExecContext(ctx, `
+		DROP INDEX idx_events_project_created;
+		DROP INDEX idx_events_project_type_id;
 		DROP TABLE federation_reset_import_mappings;
 		ALTER TABLE federation_bindings DROP COLUMN replay_generation;
 		DROP TRIGGER events_ai_link_refs;

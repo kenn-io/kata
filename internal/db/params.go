@@ -575,6 +575,71 @@ func (f EventTypeFilter) Predicate(matchesAny func([]string) string) string {
 	return "(e.type = '" + ProjectScopeResetEventType + "' OR (" + strings.Join(terms, " AND ") + "))"
 }
 
+// PrefixRange is the half-open UTF-8 lexicographic interval [Lower, Upper)
+// covering every valid UTF-8 string that begins with Lower. When HasUpper is
+// false, Lower consists solely of U+10FFFF runes and every string >= Lower
+// matches Lower.
+type PrefixRange struct {
+	Lower    string
+	Upper    string
+	HasUpper bool
+}
+
+// NormalizedPrefixRanges returns the minimal, sorted, pairwise-disjoint set of
+// positive prefix ranges that can still match f after pruning redundant
+// sub-prefixes and prefixes shadowed by ExcludePrefixes. Returns nil when
+// f.Prefixes is empty or every positive prefix is excluded.
+func (f EventTypeFilter) NormalizedPrefixRanges() []PrefixRange {
+	if len(f.Prefixes) == 0 {
+		return nil
+	}
+	sorted := slices.Clone(f.Prefixes)
+	slices.Sort(sorted)
+	out := make([]PrefixRange, 0, len(sorted))
+	var prev string
+	for _, p := range sorted {
+		if len(out) > 0 && strings.HasPrefix(p, prev) {
+			continue
+		}
+		if slices.ContainsFunc(f.ExcludePrefixes, func(ex string) bool {
+			return strings.HasPrefix(p, ex)
+		}) {
+			continue
+		}
+		prev = p
+		upper, hasUpper := nextUTF8PrefixBound(p)
+		out = append(out, PrefixRange{Lower: p, Upper: upper, HasUpper: hasUpper})
+	}
+	return out
+}
+
+func nextUTF8PrefixBound(p string) (string, bool) {
+	for i := len(p); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(p[:i])
+		i -= size
+		if r < utf8.MaxRune {
+			next := r + 1
+			if next == 0xD800 {
+				next = 0xE000
+			}
+			return p[:i] + string(next), true
+		}
+	}
+	return "", false
+}
+
+// EventQueryIncludesDepartures reports whether an EventsAfter query can match
+// an issue.moved departure event from another project.
+func EventQueryIncludesDepartures(p EventsAfterParams) bool {
+	if len(p.Types) > 0 && !slices.Contains(p.Types, "issue.moved") {
+		return false
+	}
+	if p.TypeFilter.Active() && !p.TypeFilter.Matches("issue.moved") {
+		return false
+	}
+	return true
+}
+
 // EventsAfterParams selects events with id strictly greater than AfterID,
 // optionally bounded above by ThroughID and filtered by ProjectID, IssueUID,
 // or event type. Limit is applied verbatim; callers are responsible for

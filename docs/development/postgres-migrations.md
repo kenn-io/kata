@@ -924,3 +924,25 @@ Stop daemons and imports, back up the database, and run
 privileges did not cover it. Older binaries cannot open schema 79. Rollback
 requires the pre-upgrade backup and matching older binary. SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 80: event window and type indexes
+
+Project digests previously scanned every event in a project to filter by time
+window and read full event payloads into memory, and listing events by type
+(`kata events --type`) walked the project's event log until it filled the page.
+The 79→80 migration adds `idx_events_project_created` on
+`events(project_id, created_at)` and `idx_events_project_type_id` on
+`events(project_id, type text_pattern_ops, id)`, then runs `ANALYZE events`.
+Fresh PostgreSQL databases include both indexes.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Building both indexes
+reads `events` and blocks event writes while it runs, so allow an offline
+window sized for the event log. Existing grants suffice because the migration
+adds no tables, sequences, or functions. Older binaries cannot open schema 80.
+Rollback requires the pre-upgrade backup and matching older binary.
+
+SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup)
+by creating `idx_events_project_created` on `events(project_id, created_at)`
+and `idx_events_project_type_id` on `events(project_id, type, id)`.
