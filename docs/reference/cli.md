@@ -1425,6 +1425,10 @@ byte order mark. In Windows PowerShell 5.1, `>` writes UTF-16, so convert
 that file to UTF-8 first. Pass the converted file with `--body-file`, because
 piping it in PowerShell 5.1 replaces non-ASCII characters with `?`.
 
+Kata refuses a NUL character (U+0000) in any text, such as a cut-off log passed
+with `--body-file`. Remove it first, for example with
+`tr -d '\000' < log.txt > clean.txt`.
+
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
 `--owner` makes a timed claim permanent, even if the owner is unchanged. To
@@ -4377,9 +4381,9 @@ ask once before writing and then restart running daemons; pass `--yes` to skip
 the question. Both forms reject `--daemon`. `--trust-private-network`, allowed
 only with `--url`, permits a plain-HTTP Docbank on a trusted private network.
 
-JSON output is `{"kata_api_version":1,"local":true,"folder":"/kata","changed":true}`
+JSON output is `{"kata_api_version":1,"local":true,"home":"/abs/vault","folder":"/kata","changed":true}`
 for the local form and `{"kata_api_version":1,"local":false,"url":"https://docbank.example","folder":"/kata","key_file":"/abs/path","changed":true}`
-for the remote form. Agent output is `OK docbank-setup local=true folder=/kata changed=true`
+for the remote form. Agent output is `OK docbank-setup local=true home=/abs/vault folder=/kata changed=true`
 or `OK docbank-setup url=<url> folder=/kata changed=true`. See
 [Configure the daemon](../guide/attachments.md#configure-the-daemon) for what
 setup writes, when it refuses, and what a rerun does.

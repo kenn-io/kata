@@ -40,9 +40,8 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method: "GET",
 		Path:   "/api/v1/projects/{project_id}/search",
 	}, func(ctx context.Context, in *api.SearchRequest) (*api.SearchResponse, error) {
-		if strings.TrimSpace(in.Query) == "" {
-			return nil, api.NewError(400, "validation",
-				"query parameter q must be non-empty", "", nil)
+		if err := validateSearchQuery(in.Query); err != nil {
+			return nil, err
 		}
 		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
@@ -214,8 +213,8 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method:      "GET",
 		Path:        "/api/v1/search",
 	}, func(ctx context.Context, in *api.SearchAllRequest) (*api.SearchAllResponse, error) {
-		if strings.TrimSpace(in.Query) == "" {
-			return nil, api.NewError(400, "validation", "query parameter q must be non-empty", "", nil)
+		if err := validateSearchQuery(in.Query); err != nil {
+			return nil, err
 		}
 		ids := normalizeProjectIDs(in.ProjectIDs)
 		ctx, err := httpd.AuthorizeHostProjectScope(ctx, ids, nil, len(ids) == 0)
@@ -330,4 +329,14 @@ func searchPage(hits []db.SearchCandidate, limit int, hash string) ([]db.SearchC
 		page.NextCursor = pagination.Encode(pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID}, hash)
 	}
 	return hits[:limit], page
+}
+
+func validateSearchQuery(query string) error {
+	switch {
+	case strings.TrimSpace(query) == "":
+		return api.NewError(400, "validation", "query parameter q must be non-empty", "", nil)
+	case strings.ContainsRune(query, 0):
+		return api.NewError(400, "validation", "query parameter q contains a NUL character (U+0000)", "", nil)
+	}
+	return nil
 }

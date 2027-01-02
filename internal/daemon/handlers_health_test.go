@@ -343,12 +343,25 @@ func TestHealthReportsDocbankKeySource(t *testing.T) {
 }
 
 func TestHealthOmitsDocbankKeyStateForLocalDocbank(t *testing.T) {
+	privateHome := t.TempDir()
+	teamHome := t.TempDir()
+	t.Setenv("DOCBANK_HOME", privateHome)
+	cfg, err := config.NormalizeDocbankConfig(config.DocbankConfig{Local: true, Home: teamHome})
+	require.NoError(t, err)
 	d := daemontest.OpenTestDB(t)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Docbank: docbank.NewLocalClient(docbank.Local{})})
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Docbank: docbank.New(cfg)})
 	var body map[string]jsontext.Value
 	daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
-	assert.JSONEq(t, `{"configured":true,"state":"local"}`, string(body["docbank_config"]))
+	wantConfig, err := json.Marshal(map[string]any{"configured": true, "state": "local", "local_home": teamHome})
+	require.NoError(t, err)
+	assert.JSONEq(t, string(wantConfig), string(body["docbank_config"]))
 	assert.NotContains(t, body, "docbank", "the local Docbank's key comes from its runtime record, not a key source")
+
+	// Non-owner callers must not receive docbank_config or local_home.
+	resp, raw := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil, map[string]string{"Forwarded": "for=198.51.100.1"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	assert.NotContains(t, string(raw), "docbank_config")
+	assert.NotContains(t, string(raw), teamHome)
 }
 
 func TestHealthReportsUnconfiguredDocbank(t *testing.T) {
