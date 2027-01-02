@@ -59,6 +59,35 @@ func TestResolveWebEndpointSavedPort(t *testing.T) {
 	assert.Equal(t, []string{"127.0.0.1:0"}, addresses)
 }
 
+func TestBrowserEndpointReusesSavedPort(t *testing.T) {
+	for _, portFile := range []string{"web.port", "local-web.port"} {
+		t.Run(portFile, func(t *testing.T) {
+			options := WebEndpointOptions{DataDir: t.TempDir()}
+			// Keep the port reserved while the callback models successful binds.
+			// Releasing it would let unrelated processes claim it between launches.
+			reserved, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reserved.Close() })
+			var attempts []string
+			listen := func(_ context.Context, network, address string) (net.Listener, error) {
+				require.Equal(t, "tcp", network)
+				attempts = append(attempts, address)
+				return reserved, nil
+			}
+			first, err := bindWebEndpoint(t.Context(), options, portFile, listen)
+			require.NoError(t, err)
+			require.Equal(t, []string{"127.0.0.1:0"}, attempts)
+			for range 2 {
+				attempts = nil
+				next, err := bindWebEndpoint(t.Context(), options, portFile, listen)
+				require.NoError(t, err)
+				require.Equal(t, []string{reserved.Addr().String()}, attempts)
+				require.Equal(t, first.Origin, next.Origin)
+			}
+		})
+	}
+}
+
 func TestResolveWebEndpointConfiguredPortCollisionFails(t *testing.T) {
 	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
