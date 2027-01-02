@@ -395,10 +395,10 @@ func TestBindRejectsUnreconcilableConnectorDataWithoutChangingState(t *testing.T
 			wantError: db.ErrExternalRootValidation,
 		},
 		{
-			name: "blank live comment body",
+			name: "blank comment revision",
 			mutate: func(client *fakeConnectorClient) {
 				client.comments = []connector.Comment{{
-					ID: "comment-1", Revision: "revision-1", Body: " \t ",
+					ID: "comment-1", Revision: " \t ", Body: "Some text",
 					Author:    connector.Actor{ID: "reviewer", DisplayName: "Reviewer"},
 					CreatedAt: testObservedAt, UpdatedAt: testObservedAt,
 				}}
@@ -425,6 +425,22 @@ func TestBindRejectsUnreconcilableConnectorDataWithoutChangingState(t *testing.T
 			assert.Equal(t, before, after)
 		})
 	}
+}
+
+func TestBindAcceptsExistingBlankExternalComment(t *testing.T) {
+	h := newServiceHarness(t)
+	h.client.comments = []connector.Comment{{
+		ID: "comment-empty", Revision: "revision-empty-1", Body: "",
+		Author:    connector.Actor{ID: "reviewer", DisplayName: "Reviewer"},
+		CreatedAt: testObservedAt, UpdatedAt: testObservedAt,
+	}}
+
+	binding, _, err := h.service.Bind(t.Context(), BindParams{
+		ProjectID: h.project.ID, IssueID: h.issue.ID, ConnectorInstance: "notes",
+		Locator: "root-1", Actor: "tester",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "root-1", binding.ExternalRootKey)
 }
 
 func TestBindMissingInstanceDoesNotChangeState(t *testing.T) {

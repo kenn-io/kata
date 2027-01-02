@@ -69,7 +69,7 @@ func (r *Reconciler) applyInboundComments(
 		}
 		_, event, changed, err := r.store.UpsertExternalCommentProjection(ctx, db.ExternalCommentProjectionParams{
 			BindingID: snapshot.binding.ID, ClaimToken: claimToken,
-			ExternalID: comment.ID, ExternalRevision: comment.Revision, Body: comment.Body,
+			ExternalID: comment.ID, ExternalRevision: comment.Revision, Body: inboundCommentBody(comment),
 			ExternalActorID: comment.Author.ID, ExternalActorName: comment.Author.DisplayName,
 			ExternalCreatedAt: comment.CreatedAt, ExternalUpdatedAt: updatedAt,
 			Deleted: comment.Deleted, IntegrationActor: integrationActor(snapshot.binding),
@@ -93,10 +93,16 @@ func (r *Reconciler) applyInboundComments(
 	return result, nil
 }
 
-func validateInboundComment(comment connector.Comment) error {
+const emptyInboundCommentBody = "(no content)"
+
+func inboundCommentBody(comment connector.Comment) string {
 	if !comment.Deleted && strings.TrimSpace(comment.Body) == "" {
-		return connectorProtocolFailure()
+		return emptyInboundCommentBody
 	}
+	return comment.Body
+}
+
+func validateInboundComment(comment connector.Comment) error {
 	if strings.TrimSpace(comment.Revision) == "" || strings.TrimSpace(comment.Revision) != comment.Revision {
 		return connectorProtocolFailure()
 	}
