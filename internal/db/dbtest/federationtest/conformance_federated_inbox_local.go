@@ -27,22 +27,26 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 		})
 		require.NoError(t, err)
 
-		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{
 			ProjectUID: hub.UID, AuthorityUID: store.InstanceUID(),
 			KeyID: db.RootPublicKeyID(pub), PublicKey: pub,
 		}))
+		signedCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{
+			AuthorityUID: store.InstanceUID(),
+			PrivateKey:   priv,
+		}, "operator")
 
 		// Designate hub as local Inbox before enabling federation.
-		des, err := store.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: hub.ID, Actor: "operator"})
+		des, err := store.DesignateInboxProject(signedCtx, db.DesignateInboxProjectIn{ProjectID: hub.ID, Actor: "operator"})
 		require.NoError(t, err)
 		require.True(t, des.Changed)
 		require.Len(t, des.Events, 1)
 		require.Equal(t, db.ProjectInboxUpdatedEventType, des.Events[0].Type)
 		require.JSONEq(t, `{"area":"Work","role":"inbox"}`, string(des.Project.Metadata))
 
-		_, err = store.EnableProjectFederation(ctx, hub.ID, "operator")
+		_, err = store.EnableProjectFederation(signedCtx, hub.ID, "operator")
 		require.NoError(t, err)
 
 		// ReadFederation baseline must contain shared role:"archive" and never role:"inbox".
@@ -64,12 +68,27 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 		}
 		require.Equal(t, map[string]string{"area": "Work", "role": "archive"}, enableMeta)
 
-		// Local Inbox changes after federation enablement never emit receipts or federated events.
+		// Prove signing is active: an ordinary shared metadata edit emits a root attribution receipt.
+		receiptsInitial, err := store.AttributionReceiptsAfter(ctx, hub.UID, 1, 0, 50)
+		require.NoError(t, err)
+		sharedEdit, err := store.PatchProjectMetadata(signedCtx, db.PatchProjectMetadataIn{
+			ProjectID: hub.ID, Actor: "operator",
+			Patch: map[string]jsontext.Value{"area": jsontext.Value(`"Work2"`)},
+		})
+		require.NoError(t, err)
+		require.True(t, sharedEdit.Changed)
 		receiptsBefore, err := store.AttributionReceiptsAfter(ctx, hub.UID, 1, 0, 50)
 		require.NoError(t, err)
-		cursorBefore := fed.NextAfterID
+		require.Greater(t, len(receiptsBefore), len(receiptsInitial), "shared metadata edit must emit a signed receipt")
+		fedAfterShared, err := store.ReadFederation(ctx, db.FederationReadParams{
+			ProjectID: hub.ID, AfterID: fed.NextAfterID, Limit: 50,
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, fedAfterShared.Events)
+		cursorBefore := fedAfterShared.NextAfterID
 
-		cleared, err := store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		// Local Inbox changes after federation enablement never emit receipts or federated events.
+		cleared, err := store.PatchProjectMetadata(signedCtx, db.PatchProjectMetadataIn{
 			ProjectID: hub.ID, Actor: "operator",
 			Patch: map[string]jsontext.Value{"role": jsontext.Value("null")},
 		})
@@ -77,9 +96,9 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 		require.True(t, cleared.Changed)
 		require.Equal(t, db.ProjectInboxUpdatedEventType, cleared.Event.Type)
 		// Clearing local Inbox reveals the preserved shared role:"archive".
-		require.JSONEq(t, `{"area":"Work","role":"archive"}`, string(cleared.Project.Metadata))
+		require.JSONEq(t, `{"area":"Work2","role":"archive"}`, string(cleared.Project.Metadata))
 
-		des2, err := store.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: hub.ID, Actor: "operator"})
+		des2, err := store.DesignateInboxProject(signedCtx, db.DesignateInboxProjectIn{ProjectID: hub.ID, Actor: "operator"})
 		require.NoError(t, err)
 		require.True(t, des2.Changed)
 
@@ -92,6 +111,7 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 		receiptsAfter, err := store.AttributionReceiptsAfter(ctx, hub.UID, 1, 0, 50)
 		require.NoError(t, err)
 		require.Len(t, receiptsAfter, len(receiptsBefore), "local Inbox events must not emit root attribution receipts")
+		require.Equal(t, receiptsBefore[len(receiptsBefore)-1].Sequence, receiptsAfter[len(receiptsAfter)-1].Sequence)
 
 		// Purge an issue to trigger a baseline refresh; shared role:"archive" must survive.
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hub.ID, Title: "purge-me", Author: "operator"})
@@ -120,7 +140,7 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 				lastEnable = p.Metadata
 			}
 		}
-		require.Equal(t, map[string]string{"area": "Work", "role": "archive"}, lastEnable)
+		require.Equal(t, map[string]string{"area": "Work2", "role": "archive"}, lastEnable)
 	})
 
 	t.Run("read-only spoke can designate and clear local inbox and keeps audit on reset", func(t *testing.T) {
@@ -289,15 +309,25 @@ func checkFederationInboxStaysLocal(t *testing.T, store db.Storage, backend dbte
 		}
 		// 1) Remote sets role:"archive"
 		// 2) Legacy hub baseline carries role:"inbox" -> must keep "archive"
-		// 3) Legacy hub transition "inbox" -> "review" -> must apply "review"
-		// 4) Legacy hub transition "review" -> "inbox" -> must be ignored (keep "review")
-		remoteEvents := []db.RemoteEvent{
+		baselineEvents := []db.RemoteEvent{
 			makeRemote("project.federation_enabled", `{"project_uid":"`+spoke.UID+`","project_name":"`+spoke.Name+`","metadata":{"role":"archive"}}`, 1000),
 			makeRemote("project.federation_enabled", `{"project_uid":"`+spoke.UID+`","project_name":"`+spoke.Name+`","metadata":{"role":"inbox","area":"Ops"}}`, 2000),
+		}
+		_, err = store.InsertRemoteEvents(ctx, spoke.ID, baselineEvents)
+		require.NoError(t, err)
+		require.NoError(t, store.MaterializeFederatedProject(ctx, spoke.ID))
+
+		gotAfterBaseline, err := store.ProjectByID(ctx, spoke.ID)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"area":"Ops","role":"archive"}`, string(gotAfterBaseline.Metadata))
+
+		// 3) Legacy hub transition "inbox" -> "review" -> must apply "review"
+		// 4) Legacy hub transition "review" -> "inbox" -> must be ignored (keep "review")
+		transitionEvents := []db.RemoteEvent{
 			makeRemote("project.metadata_updated", `{"diff":{"role":{"from":"inbox","to":"review"}},"revision_new":2}`, 3000),
 			makeRemote("project.metadata_updated", `{"diff":{"role":{"from":"review","to":"inbox"}},"revision_new":3}`, 4000),
 		}
-		_, err = store.InsertRemoteEvents(ctx, spoke.ID, remoteEvents)
+		_, err = store.InsertRemoteEvents(ctx, spoke.ID, transitionEvents)
 		require.NoError(t, err)
 		require.NoError(t, store.MaterializeFederatedProject(ctx, spoke.ID))
 

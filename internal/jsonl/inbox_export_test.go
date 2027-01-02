@@ -18,6 +18,8 @@ func TestProjectScopedExportAndMergeImportStripLegacyInboxRole(t *testing.T) {
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE projects SET metadata = '{"role":"inbox"}' WHERE id = ?`, legacy.ID)
 	require.NoError(t, err)
+	_, err = source.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, db.MetaKeyInboxProjectUID, legacy.UID)
+	require.NoError(t, err)
 
 	// Project-scoped export must omit both inbox_project_uid and legacy role:"inbox".
 	var scopedBuf bytes.Buffer

@@ -2,6 +2,7 @@ package sqlitestore_test
 
 import (
 	"encoding/json/jsontext"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -405,8 +406,10 @@ func TestPatchProjectMetadata_DirectInboxReassignmentAuthAndAudit(t *testing.T) 
 	require.NoError(t, err)
 	visible, err := d.CreateProject(ctx, "visible-project")
 	require.NoError(t, err)
-	_, err = d.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: hidden.ID, Actor: "owner"})
+	initialDes, err := d.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: hidden.ID, Actor: "owner"})
 	require.NoError(t, err)
+	require.Len(t, initialDes.Events, 1)
+	afterInitialID := initialDes.Events[0].ID
 	hiddenBefore, err := d.ProjectByID(ctx, hidden.ID)
 	require.NoError(t, err)
 
@@ -432,15 +435,11 @@ func TestPatchProjectMetadata_DirectInboxReassignmentAuthAndAudit(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, hiddenBefore.Revision+1, hiddenAfter.Revision)
 	assert.JSONEq(t, `{}`, string(hiddenAfter.Metadata))
-	events, err := d.EventsAfter(ctx, db.EventsAfterParams{ProjectID: hidden.ID, Limit: 20})
+	events, err := d.EventsAfter(ctx, db.EventsAfterParams{ProjectID: hidden.ID, AfterID: afterInitialID, Limit: 20})
 	require.NoError(t, err)
-	var sawClear bool
-	for _, ev := range events {
-		if ev.Type == db.ProjectInboxUpdatedEventType && ev.Payload != "" {
-			sawClear = true
-		}
-	}
-	assert.True(t, sawClear)
+	require.Len(t, events, 1)
+	assert.Equal(t, db.ProjectInboxUpdatedEventType, events[0].Type)
+	assert.JSONEq(t, fmt.Sprintf(`{"diff":{"role":{"from":"inbox","to":null}},"revision_new":%d}`, hiddenAfter.Revision), events[0].Payload)
 }
 
 func TestMergeIntoLegacyInboxPreservesSourceRole(t *testing.T) {
