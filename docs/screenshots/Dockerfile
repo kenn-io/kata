@@ -24,6 +24,6 @@ COPY --from=mise /usr/local/bin/mise /usr/local/bin/mise
 COPY docs/screenshots/mise.toml docs/screenshots/mise.lock /opt/screenshots/
 RUN cd /opt/screenshots && export MISE_DATA_DIR=/opt/mise MISE_TRUSTED_CONFIG_PATHS=/opt/screenshots && \
     mise install && \
-    find $(mise bin-paths) -mindepth 1 -maxdepth 1 -type f -executable -exec ln -s {} /usr/local/bin/ \;
+    ln -s "$(mise which freeze)" /usr/local/bin/
 # The base image's pwuser.
 USER 1001:1001
