@@ -2,10 +2,83 @@ package feddb
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
+	"errors"
 
 	"go.kenn.io/kata/internal/db"
 )
+
+// RelaySettledEventCache memoizes the set of events proved purged or compacted
+// by the installed root reset checkpoint for one ingest transaction.
+type RelaySettledEventCache struct {
+	loaded  bool
+	settled map[string]string
+}
+
+// Lookup reports whether eventUID was already accepted by the root authority
+// and subsequently removed from the live event log (purged or compacted).
+// On the root itself, federation_event_provenance is authoritative because the
+// root only records provenance after inserting the event. On a relay or spoke,
+// receipts may arrive ahead of live events on the receipt stream, so only an
+// installed root reset checkpoint that carries the event's receipt while
+// omitting the event proves the event is permanently settled.
+func (c *RelaySettledEventCache) Lookup(
+	ctx context.Context,
+	tx db.Transaction,
+	projectUID string,
+	authorityUID string,
+	localInstanceUID string,
+	eventUID string,
+	loadRootPin func(keyID string) (db.RootKeyPin, error),
+) (string, bool, error) {
+	var provenanceHash string
+	err := tx.QueryRowContext(ctx, `SELECT content_hash FROM federation_event_provenance WHERE project_uid=$1 AND event_uid=$2`, projectUID, eventUID).Scan(&provenanceHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if authorityUID == localInstanceUID {
+		return provenanceHash, true, nil
+	}
+	if !c.loaded {
+		c.loaded = true
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayResetMetadataPrefix+projectUID).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		var checkpoint db.RelayResetCheckpoint
+		if err := json.Unmarshal([]byte(raw), &checkpoint, json.RejectUnknownMembers(true)); err != nil {
+			return "", false, err
+		}
+		pin, err := loadRootPin(checkpoint.Manifest.KeyID)
+		if err != nil {
+			return "", false, err
+		}
+		events, provenance, err := db.DecodeRootResetPayload(pin, checkpoint.Snapshot)
+		if err != nil {
+			return "", false, err
+		}
+		settled := make(map[string]string, len(provenance.Receipts))
+		for _, receipt := range provenance.Receipts {
+			if receipt.ProjectUID == projectUID && receipt.AuthorityUID == authorityUID {
+				settled[receipt.EventUID] = receipt.ContentHash
+			}
+		}
+		for _, ev := range events {
+			delete(settled, ev.EventUID)
+		}
+		c.settled = settled
+	}
+	hash, ok := c.settled[eventUID]
+	return hash, ok, nil
+}
 
 // ReopenRelayEvents makes the event deliveries above through owed again and
 // returns how many were acknowledged. Deliveries the installed checkpoint shows

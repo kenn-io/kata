@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/feddb"
+	"go.kenn.io/kata/internal/embedding"
 )
 
 // RelayBindingCursorState reads durable outbox and inbox stream positions and
@@ -101,23 +103,23 @@ func (s *Store) RelayPendingReplacementRootEpoch(ctx context.Context, projectUID
 	return pending, err
 }
 
-func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectID int64, _ string, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]feddb.RelayPreservedEvent, bool, error) {
+func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID string, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]feddb.RelayPreservedEvent, []feddb.RelayPreservedArtifact, bool, error) {
 	var otherStream bool
 	if err := b.tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM federation_relay_outbox WHERE binding_uid=$1 AND reset_epoch<=$2 AND acknowledged=0 AND stream<>$3)`,
-		bindingUID, epoch, db.RelayStreamEvent,
+		`SELECT EXISTS(SELECT 1 FROM federation_relay_outbox WHERE binding_uid=$1 AND reset_epoch<=$2 AND acknowledged=0 AND stream NOT IN ($3,$4))`,
+		bindingUID, epoch, db.RelayStreamEvent, db.RelayStreamArtifact,
 	).Scan(&otherStream); err != nil {
-		return nil, false, mapSQLError(err, nil)
+		return nil, nil, false, mapSQLError(err, nil)
 	}
 	if otherStream {
-		return nil, true, nil
+		return nil, nil, true, nil
 	}
 	rows, err := b.tx.QueryContext(ctx,
 		`SELECT source_uid, envelope FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch<=$3 AND acknowledged=0 ORDER BY id ASC`,
 		bindingUID, db.RelayStreamEvent, epoch,
 	)
 	if err != nil {
-		return nil, false, mapSQLError(err, nil)
+		return nil, nil, false, mapSQLError(err, nil)
 	}
 	type pendingRow struct {
 		uid      string
@@ -128,39 +130,116 @@ func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectI
 		var row pendingRow
 		if err := rows.Scan(&row.uid, &row.envelope); err != nil {
 			_ = rows.Close()
-			return nil, false, mapSQLError(err, nil)
+			return nil, nil, false, mapSQLError(err, nil)
 		}
 		pending = append(pending, row)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, false, mapSQLError(err, nil)
+		return nil, nil, false, mapSQLError(err, nil)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, false, mapSQLError(err, nil)
+		return nil, nil, false, mapSQLError(err, nil)
 	}
 	localEvents := make([]feddb.RelayPreservedEvent, 0, len(pending))
 	for _, row := range pending {
 		var env db.RelayEnvelope
 		if err := json.Unmarshal([]byte(row.envelope), &env); err != nil || len(env.Path) == 0 {
-			return nil, true, nil
+			return nil, nil, true, nil
 		}
 		ev, err := scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.project_id=$1 AND e.uid=$2`, projectID, row.uid))
 		if err != nil {
-			return nil, true, nil
+			return nil, nil, true, nil
 		}
 		if env.SourceUID != ev.UID || env.SourceHash != ev.ContentHash {
-			return nil, true, nil
+			return nil, nil, true, nil
 		}
 		if !allowForwarded && ev.OriginInstanceUID != originUID {
-			return nil, true, nil
+			return nil, nil, true, nil
 		}
 		localEvents = append(localEvents, feddb.RelayPreservedEvent{
 			Event: db.RemoteEventFromStored(ev),
 			Path:  env.Path,
 		})
 	}
-	return localEvents, false, nil
+	artRows, err := b.tx.QueryContext(ctx,
+		`SELECT source_hash, envelope FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch<=$3 AND acknowledged=0 ORDER BY id ASC`,
+		bindingUID, db.RelayStreamArtifact, epoch,
+	)
+	if err != nil {
+		return nil, nil, false, mapSQLError(err, nil)
+	}
+	var pendingArtRows []pendingRow
+	for artRows.Next() {
+		var row pendingRow
+		if err := artRows.Scan(&row.uid, &row.envelope); err != nil {
+			_ = artRows.Close()
+			return nil, nil, false, mapSQLError(err, nil)
+		}
+		pendingArtRows = append(pendingArtRows, row)
+	}
+	if err := artRows.Err(); err != nil {
+		_ = artRows.Close()
+		return nil, nil, false, mapSQLError(err, nil)
+	}
+	if err := artRows.Close(); err != nil {
+		return nil, nil, false, mapSQLError(err, nil)
+	}
+	var localArtifacts []feddb.RelayPreservedArtifact
+	seenArt := make(map[string]struct{}, len(pendingArtRows))
+	for _, row := range pendingArtRows {
+		if _, dup := seenArt[row.uid]; dup {
+			continue
+		}
+		var env db.RelayEnvelope
+		if err := json.Unmarshal([]byte(row.envelope), &env); err != nil || len(env.Path) == 0 {
+			continue
+		}
+		var manifest string
+		err := b.tx.QueryRowContext(ctx,
+			`SELECT manifest FROM federation_embedding_artifacts WHERE project_uid=$1 AND digest=$2 AND staging_expires_at IS NULL`,
+			projectUID, row.uid,
+		).Scan(&manifest)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, false, mapSQLError(err, nil)
+		}
+		seenArt[row.uid] = struct{}{}
+		localArtifacts = append(localArtifacts, feddb.RelayPreservedArtifact{
+			Digest:   row.uid,
+			Manifest: manifest,
+			Path:     env.Path,
+		})
+	}
+	return localEvents, localArtifacts, false, nil
+}
+
+func (b relayResetBackend) RequeueLocalRelayArtifact(ctx context.Context, projectID int64, projectUID string, preserved feddb.RelayPreservedArtifact, upstreamGrant db.FederationEnrollment) error {
+	var rawManifest, title, body string
+	err := b.tx.QueryRowContext(ctx,
+		`SELECT a.manifest, i.title, i.body
+		 FROM federation_embedding_artifacts a
+		 JOIN issues i ON i.uid=a.issue_uid AND i.project_id=$1
+		 WHERE a.project_uid=$2 AND a.digest=$3 AND a.staging_expires_at IS NULL AND i.deleted_at IS NULL`,
+		projectID, projectUID, preserved.Digest,
+	).Scan(&rawManifest, &title, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return mapSQLError(err, nil)
+	}
+	var manifest embedding.ArtifactManifest
+	if json.Unmarshal([]byte(rawManifest), &manifest, json.RejectUnknownMembers(true)) != nil ||
+		embedding.ValidateArtifactManifest(manifest) != nil ||
+		manifest.ProjectUID != projectUID ||
+		manifest.Digest != preserved.Digest ||
+		manifest.InputHash != embedding.ArtifactInputHash(embedding.EmbedText(title, body)) {
+		return nil
+	}
+	return mapSQLError(queueRelayBodyTx(feddb.WithRelayForwardPath(ctx, preserved.Path), b.tx, projectID, projectUID, db.RelayStreamArtifact, preserved.Digest, preserved.Digest, []byte(rawManifest), b.d.instanceUID, upstreamGrant), nil)
 }
 
 func (b relayResetBackend) RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error {

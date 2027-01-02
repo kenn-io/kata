@@ -1661,3 +1661,188 @@ func TestRelayIntermediateRelayBackupRestoreAfterLeafAcceptConverges(t *testing.
 		}
 	}
 }
+
+func TestRelayRestoredIntermediateRelayDoesNotResurrectPurgedLeafTask(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-mid")
+			leaf1 := federationtest.NewRelayMatrixNode(t, backend, "leaf-one")
+			leaf2 := federationtest.NewRelayMatrixNode(t, backend, "leaf-two")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-mid-proj", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf1, "leaf-one-proj", false)
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf2, "leaf-two-proj", false)
+			federationtest.SyncRelayMatrixNode(t, leaf2)
+
+			// 1. Back up the relay after accepting leaf task L1, before forwarding it.
+			l1, _, err := leaf1.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf1.Project.ID, Title: "Leaf L1 before relay backup", Author: leaf1.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+
+			relayBackup := collectPreparedRelayBackupRecords(t, relay.Store)
+
+			// 2. Converge L1, create and converge leaf task L2 (plus a comment on L2),
+			// then purge L2 at the root.
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+			federationtest.SyncRelayMatrixNode(t, leaf2)
+
+			l2, _, err := leaf1.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf1.Project.ID, Title: "Leaf L2 to be purged at root", Author: leaf1.Account,
+			})
+			require.NoError(t, err)
+			_, _, err = leaf1.Store.CreateComment(ctx, db.CreateCommentParams{
+				IssueID: l2.ID, Author: leaf1.Account, Body: "Comment on L2 before purge",
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+			federationtest.SyncRelayMatrixNode(t, leaf2)
+
+			rootL2, err := root.Store.IssueByUID(ctx, l2.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			_, err = root.Store.PurgeIssue(rootCtx, rootL2.ID, root.Account, nil)
+			require.NoError(t, err)
+
+			// 3. Restore the relay and sync it first. Sync the authoring leaf twice,
+			// then all nodes three times.
+			restoredRelay := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRelay.ImportReplay(ctx, relayBackup, db.ImportOptions{}))
+			relay.Store = restoredRelay
+			relay.Serve(t)
+
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			leaf1Binding, err := leaf1.Store.FederationBindingByProject(ctx, leaf1.Project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, leaf1.Store, leaf1Binding, leaf1.Credential), "root hub lost")
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.SyncRelayMatrixNode(t, leaf2)
+			}
+
+			for _, node := range []*federationtest.RelayMatrixNode{root, relay, leaf1, leaf2} {
+				gotL1, gErr := node.Store.IssueByUID(ctx, l1.UID, db.IncludeDeletedNo)
+				require.NoError(t, gErr, "node %s missing L1", node.Account)
+				require.Equal(t, l1.Title, gotL1.Title)
+
+				_, gErr = node.Store.IssueByUID(ctx, l2.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, gErr, db.ErrNotFound, "node %s resurrected purged task L2", node.Account)
+			}
+		})
+	}
+}
+
+func TestRelayRestoredIntermediateRelayWithPendingArtifactCatchesUp(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		for _, withUnuploadedArtifact := range []bool{false, true} {
+			name := backend + "/already_uploaded"
+			if withUnuploadedArtifact {
+				name = backend + "/with_unuploaded_artifact"
+			}
+			t.Run(name, func(t *testing.T) {
+				ctx := t.Context()
+				root := federationtest.NewRecoveryRoot(t, backend)
+				relay := federationtest.NewRelayMatrixNode(t, backend, "relay-mid")
+				leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-one")
+				federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-mid-proj", true)
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-one-proj", false)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+
+				// 1. Converge a leaf task (and a second task when testing an
+				// un-uploaded artifact), retain embedding on the relay, and back up
+				// before uploading it.
+				leafTask, _, err := leaf.Store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: leaf.Project.ID, Title: "Leaf task with embedding", Author: leaf.Account,
+				})
+				require.NoError(t, err)
+				var extraTask db.Issue
+				if withUnuploadedArtifact {
+					extraTask, _, err = leaf.Store.CreateIssue(ctx, db.CreateIssueParams{
+						ProjectID: leaf.Project.ID, Title: "Second task for post-restore embedding", Author: leaf.Account,
+					})
+					require.NoError(t, err)
+				}
+				for range 2 {
+					federationtest.SyncRelayMatrixNode(t, leaf)
+					federationtest.SyncRelayMatrixNode(t, relay)
+				}
+
+				relayTask, err := relay.Store.IssueByUID(ctx, leafTask.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				artifact := relayBackupArtifact(t, root, relayTask)
+				durable, err := relay.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+				require.NoError(t, err)
+				require.True(t, durable)
+
+				relayBackup := collectPreparedRelayBackupRecords(t, relay.Store)
+
+				// 2. Sync the artifact, create and converge another root task, then
+				// restore the relay.
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+
+				rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+				newerRootTask, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+					ProjectID: root.Project.ID, Title: "Newer root task after relay backup", Author: root.Account,
+				})
+				require.NoError(t, err)
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+
+				restoredRelay := newRelayBackupRestoreStore(t, backend)
+				require.NoError(t, restoredRelay.ImportReplay(ctx, relayBackup, db.ImportOptions{}))
+				relay.Store = restoredRelay
+				relay.Serve(t)
+
+				var unuploadedDigest string
+				if withUnuploadedArtifact {
+					relayExtra, rErr := relay.Store.IssueByUID(ctx, extraTask.UID, db.IncludeDeletedNo)
+					require.NoError(t, rErr)
+					extraArtifact := relayBackupArtifact(t, root, relayExtra)
+					extraDurable, rErr := relay.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, extraArtifact)
+					require.NoError(t, rErr)
+					require.True(t, extraDurable)
+					unuploadedDigest = extraArtifact.Digest
+				}
+
+				// 3. Retry synchronization three times; catch-up must advance past
+				// epoch 1 without reporting federation reset blocked by pending push.
+				for range 3 {
+					federationtest.SyncRelayMatrixNode(t, relay)
+					federationtest.SyncRelayMatrixNode(t, leaf)
+				}
+
+				relayBinding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
+				require.NoError(t, err)
+				require.NotNil(t, relayBinding.RelayConfig)
+				require.Greater(t, relayBinding.RelayConfig.ResetEpoch, int64(1), "relay must advance past epoch 1")
+
+				for _, node := range []*federationtest.RelayMatrixNode{root, relay, leaf} {
+					gotNewer, gErr := node.Store.IssueByUID(ctx, newerRootTask.UID, db.IncludeDeletedNo)
+					require.NoError(t, gErr, "node %s missing newer root task", node.Account)
+					require.Equal(t, newerRootTask.Title, gotNewer.Title)
+				}
+				storedArt, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artifact.Digest)
+				require.NoError(t, err)
+				require.Equal(t, artifact.Digest, storedArt.Digest)
+				if withUnuploadedArtifact {
+					storedExtra, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, unuploadedDigest)
+					require.NoError(t, err)
+					require.Equal(t, unuploadedDigest, storedExtra.Digest)
+				}
+			})
+		}
+	}
+}

@@ -114,6 +114,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			}
 			known := map[string]struct{}{}
 			checkedKnown := map[string]struct{}{}
+			var settledCache feddb.RelaySettledEventCache
 			// Relay ingress applies the same cron replay identity checks as legacy
 			// ingest: a definition version or run reference must not name an
 			// unrelated event or another project's definition.
@@ -161,6 +162,30 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					if grant.ID > 0 && !grant.RelayServeDownstream && (source.OriginInstanceUID != grant.SpokeInstanceUID || len(envelope.Path) != 1) {
 						return fmt.Errorf("%w: leaf enrollment cannot forward another instance's source", db.ErrFederationIngestValidation)
 					}
+					existing, existingErr := federationEventHashByUID(ctx, tx, projectUID, source.EventUID)
+					if existingErr == nil && existing != source.ContentHash {
+						return db.ErrRemoteEventConflict
+					}
+					if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
+						return existingErr
+					}
+					if errors.Is(existingErr, db.ErrNotFound) {
+						settledHash, settled, settledErr := settledCache.Lookup(ctx, tx, projectUID, pin.AuthorityUID, d.instanceUID, source.EventUID, func(keyID string) (db.RootKeyPin, error) {
+							return rootPinTx(ctx, tx, projectUID, keyID)
+						})
+						if settledErr != nil {
+							return settledErr
+						}
+						if settled {
+							if settledHash != source.ContentHash {
+								return db.ErrRemoteEventConflict
+							}
+							if _, _, hashErr := db.ValidateRemoteEventContentHash(source); hashErr != nil {
+								return hashErr
+							}
+							break
+						}
+					}
 					if err := ensureRelayKnownIssueUIDs(ctx, tx, projectID, source, known, checkedKnown); err != nil {
 						return err
 					}
@@ -187,20 +212,13 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					if err := db.ValidateFederationEntries(source.Type, source.EventUID, source.Payload); err != nil {
 						return err
 					}
-					existing, err := federationEventHashByUID(ctx, tx, projectUID, source.EventUID)
-					if err == nil && existing != source.ContentHash {
-						return db.ErrRemoteEventConflict
-					}
-					if err != nil && !errors.Is(err, db.ErrNotFound) {
-						return err
-					}
-					if err == nil && grant.ID == 0 {
+					if existingErr == nil && grant.ID == 0 {
 						if err := queueRelayBodyTx(ingressCtx, tx, projectID, projectUID, db.RelayStreamEvent, source.EventUID, source.ContentHash, envelope.Body, d.instanceUID); err != nil {
 							return err
 						}
 					}
 					sourceInserted := false
-					if errors.Is(err, db.ErrNotFound) {
+					if errors.Is(existingErr, db.ErrNotFound) {
 						if grant.ID > 0 {
 							if err := crondb.RequireFederationCronGrant(ctx, tx, projectID, projectUID, grant.Actor, source); err != nil {
 								return err
