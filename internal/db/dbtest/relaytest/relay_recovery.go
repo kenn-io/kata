@@ -217,12 +217,12 @@ func RunRelayRecoveryStorage(t *testing.T, store db.Storage) {
 
 	// 2. Root rollback detection & checkpoint omission witness persistence.
 	rbInfo, err := store.RelayRootRollbackState(ctx, db.RelayRootRollbackQuery{
-		ProjectID:        project.ID,
-		ProjectUID:       project.UID,
-		BindingUID:       bindingUID,
-		Epoch:            1,
-		HubEventHead:     0,
-		HubReceiptHead:   0,
+		ProjectID:      project.ID,
+		ProjectUID:     project.UID,
+		BindingUID:     bindingUID,
+		Epoch:          1,
+		HubEventHead:   0,
+		HubReceiptHead: 0,
 	})
 	require.NoError(t, err)
 	require.True(t, rbInfo.HasAnyHubRollback)
@@ -331,12 +331,12 @@ func RunRelayRecoveryStorage(t *testing.T, store db.Storage) {
 		snapUID, uErr := uid.New()
 		require.NoError(t, uErr)
 		manifest, sErr := db.SignRootResetManifest(db.RootResetManifest{
-			Version:     1,
-			ProjectUID:  project.UID,
+			Version:      1,
+			ProjectUID:   project.UID,
 			AuthorityUID: rootUID,
-			KeyID:       pin.KeyID,
-			ResetEpoch:  rootEpoch,
-			SnapshotUID: snapUID,
+			KeyID:        pin.KeyID,
+			ResetEpoch:   rootEpoch,
+			SnapshotUID:  snapUID,
 		}, snap, rootPriv)
 		require.NoError(t, sErr)
 		translation := db.RelayResetTranslation{
