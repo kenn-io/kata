@@ -3,6 +3,7 @@ package sqlitestore_test
 import (
 	"encoding/json/jsontext"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -294,8 +295,8 @@ func TestDesignateInboxProject_RollsBackWhenAssignmentFails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `
 		CREATE TRIGGER fail_inbox_assignment
-		BEFORE UPDATE OF metadata ON projects
-		WHEN NEW.id = `+fmt.Sprint(target.ID)+` AND json_extract(NEW.metadata, '$.role') = 'inbox'
+		BEFORE UPDATE OF value ON meta
+		WHEN NEW.key = '`+db.MetaKeyInboxProjectUID+`' AND NEW.value = '`+target.UID+`'
 		BEGIN
 			SELECT RAISE(FAIL, 'injected inbox assignment failure');
 		END`)
@@ -313,6 +314,165 @@ func TestDesignateInboxProject_RollsBackWhenAssignmentFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"inbox"}`, string(previous.Metadata))
 	assert.JSONEq(t, `{}`, string(target.Metadata))
+}
+
+func TestLegacyDualInboxRequiresExplicitDesignation(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	personal, err := d.CreateProject(ctx, "personal")
+	require.NoError(t, err)
+	shared, err := d.CreateProject(ctx, "shared")
+	require.NoError(t, err)
+	_, _, err = d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: personal.ID, Title: "personal task", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: shared.ID, Title: "shared task", Author: "tester"})
+	require.NoError(t, err)
+
+	// Simulate a pre-upgrade database that had two legacy role:"inbox" rows
+	// and no meta[inbox_project_uid] entry yet.
+	_, err = d.ExecContext(ctx, `UPDATE projects SET metadata = '{"role":"inbox"}' WHERE id IN (?, ?)`, personal.ID, shared.ID)
+	require.NoError(t, err)
+
+	gotPersonal, err := d.ProjectByID(ctx, personal.ID)
+	require.NoError(t, err)
+	gotShared, err := d.ProjectByID(ctx, shared.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(gotPersonal.Metadata))
+	assert.JSONEq(t, `{}`, string(gotShared.Metadata))
+
+	snap, err := d.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "inbox"})
+	require.NoError(t, err)
+	assert.Empty(t, snap.Issues, "ambiguous legacy Inboxes must not guess a project")
+
+	// Archiving and purging one legacy Inbox must not silently promote the other.
+	_, _, err = d.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: personal.ID, Force: true, Actor: "tester"})
+	require.NoError(t, err)
+	_, err = d.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: personal.ID, Actor: "tester"})
+	require.NoError(t, err)
+	gotShared, err = d.ProjectByID(ctx, shared.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(gotShared.Metadata))
+
+	// Explicit designation restores a single local Inbox.
+	designated, err := d.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: shared.ID, Actor: "tester"})
+	require.NoError(t, err)
+	assert.True(t, designated.Changed)
+	assert.Len(t, designated.Events, 1, "already-inactive legacy row must not emit a phantom clear event")
+	assert.JSONEq(t, `{"role":"inbox"}`, string(designated.Project.Metadata))
+	snap, err = d.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "inbox"})
+	require.NoError(t, err)
+	require.Len(t, snap.Issues, 1)
+	assert.Equal(t, "shared task", snap.Issues[0].Title)
+}
+
+func TestConcurrentListProjectsWithInboxDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	p1, err := d.CreateProject(ctx, "p1")
+	require.NoError(t, err)
+	_, err = d.CreateProject(ctx, "p2")
+	require.NoError(t, err)
+	_, err = d.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: p1.ID, Actor: "tester"})
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() {
+			ps, err := d.ListProjects(ctx)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(ps) != 2 {
+				errs <- assert.AnError
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+}
+
+func TestPatchProjectMetadata_DirectInboxReassignmentAuthAndAudit(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	hidden, err := d.CreateProject(ctx, "hidden-inbox")
+	require.NoError(t, err)
+	visible, err := d.CreateProject(ctx, "visible-project")
+	require.NoError(t, err)
+	initialDes, err := d.DesignateInboxProject(ctx, db.DesignateInboxProjectIn{ProjectID: hidden.ID, Actor: "owner"})
+	require.NoError(t, err)
+	require.Len(t, initialDes.Events, 1)
+	afterInitialID := initialDes.Events[0].ID
+	hiddenBefore, err := d.ProjectByID(ctx, hidden.ID)
+	require.NoError(t, err)
+
+	restricted := db.WithAuthorizedProjects(ctx, []string{visible.UID})
+	_, err = d.PatchProjectMetadata(restricted, db.PatchProjectMetadataIn{
+		ProjectID: visible.ID, Actor: "member",
+		Patch: map[string]jsontext.Value{"role": jsontext.Value(`"inbox"`)},
+	})
+	require.ErrorIs(t, err, db.ErrNotFound, "restricted caller must not displace hidden Inbox via direct PatchProjectMetadata")
+	_, err = d.PatchProjectMetadata(restricted, db.PatchProjectMetadataIn{
+		ProjectID: hidden.ID, Actor: "member",
+		Patch: map[string]jsontext.Value{"role": jsontext.Value("null")},
+	})
+	require.ErrorIs(t, err, db.ErrNotFound, "restricted caller must not clear hidden Inbox")
+
+	// Authorized reassignment via PatchProjectMetadata advances hidden's revision and emits its clear event.
+	_, err = d.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		ProjectID: visible.ID, Actor: "owner",
+		Patch: map[string]jsontext.Value{"role": jsontext.Value(`"inbox"`)},
+	})
+	require.NoError(t, err)
+	hiddenAfter, err := d.ProjectByID(ctx, hidden.ID)
+	require.NoError(t, err)
+	assert.Equal(t, hiddenBefore.Revision+1, hiddenAfter.Revision)
+	assert.JSONEq(t, `{}`, string(hiddenAfter.Metadata))
+	events, err := d.EventsAfter(ctx, db.EventsAfterParams{ProjectID: hidden.ID, AfterID: afterInitialID, Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, db.ProjectInboxUpdatedEventType, events[0].Type)
+	assert.JSONEq(t, fmt.Sprintf(`{"diff":{"role":{"from":"inbox","to":null}},"revision_new":%d}`, hiddenAfter.Revision), events[0].Payload)
+}
+
+func TestMergeIntoLegacyInboxPreservesSourceRole(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	src, err := d.CreateProject(ctx, "archive-src")
+	require.NoError(t, err)
+	dst, err := d.CreateProject(ctx, "legacy-inbox-dst")
+	require.NoError(t, err)
+	_, err = d.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		ProjectID: src.ID, Actor: "tester",
+		Patch: map[string]jsontext.Value{"role": jsontext.Value(`"archive"`)},
+	})
+	require.NoError(t, err)
+	// Seed target as a pre-upgrade legacy Inbox without meta[inbox_project_uid].
+	_, err = d.ExecContext(ctx, `UPDATE projects SET metadata = '{"role":"inbox"}' WHERE id = ?`, dst.ID)
+	require.NoError(t, err)
+
+	merged, err := d.MergeProjects(ctx, db.MergeProjectsParams{
+		SourceProjectID: src.ID, TargetProjectID: dst.ID, Actor: "tester",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, merged.MetadataEvent)
+	assert.JSONEq(t, `{"role":"inbox"}`, string(merged.Target.Metadata))
+
+	// Clearing local Inbox reveals the copied shared role:"archive".
+	cleared, err := d.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		ProjectID: dst.ID, Actor: "tester",
+		Patch: map[string]jsontext.Value{"role": jsontext.Value("null")},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"role":"archive"}`, string(cleared.Project.Metadata))
 }
 
 func TestPatchIssueMetadata_ClearKeyWithNull(t *testing.T) {

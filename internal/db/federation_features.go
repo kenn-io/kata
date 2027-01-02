@@ -507,10 +507,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, false, nil
 	}
 	includeBaselineCloses := RequireEventFeatures(in.Features, BaselineClosesEventFeature) == nil
-	excluded := `e.type<>'sync.reset_required'`
-	if !includeBaselineCloses {
-		excluded = `e.type NOT IN ('sync.reset_required','issue.close_history')`
-	}
+	excluded := federationPollExcludedSQL(includeBaselineCloses)
 	movedFrom, candidates := federationCandidates(postgres, includeBaselineCloses)
 	candidates = strings.ReplaceAll(candidates, "$3", `(SELECT uid FROM projects WHERE id=$1)`)
 	query := `WITH bounds AS (SELECT COALESCE(MAX(id),0) AS newest FROM events)

@@ -584,4 +584,33 @@ func TestPatchProjectMetadata_RejectsCombinedInboxDesignation(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"inbox"}`, string(previous.Metadata))
 	assert.JSONEq(t, `{}`, string(target.Metadata))
+
+	// Clearing the current Inbox cannot be combined with other keys either.
+	prevURL := fmt.Sprintf("%s/api/v1/projects/%d/metadata", env.URL, previous.ID)
+	resp = daemontest.DoPostWithIfMatch(t, env, prevURL,
+		`{"actor":"user-a","patch":{"role":null,"area":"Work"}}`, "")
+	require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", daemontest.ReadClose(t, resp))
+
+	// Unrelated non-inbox role values can still be combined with other keys.
+	resp = daemontest.DoPostWithIfMatch(t, env, url,
+		`{"actor":"user-a","patch":{"role":"archive","area":"Work"}}`, "")
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", daemontest.ReadClose(t, resp))
+	target, err = env.DB.ProjectByID(t.Context(), target.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"role":"archive","area":"Work"}`, string(target.Metadata))
+
+	// Replacing Inbox with a non-inbox role broadcasts project.inbox_updated
+	// before project.metadata_updated in database order.
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: previous.ID})
+	defer sub.Unsub()
+	resp = daemontest.DoPostWithIfMatch(t, env, prevURL,
+		`{"actor":"user-a","patch":{"role":"archive"}}`, "")
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", daemontest.ReadClose(t, resp))
+	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "inbox clear broadcast")
+	second := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "role archive broadcast")
+	require.NotNil(t, first.Event)
+	require.NotNil(t, second.Event)
+	assert.Equal(t, db.ProjectInboxUpdatedEventType, first.Event.Type)
+	assert.Equal(t, "project.metadata_updated", second.Event.Type)
+	assert.Less(t, first.Event.ID, second.Event.ID)
 }

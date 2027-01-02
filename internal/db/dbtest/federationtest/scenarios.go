@@ -116,4 +116,5 @@ var Scenarios = []dbtest.Scenario{
 		return adoption.CloseRejoin(t, source, adoptionHelpers(backend).Push)
 	}, "AdoptProjectIntoFederation", "IngestFederationEvents", "LeaveFederationReplica"),
 	dbtest.CheckWithBackend("federation adoption closes", checkAdoptionCloses, "IngestFederationEvents", "AdoptProjectIntoFederation", "InsertRemoteEvents", "SearchFTS"),
+	dbtest.CheckWithBackend("federation inbox stays local", checkFederationInboxStaysLocal, "CreateProject", "CreateIssue", "PatchProjectMetadata", "DesignateInboxProject", "EnableProjectFederation", "ReadFederation", "PinRootAuthority", "AttributionReceiptsAfter", "UpsertFederationBinding", "ResetFederatedProject", "AdoptProjectIntoFederation", "MergeProjects", "InsertRemoteEvents", "MaterializeFederatedProject", "RemoveProject", "PurgeProject"),
 }

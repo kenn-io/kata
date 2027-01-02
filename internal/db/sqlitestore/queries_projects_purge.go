@@ -160,9 +160,12 @@ func deleteProjectScoped(ctx context.Context, c connExec, projectID int64) error
 	if err := crondb.DeleteCronProject(ctx, c, projectID); err != nil {
 		return err
 	}
-	var projectUID string
-	if err := c.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id = ?`, projectID).Scan(&projectUID); err != nil {
+	var projectUID, projectMetadata string
+	if err := c.QueryRowContext(ctx, `SELECT uid, metadata FROM projects WHERE id = ?`, projectID).Scan(&projectUID, &projectMetadata); err != nil {
 		return fmt.Errorf("load purged project UID: %w", err)
+	}
+	if err := db.ClearInboxProjectUIDIfMatchTx(ctx, c, projectUID, db.ProjectHasInboxRole(db.JSONBlob(projectMetadata))); err != nil {
+		return err
 	}
 	if err := deleteProjectRelayMetadata(ctx, c, projectUID); err != nil {
 		return fmt.Errorf("delete project relay metadata: %w", err)
@@ -361,6 +364,9 @@ func (d *Store) hardDeleteProject(ctx context.Context, projectID int64) (int64, 
 	}
 	reservedCursor, err := reserveEventSequence(ctx, conn, counts.minEventID.Valid)
 	if err != nil {
+		return 0, err
+	}
+	if err := db.ClearInboxProjectUIDIfMatchTx(ctx, conn, project.UID, db.ProjectHasInboxRole(project.Metadata)); err != nil {
 		return 0, err
 	}
 	if _, err := conn.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, project.ID); err != nil {

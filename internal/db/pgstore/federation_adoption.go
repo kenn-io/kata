@@ -60,6 +60,10 @@ func (s *Store) AdoptProjectIntoFederation(
 			federationBindingSelect+` WHERE project_id=$1 FOR UPDATE`, params.ProjectID))
 		if err == nil {
 			if existing.Role == db.FederationRoleSpoke && existing.HubProjectUID == params.HubProjectUID {
+				project, err = attachLocalInbox(ctx, tx, project, nil)
+				if err != nil {
+					return err
+				}
 				output = db.AdoptProjectIntoFederationResult{Project: project, Binding: existing}
 				return nil
 			}
@@ -78,9 +82,13 @@ func (s *Store) AdoptProjectIntoFederation(
 			return err
 		}
 		if params.EmptyOnly {
+			fedMeta, err := db.FederatedProjectMetadata(project.Metadata)
+			if err != nil {
+				return fmt.Errorf("read project metadata before attachment: %w", err)
+			}
 			var metadata map[string]jsontext.Value
-			if len(project.Metadata) > 0 {
-				if err := json.Unmarshal([]byte(project.Metadata), &metadata); err != nil {
+			if len(fedMeta) > 0 {
+				if err := json.Unmarshal([]byte(fedMeta), &metadata); err != nil {
 					return fmt.Errorf("read project metadata before attachment: %w", err)
 				}
 			}
@@ -138,6 +146,15 @@ func (s *Store) AdoptProjectIntoFederation(
 		}
 		baselineCreatedAt := nowStoredTimestamp()
 
+		if db.ProjectHasInboxRole(project.Metadata) {
+			curInboxUID, err := db.EffectiveInboxProjectUID(ctx, tx, true)
+			if err != nil {
+				return mapSQLError(err, nil)
+			}
+			if err := db.EnsureInboxProjectUIDInitializedTx(ctx, tx, curInboxUID); err != nil {
+				return mapSQLError(err, nil)
+			}
+		}
 		if project.UID != params.HubProjectUID {
 			if err := replaceProjectUIDTx(ctx, tx, project.ID, params.HubProjectUID); err != nil {
 				return err
@@ -286,6 +303,10 @@ push_cursor_event_id,bound_actor,allow_insecure,enabled
 		if err != nil {
 			return err
 		}
+		project, err = attachLocalInbox(ctx, tx, project, nil)
+		if err != nil {
+			return err
+		}
 		output.Project = project
 		output.Binding = binding
 		return nil
@@ -339,6 +360,9 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 		return err
 	}
 	if err := db.ReplacePrivateIssueHome(ctx, tx, oldUID, projectUID); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if err := db.ReplaceInboxProjectUIDTx(ctx, tx, oldUID, projectUID); err != nil {
 		return mapSQLError(err, nil)
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, projectUID)

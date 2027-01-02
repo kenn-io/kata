@@ -136,13 +136,27 @@ func (d *Store) createProjectWithUID(ctx context.Context, name, projectUID, acto
 	return project, event, nil
 }
 
+func attachLocalInbox(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, p db.Project, err error) (db.Project, error) {
+	if err != nil {
+		return db.Project{}, err
+	}
+	inboxUID, err := db.EffectiveInboxProjectUID(ctx, q, false)
+	if err != nil {
+		return db.Project{}, err
+	}
+	db.OverlayLocalInboxMetadata(&p, inboxUID)
+	return p, nil
+}
+
 // ProjectByID fetches one project by its rowid. Archived (deleted_at != NULL)
 // projects are returned as-is so callers like the merge / restore paths can
 // see them; surface-level callers (HTTP handlers, CLI) inspect DeletedAt
 // themselves.
 func (d *Store) ProjectByID(ctx context.Context, id int64) (db.Project, error) {
-	row := d.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, id)
-	return hideSystemProject(scanProject(row))
+	row := d.QueryRowContext(ctx, projectSelectWithInbox+` WHERE id = ?`, id)
+	return hideSystemProject(scanProjectWithInbox(row))
 }
 
 func projectByIDTx(ctx context.Context, tx *sql.Tx, id int64) (db.Project, error) {
@@ -156,16 +170,16 @@ func projectByIDTx(ctx context.Context, tx *sql.Tx, id int64) (db.Project, error
 // follow up with ProjectByNameIncludingArchived.
 func (d *Store) ProjectByName(ctx context.Context, name string) (db.Project, error) {
 	row := d.QueryRowContext(ctx,
-		projectSelect+` WHERE name = ? AND deleted_at IS NULL`, name)
-	return hideSystemProject(scanProject(row))
+		projectSelectWithInbox+` WHERE name = ? AND deleted_at IS NULL`, name)
+	return hideSystemProject(scanProjectWithInbox(row))
 }
 
 // ProjectByNameIncludingArchived returns the project even when archived.
 // Used by error-message paths that want to distinguish "no project at all"
 // from "project was archived".
 func (d *Store) ProjectByNameIncludingArchived(ctx context.Context, name string) (db.Project, error) {
-	row := d.QueryRowContext(ctx, projectSelect+` WHERE name = ?`, name)
-	return hideSystemProject(scanProject(row))
+	row := d.QueryRowContext(ctx, projectSelectWithInbox+` WHERE name = ?`, name)
+	return hideSystemProject(scanProjectWithInbox(row))
 }
 
 // ProjectByUID fetches one project by its stable UID. Archived
@@ -173,13 +187,13 @@ func (d *Store) ProjectByNameIncludingArchived(ctx context.Context, name string)
 // how to surface the archived state; surface-level handlers should
 // inspect DeletedAt themselves. Returns ErrNotFound when no row matches.
 func (d *Store) ProjectByUID(ctx context.Context, uid string) (db.Project, error) {
-	row := d.QueryRowContext(ctx, projectSelect+` WHERE uid = ?`, uid)
-	return hideSystemProject(scanProject(row))
+	row := d.QueryRowContext(ctx, projectSelectWithInbox+` WHERE uid = ?`, uid)
+	return hideSystemProject(scanProjectWithInbox(row))
 }
 
 // ProjectByUIDTx resolves a project on the caller's transaction.
 func (d *Store) ProjectByUIDTx(ctx context.Context, tx db.Transaction, uid string) (db.Project, error) {
-	return hideSystemProject(scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE uid = ?`, uid)))
+	return hideSystemProject(scanProjectWithInbox(tx.QueryRowContext(ctx, projectSelectWithInbox+` WHERE uid = ?`, uid)))
 }
 
 // HardDeleteProject permanently removes a project row by id and returns the
@@ -239,6 +253,10 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 		return db.Project{}, nil, false, err
 	}
 	if current.Name == name {
+		current, err = attachLocalInbox(ctx, tx, current, nil)
+		if err != nil {
+			return db.Project{}, nil, false, err
+		}
 		if err := tx.Commit(); err != nil {
 			return db.Project{}, nil, false, err
 		}
@@ -273,6 +291,10 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 	if err != nil {
 		return db.Project{}, nil, false, err
 	}
+	project, err = attachLocalInbox(ctx, tx, project, nil)
+	if err != nil {
+		return db.Project{}, nil, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return db.Project{}, nil, false, err
 	}
@@ -300,7 +322,7 @@ func (d *Store) ListProjectsIncludingArchivedTx(ctx context.Context, tx db.Trans
 }
 
 func listProjects(ctx context.Context, queryContext func(context.Context, string, ...any) (*sql.Rows, error), includeArchived bool) ([]db.Project, error) {
-	q := projectSelect
+	q := projectSelectWithInbox
 	if !includeArchived {
 		q += ` WHERE deleted_at IS NULL AND name <> ?`
 	} else {
@@ -316,7 +338,7 @@ func listProjects(ctx context.Context, queryContext func(context.Context, string
 	defer func() { _ = rows.Close() }()
 	var out []db.Project
 	for rows.Next() {
-		p, err := scanProject(rows)
+		p, err := scanProjectWithInbox(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -518,6 +540,8 @@ func (d *Store) ProjectAliases(ctx context.Context, projectID int64) ([]db.Proje
 // projectSelect is the canonical SELECT list for projects rows.
 const projectSelect = `SELECT id, uid, name, metadata, revision, created_at, deleted_at FROM projects`
 
+var projectSelectWithInbox = `SELECT id, uid, name, metadata, revision, created_at, deleted_at, ` + db.EffectiveInboxProjectUIDSubquery(false) + ` FROM projects`
+
 // rowScanner is the subset of *sql.Row / *sql.Rows used by scan helpers.
 type rowScanner interface {
 	Scan(...any) error
@@ -532,6 +556,20 @@ func scanProject(r rowScanner) (db.Project, error) {
 	if err != nil {
 		return db.Project{}, fmt.Errorf("scan project: %w", err)
 	}
+	return p, nil
+}
+
+func scanProjectWithInbox(r rowScanner) (db.Project, error) {
+	var p db.Project
+	var inboxUID string
+	err := r.Scan(&p.ID, &p.UID, &p.Name, &p.Metadata, &p.Revision, &p.CreatedAt, &p.DeletedAt, &inboxUID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Project{}, db.ErrNotFound
+	}
+	if err != nil {
+		return db.Project{}, fmt.Errorf("scan project: %w", err)
+	}
+	db.OverlayLocalInboxMetadata(&p, inboxUID)
 	return p, nil
 }
 
@@ -2882,7 +2920,7 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	contentHash := in.ContentHash
 	eventActor := in.Actor
 	if contentHash == "" {
-		if in.Type != db.ProjectScopeResetEventType {
+		if in.Type != db.ProjectScopeResetEventType && in.Type != db.ProjectInboxUpdatedEventType {
 			eventActor, err = d.effectiveLocalEventActorTx(ctx, tx, in.ProjectID, originInstanceUID, eventActor)
 			if err != nil {
 				return db.Event{}, err
@@ -2930,7 +2968,7 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	if err != nil {
 		return db.Event{}, fmt.Errorf("read event: %w", err)
 	}
-	if in.Type != db.ProjectScopeResetEventType && (!in.SkipRelay || in.Type != "issue.close_history") {
+	if in.Type != db.ProjectScopeResetEventType && in.Type != db.ProjectInboxUpdatedEventType && (!in.SkipRelay || in.Type != "issue.close_history") {
 		if in.ContentHash == "" {
 			if err := d.recordNativeRootAttributionTx(ctx, tx, e); err != nil {
 				return db.Event{}, err
@@ -2939,7 +2977,7 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 			return db.Event{}, err
 		}
 	}
-	if !in.SkipRelay && in.Type != db.ProjectScopeResetEventType {
+	if !in.SkipRelay && in.Type != db.ProjectScopeResetEventType && in.Type != db.ProjectInboxUpdatedEventType {
 		if err := d.queueRelaySourceTx(ctx, tx, e); err != nil {
 			return db.Event{}, err
 		}

@@ -683,6 +683,9 @@ type ProjectMergeResult struct {
 	// MetadataEvent records the metadata and cron discard cutoffs carried to the
 	// target, when any. It commits before Event, so publish it first.
 	MetadataEvent *Event `json:"-"`
+	// InboxEvent records a local Inbox transfer onto the target when the source
+	// project held the daemon-local Inbox designation.
+	InboxEvent *Event `json:"-"`
 }
 
 // MoveIssueProjectIn carries inputs for MoveIssueProject.
@@ -776,16 +779,18 @@ type ReconcileDueNotificationOut struct {
 // PatchProjectMetadataIn carries inputs for PatchProjectMetadata.
 // IfMatchRev nil means unconditional, as in PatchIssueMetadataIn.
 type PatchProjectMetadataIn struct {
-	ProjectID  int64
-	IfMatchRev *int64
-	Actor      string
-	Patch      map[string]jsontext.Value
+	ProjectID           int64
+	IfMatchRev          *int64
+	Actor               string
+	Patch               map[string]jsontext.Value
+	RejectCombinedInbox bool
 }
 
 // PatchProjectMetadataOut carries results from a successful PatchProjectMetadata call.
 type PatchProjectMetadataOut struct {
 	Project     Project
 	Event       Event
+	InboxEvent  *Event `json:"-"`
 	Changed     bool
 	NewRevision int64
 }

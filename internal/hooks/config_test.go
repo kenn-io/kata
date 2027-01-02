@@ -604,3 +604,27 @@ func TestMatch_CronEventsRecognized(t *testing.T) {
 		})
 	}
 }
+
+func TestMatch_ProjectInboxUpdatedRecognized(t *testing.T) {
+	_, exact, err := compileEventMatcher("project.inbox_updated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exact("project.inbox_updated") {
+		t.Fatal("exact matcher must match project.inbox_updated")
+	}
+	_, allStar, err := compileEventMatcher("*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !allStar("project.inbox_updated") {
+		t.Fatal("* must match project.inbox_updated")
+	}
+	_, issueStar, err := compileEventMatcher("issue.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issueStar("project.inbox_updated") {
+		t.Fatal("issue.* must not match project.inbox_updated")
+	}
+}

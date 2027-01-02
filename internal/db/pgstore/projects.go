@@ -14,6 +14,9 @@ import (
 )
 
 const projectSelect = `SELECT id, uid, name, metadata, revision, created_at, deleted_at FROM projects`
+
+var projectSelectWithInbox = `SELECT id, uid, name, metadata, revision, created_at, deleted_at, ` + db.EffectiveInboxProjectUIDSubquery(true) + ` FROM projects`
+
 const storedTimeFormat = "2006-01-02T15:04:05.000Z"
 const externalObservationTimeFormat = "2006-01-02T15:04:05.000000000Z"
 
@@ -110,20 +113,34 @@ func (s *Store) createProjectWithUID(ctx context.Context, name, projectUID, acto
 	return project, event, err
 }
 
+func attachLocalInbox(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, project db.Project, err error) (db.Project, error) {
+	if err != nil {
+		return db.Project{}, err
+	}
+	inboxUID, err := db.EffectiveInboxProjectUID(ctx, q, true)
+	if err != nil {
+		return db.Project{}, mapSQLError(err, nil)
+	}
+	db.OverlayLocalInboxMetadata(&project, inboxUID)
+	return project, nil
+}
+
 // ProjectByID returns active or archived projects while hiding the system row.
 func (s *Store) ProjectByID(ctx context.Context, id int64) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, id)))
+	return visibleProject(scanProjectWithInbox(s.QueryRowContext(ctx, projectSelectWithInbox+` WHERE id = $1`, id)))
 }
 
 // ProjectByName returns only active projects.
 func (s *Store) ProjectByName(ctx context.Context, name string) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx,
-		projectSelect+` WHERE name = $1 AND deleted_at IS NULL`, name)))
+	return visibleProject(scanProjectWithInbox(s.QueryRowContext(ctx,
+		projectSelectWithInbox+` WHERE name = $1 AND deleted_at IS NULL`, name)))
 }
 
 // ProjectByNameIncludingArchived returns active or archived projects.
 func (s *Store) ProjectByNameIncludingArchived(ctx context.Context, name string) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE name = $1`, name)))
+	return visibleProject(scanProjectWithInbox(s.QueryRowContext(ctx, projectSelectWithInbox+` WHERE name = $1`, name)))
 }
 
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
@@ -133,12 +150,12 @@ func (s *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bo
 
 // ProjectByUID returns active or archived projects by stable identity.
 func (s *Store) ProjectByUID(ctx context.Context, uid string) (db.Project, error) {
-	return visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
+	return visibleProject(scanProjectWithInbox(s.QueryRowContext(ctx, projectSelectWithInbox+` WHERE uid = $1`, uid)))
 }
 
 // ProjectByUIDTx resolves a project on the caller's transaction.
 func (s *Store) ProjectByUIDTx(ctx context.Context, tx db.Transaction, uid string) (db.Project, error) {
-	return visibleProject(scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
+	return visibleProject(scanProjectWithInbox(tx.QueryRowContext(ctx, projectSelectWithInbox+` WHERE uid = $1`, uid)))
 }
 
 // projectNameConstraint maps the unique project name to its domain error.
@@ -173,8 +190,8 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 			return db.ErrNotFound
 		}
 		if current.Name == name {
-			project = current
-			return nil
+			project, err = attachLocalInbox(ctx, tx, current, nil)
+			return err
 		}
 		project, err = scanProject(tx.QueryRowContext(ctx,
 			`UPDATE projects SET name = $1 WHERE id = $2 `+
@@ -193,11 +210,16 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			Type: "project.renamed", Actor: actor, Payload: string(payload),
 		})
-		if err == nil {
-			event = &inserted
-			changed = true
+		if err != nil {
+			return err
 		}
-		return err
+		project, err = attachLocalInbox(ctx, tx, project, nil)
+		if err != nil {
+			return err
+		}
+		event = &inserted
+		changed = true
+		return nil
 	})
 	project, err = visibleProject(project, err)
 	return project, event, changed, err
@@ -220,7 +242,7 @@ func (s *Store) ListProjectsIncludingArchivedTx(ctx context.Context, tx db.Trans
 }
 
 func listProjects(ctx context.Context, queryContext func(context.Context, string, ...any) (*sql.Rows, error), includeArchived bool) ([]db.Project, error) {
-	query := projectSelect + ` WHERE name <> $1`
+	query := projectSelectWithInbox + ` WHERE name <> $1`
 	if !includeArchived {
 		query += ` AND deleted_at IS NULL`
 	}
@@ -234,7 +256,7 @@ func listProjects(ctx context.Context, queryContext func(context.Context, string
 	defer func() { _ = rows.Close() }()
 	var projects []db.Project
 	for rows.Next() {
-		project, err := scanProject(rows)
+		project, err := scanProjectWithInbox(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -275,6 +297,31 @@ func scanProject(row rowScanner) (db.Project, error) {
 		return db.Project{}, mapSQLError(err, nil)
 	}
 	project.DeletedAt = deletedAt.Time
+	return project, nil
+}
+
+func scanProjectWithInbox(row rowScanner) (db.Project, error) {
+	var project db.Project
+	var deletedAt storedNullTime
+	var inboxUID string
+	err := row.Scan(
+		&project.ID,
+		&project.UID,
+		&project.Name,
+		&project.Metadata,
+		&project.Revision,
+		(*storedTime)(&project.CreatedAt),
+		&deletedAt,
+		&inboxUID,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Project{}, db.ErrNotFound
+	}
+	if err != nil {
+		return db.Project{}, mapSQLError(err, nil)
+	}
+	project.DeletedAt = deletedAt.Time
+	db.OverlayLocalInboxMetadata(&project, inboxUID)
 	return project, nil
 }
 

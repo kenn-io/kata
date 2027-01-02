@@ -108,6 +108,10 @@ func (s *Store) RemoveProject(ctx context.Context, params db.RemoveProjectParams
 			return err
 		}
 		project, err = scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, project.ID))
+		if err != nil {
+			return err
+		}
+		project, err = attachLocalInbox(ctx, tx, project, nil)
 		return err
 	})
 	if err != nil {
@@ -141,7 +145,8 @@ func (s *Store) restoreProject(
 			return db.ErrNotFound
 		}
 		if project.DeletedAt == nil {
-			return nil
+			project, err = attachLocalInbox(ctx, tx, project, nil)
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET deleted_at = NULL WHERE id = $1`, project.ID); err != nil {
 			return mapSQLError(err, nil)
@@ -162,6 +167,10 @@ func (s *Store) restoreProject(
 		event = &created
 		changed = true
 		project, err = scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = $1`, project.ID))
+		if err != nil {
+			return err
+		}
+		project, err = attachLocalInbox(ctx, tx, project, nil)
 		return err
 	})
 	return project, event, changed, err
@@ -478,6 +487,9 @@ func (s *Store) hardDeleteProject(ctx context.Context, projectID int64) (int64, 
 			resetCursor = sql.NullInt64{Int64: value, Valid: true}
 			resetID = value
 		}
+		if err := db.ClearInboxProjectUIDIfMatchTx(ctx, tx, project.UID, db.ProjectHasInboxRole(project.Metadata)); err != nil {
+			return mapSQLError(err, nil)
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, project.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
@@ -518,6 +530,9 @@ func countProjectPurgeTx(ctx context.Context, tx *sql.Tx, projectID int64) (proj
 func deleteProjectScopedTx(ctx context.Context, tx *sql.Tx, project db.Project) error {
 	if err := deleteProjectRelayMetadataTx(ctx, tx, project.UID); err != nil {
 		return err
+	}
+	if err := db.ClearInboxProjectUIDIfMatchTx(ctx, tx, project.UID, db.ProjectHasInboxRole(project.Metadata)); err != nil {
+		return mapSQLError(err, nil)
 	}
 	projectID := project.ID
 	if err := crondb.DeleteCronProject(ctx, tx, projectID); err != nil {

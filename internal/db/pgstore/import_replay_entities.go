@@ -17,6 +17,9 @@ func pgReplayMeta(ctx context.Context, tx *sql.Tx, meta *db.MetaKV, opts db.Impo
 	if strings.HasPrefix(meta.Key, db.IssuePublicationMetaPrefix) {
 		return nil
 	}
+	if opts.MergeProject && meta.Key == db.MetaKeyInboxProjectUID {
+		return nil
+	}
 	if meta.Key == "export_version" || meta.Key == "schema_version" {
 		return nil
 	}

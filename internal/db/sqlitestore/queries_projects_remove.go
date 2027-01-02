@@ -117,6 +117,7 @@ func (d *Store) removeProject(ctx context.Context, p db.RemoveProjectParams) (db
 	}
 
 	updated, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, project.ID))
+	updated, err = attachLocalInbox(ctx, tx, updated, err)
 	if err != nil {
 		return db.Project{}, nil, err
 	}
@@ -150,6 +151,10 @@ func (d *Store) restoreProject(ctx context.Context, projectID int64, actor strin
 		return db.Project{}, nil, false, db.ErrNotFound
 	}
 	if project.DeletedAt == nil {
+		project, err = attachLocalInbox(ctx, tx, project, nil)
+		if err != nil {
+			return db.Project{}, nil, false, err
+		}
 		if err := tx.Commit(); err != nil {
 			return db.Project{}, nil, false, fmt.Errorf("commit restore project noop: %w", err)
 		}
@@ -168,6 +173,7 @@ func (d *Store) restoreProject(ctx context.Context, projectID int64, actor strin
 	}
 	if n == 0 {
 		updated, err := projectByIDTx(ctx, tx, project.ID)
+		updated, err = attachLocalInbox(ctx, tx, updated, err)
 		if err != nil {
 			return db.Project{}, nil, false, err
 		}
@@ -195,6 +201,7 @@ func (d *Store) restoreProject(ctx context.Context, projectID int64, actor strin
 		return db.Project{}, nil, false, fmt.Errorf("advance project access revision after project restore: %w", err)
 	}
 	updated, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, project.ID))
+	updated, err = attachLocalInbox(ctx, tx, updated, err)
 	if err != nil {
 		return db.Project{}, nil, false, err
 	}

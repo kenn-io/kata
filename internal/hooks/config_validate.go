@@ -46,10 +46,11 @@ var knownEventTypes = map[string]struct{}{
 	// audit signal is about a refused mutation, not the issue itself.
 	// Wildcard `*` hooks see it; `issue.*` does not.
 	"close.throttled": {},
-	// project.metadata_updated lives outside the issue.* namespace because
-	// it describes the project, not any single issue. Wildcard `*` hooks
-	// see it; `issue.*` does not.
+	// project.metadata_updated and project.inbox_updated live outside the
+	// issue.* namespace because they describe the project, not any single
+	// issue. Wildcard `*` hooks see them; `issue.*` does not.
 	"project.metadata_updated": {},
+	"project.inbox_updated":    {},
 }
 
 // compileEventMatcher returns the canonical string and a precompiled
