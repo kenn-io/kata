@@ -4,12 +4,14 @@ The documentation screenshots are generated from disposable synthetic Kata
 daemons and issue data. No developer workspace or installed Kata state is read.
 
 For a manual terminal capture, preserve the pane's trailing spaces and normalize
-its ANSI stream before passing it to Freeze:
+its ANSI stream before passing it to Freeze, at the version in
+`docs/screenshots/mise.toml`. Run `mise trust docs/screenshots/mise.toml` once
+per clone first, because trusting the root `mise.toml` does not cover it:
 
 ```bash
 tmux capture-pane -N -e -p -t example-session > /tmp/example-capture.ansi
 python3 docs/screenshots/normalize-ansi.py < /tmp/example-capture.ansi | \
-  freeze --language ansi -o /tmp/example-capture.svg
+  mise -C docs/screenshots run freeze -- --language ansi -o /tmp/example-capture.svg
 ```
 
 The trailing spaces carry full-width row backgrounds. Freeze 0.2.2 ignores
@@ -22,11 +24,9 @@ Run the converter tests with
 `python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py`.
 
 `make docs-screenshots` regenerates the complete local preview set under the
-ignored `docs/assets/screenshots/` directory. Run
-`mise trust docs/screenshots/mise.toml` once per clone first, because trusting
-the root `mise.toml` does not cover it. The aggregate generator runs both the
-federation TUI capture and the focused Playwright Web UI capture. To write
-somewhere else, run:
+ignored `docs/assets/screenshots/` directory. It needs the same `mise trust`.
+The aggregate generator runs both the federation TUI capture and the focused
+Playwright Web UI capture. To write somewhere else, run:
 
 ```bash
 mise -C docs/screenshots run generate -- --out /tmp/kata-docs-screenshots

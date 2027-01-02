@@ -11,6 +11,12 @@ lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "w
 version = "0.2.2"
 platforms.windows-arm64 = { asset_pattern = "freeze_*_Windows_x86_64.zip" }
 
+[tasks.freeze]
+description = "Render terminal output from standard input. Pass freeze flags."
+raw = true
+quiet = true
+run = "freeze"
+
 [tasks.generate]
 description = "Generate the docs screenshots"
 run = "bash generate.sh"
