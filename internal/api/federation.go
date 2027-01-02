@@ -316,8 +316,12 @@ type RelayHandshake struct {
 	AcceptedEventThrough        int64  `json:"accepted_event_through,omitempty,omitzero"`
 	AcceptedEventDigest         string `json:"accepted_event_digest,omitempty,omitzero"`
 	ArtifactAcknowledgedThrough int64  `json:"artifact_acknowledged_through,omitempty,omitzero"`
+	ArtifactHead                int64  `json:"artifact_head,omitempty,omitzero"`
+	ArtifactHeadDigest          string `json:"artifact_head_digest,omitempty,omitzero"`
 	AcceptedArtifactThrough     int64  `json:"accepted_artifact_through,omitempty,omitzero"`
 	AcceptedArtifactDigest      string `json:"accepted_artifact_digest,omitempty,omitzero"`
+	OfferedArtifactThrough      int64  `json:"offered_artifact_through,omitempty,omitzero"`
+	OfferedArtifactDigest       string `json:"offered_artifact_digest,omitempty,omitzero"`
 	RootRollback                bool   `json:"root_rollback,omitempty,omitzero"`
 }
 

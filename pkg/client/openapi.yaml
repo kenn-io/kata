@@ -8003,6 +8003,11 @@ components:
         artifact_acknowledged_through:
           format: int64
           type: integer
+        artifact_head:
+          format: int64
+          type: integer
+        artifact_head_digest:
+          type: string
         binding_uid:
           type: string
         embedding_producer:
@@ -8023,6 +8028,11 @@ components:
           items:
             type: string
           type: array
+        offered_artifact_digest:
+          type: string
+        offered_artifact_through:
+          format: int64
+          type: integer
         pending_artifact_offers:
           description: Whether this hub holds artifact offers the presenting enrollment has not accepted yet. Set only on metadata reads by an enrolled relay.
           type: boolean

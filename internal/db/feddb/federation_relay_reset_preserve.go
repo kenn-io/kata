@@ -93,7 +93,7 @@ func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, b
 // backup restore after a lost ACK cannot hide rolled-back events without
 // flagging valid already-acknowledged events rewound only because an earlier
 // author event moved to a higher sequence.
-func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64, batch db.RelayBatch) error {
+func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64, batch db.RelayBatch) (int64, error) {
 	if stream == db.RelayStreamEvent && (batch.After > 0 || db.RelayBatchAfterAuthoritative(ctx)) {
 		inBatch := make(map[string]struct{}, len(batch.Envelopes))
 		for _, env := range batch.Envelopes {
@@ -105,14 +105,14 @@ func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream str
 			 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`,
 			bindingUID, stream, epoch, minSeq)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		var displaced []db.DisplacedRelayEvent
 		for rows.Next() {
 			var projectUID, sourceUID, raw string
 			if err := rows.Scan(&projectUID, &sourceUID, &raw); err != nil {
 				_ = rows.Close()
-				return err
+				return 0, err
 			}
 			if _, present := inBatch[sourceUID]; present {
 				continue
@@ -133,28 +133,39 @@ func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream str
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
-			return err
+			return 0, err
 		}
 		if err := rows.Close(); err != nil {
-			return err
+			return 0, err
 		}
 		for _, witness := range displaced {
 			raw, err := json.Marshal(witness)
 			if err != nil {
-				return err
+				return 0, err
 			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`,
 				db.RelayDisplacedEventKey(witness.ProjectUID, witness.EventUID), string(raw)); err != nil {
-				return err
+				return 0, err
 			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`, bindingUID, stream, epoch, from); err != nil {
-		return err
+		return 0, err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=$1,accepted_through=$2 WHERE binding_uid=$3 AND stream=$4 AND reset_epoch=$5`, from-1, from-1, bindingUID, stream, epoch)
-	return err
+	var offeredThrough, acceptedThrough int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(sequence),0), COALESCE(MAX(CASE WHEN accepted=1 THEN sequence ELSE 0 END),0)
+		 FROM federation_relay_inbox
+		 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3`,
+		bindingUID, stream, epoch,
+	).Scan(&offeredThrough, &acceptedThrough); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=$1,accepted_through=$2 WHERE binding_uid=$3 AND stream=$4 AND reset_epoch=$5`, offeredThrough, acceptedThrough, bindingUID, stream, epoch); err != nil {
+		return 0, err
+	}
+	return acceptedThrough, nil
 }
 
 // DisplacedRelayReceiptAlive checks the event and the entity it created.

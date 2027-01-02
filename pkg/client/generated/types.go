@@ -8399,6 +8399,8 @@ type RelayHandshake struct {
 	AcceptedEventDigest         *string                   `json:"accepted_event_digest,omitempty"`
 	AcceptedEventThrough        *int64                    `json:"accepted_event_through,omitempty"`
 	ArtifactAcknowledgedThrough *int64                    `json:"artifact_acknowledged_through,omitempty"`
+	ArtifactHead                *int64                    `json:"artifact_head,omitempty"`
+	ArtifactHeadDigest          *string                   `json:"artifact_head_digest,omitempty"`
 	BindingUID                  string                    `json:"binding_uid" validate:"required"`
 	EmbeddingProducer           *ProjectEmbeddingProducer `json:"embedding_producer,omitempty"`
 	EnrollmentRoot              *RootKeyPin               `json:"enrollment_root,omitempty"`
@@ -8407,6 +8409,8 @@ type RelayHandshake struct {
 	EventHeadDigest             *string                   `json:"event_head_digest,omitempty"`
 	HasCursors                  *bool                     `json:"has_cursors,omitempty"`
 	HubPath                     []string                  `json:"hub_path" validate:"required"`
+	OfferedArtifactDigest       *string                   `json:"offered_artifact_digest,omitempty"`
+	OfferedArtifactThrough      *int64                    `json:"offered_artifact_through,omitempty"`
 
 	// PendingArtifactOffers Whether this hub holds artifact offers the presenting enrollment has not accepted yet. Set only on metadata reads by an enrolled relay.
 	PendingArtifactOffers      *bool               `json:"pending_artifact_offers,omitempty"`

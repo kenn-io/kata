@@ -382,8 +382,12 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				handshake.AcceptedEventThrough = state.EventAccepted
 				handshake.AcceptedEventDigest = state.EventAcceptedDigest
 				handshake.ArtifactAcknowledgedThrough = state.ArtifactAcknowledged
+				handshake.ArtifactHead = state.ArtifactHead
+				handshake.ArtifactHeadDigest = state.ArtifactHeadDigest
 				handshake.AcceptedArtifactThrough = state.ArtifactAccepted
 				handshake.AcceptedArtifactDigest = state.ArtifactAcceptedDigest
+				handshake.OfferedArtifactThrough = state.ArtifactOffered
+				handshake.OfferedArtifactDigest = state.ArtifactOfferedDigest
 				cpMeta, metaErr := cursorStore.RelayCheckpointMetadata(ctx, body.ProjectUID)
 				if metaErr != nil {
 					return nil, relayTransportError(metaErr)

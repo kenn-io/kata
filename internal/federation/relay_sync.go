@@ -114,7 +114,8 @@ func isRelaySpokeBehindHub(ctx context.Context, cursorStore db.RelayCursorStore,
 		handshake.ReceiptAcknowledgedThrough > local.ReceiptAccepted ||
 		handshake.AcceptedEventThrough > local.EventEmitted ||
 		handshake.ArtifactAcknowledgedThrough > local.ArtifactAccepted ||
-		handshake.AcceptedArtifactThrough > local.ArtifactEmitted {
+		handshake.AcceptedArtifactThrough > local.ArtifactEmitted ||
+		handshake.OfferedArtifactThrough > local.ArtifactEmitted {
 		return true, nil
 	}
 	if handshake.AcceptedEventThrough > 0 && handshake.AcceptedEventDigest != "" {
@@ -132,6 +133,15 @@ func isRelaySpokeBehindHub(ctx context.Context, cursorStore db.RelayCursorStore,
 			return false, err
 		}
 		if !found || localDigest != handshake.AcceptedArtifactDigest {
+			return true, nil
+		}
+	}
+	if handshake.OfferedArtifactThrough > 0 && handshake.OfferedArtifactDigest != "" {
+		localDigest, found, err := cursorStore.RelayOutboxDigestAt(ctx, bindingUID, db.RelayStreamArtifact, epoch, handshake.OfferedArtifactThrough)
+		if err != nil {
+			return false, err
+		}
+		if !found || localDigest != handshake.OfferedArtifactDigest {
 			return true, nil
 		}
 	}
@@ -256,10 +266,18 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			if err != nil {
 				return err
 			}
-			// 1. Hub restored behind this spoke's acknowledged outbound edits:
-			// rewind local outbox BEFORE any reset drain so lost edits resend
-			// even when the restored hub also purged another issue and requires
-			// a reset in the same epoch.
+			// 1. Hub restored behind this spoke's acknowledged outbound edits or
+			// artifacts: rewind local outbox BEFORE any reset drain so lost
+			// deliveries resend even when the restored hub also purged another
+			// issue and requires a reset in the same epoch.
+			if len(quarantines) == 0 && handshake.AcceptedArtifactThrough < local.ArtifactAcknowledged {
+				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+					return err
+				}
+				if _, rewindErr := cursorStore.RewindRelayArtifactDeliveries(ctx, c.BindingUID, c.ResetEpoch, handshake.AcceptedArtifactThrough); rewindErr != nil {
+					return rewindErr
+				}
+			}
 			if len(quarantines) == 0 && handshake.AcceptedEventThrough < local.EventAcknowledged {
 				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 					return err
@@ -389,7 +407,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		// Request a fresh checkpoint at handshake.ResetEpoch+1 instead.
 		if handshake.ResetEpoch > c.ResetEpoch && handshake.HasCursors &&
 			(handshake.EventAcknowledgedThrough > 0 || handshake.ReceiptAcknowledgedThrough > 0 || handshake.AcceptedEventThrough > 0 ||
-				handshake.ArtifactAcknowledgedThrough > 0 || handshake.AcceptedArtifactThrough > 0) {
+				handshake.ArtifactAcknowledgedThrough > 0 || handshake.AcceptedArtifactThrough > 0 || handshake.OfferedArtifactThrough > 0) {
 			requestedEpoch = handshake.ResetEpoch + 1
 		}
 		if handshake.ResetRequired || requestedEpoch > 0 {

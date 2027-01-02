@@ -284,9 +284,25 @@ func RelayBindingCursorStateTx(ctx context.Context, tx *sql.Tx, bindingUID strin
 	if err != nil {
 		return db.RelayCursorState{}, fmt.Errorf("read relay receipt cursor state: %w", err)
 	}
-	state.ArtifactEmitted, state.ArtifactAcknowledged, state.ArtifactAccepted, _, _, state.ArtifactAcceptedDigest, err = queryStream(db.RelayStreamArtifact)
+	state.ArtifactEmitted, state.ArtifactAcknowledged, state.ArtifactAccepted, state.ArtifactHead, state.ArtifactHeadDigest, state.ArtifactAcceptedDigest, err = queryStream(db.RelayStreamArtifact)
 	if err != nil {
 		return db.RelayCursorState{}, fmt.Errorf("read relay artifact cursor state: %w", err)
+	}
+	var offeredSeq int64
+	var offeredDigest string
+	oErr := tx.QueryRowContext(ctx,
+		`SELECT sequence, envelope_digest
+		 FROM federation_relay_inbox
+		 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3
+		 ORDER BY sequence DESC LIMIT 1`,
+		bindingUID, db.RelayStreamArtifact, epoch,
+	).Scan(&offeredSeq, &offeredDigest)
+	if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+		return db.RelayCursorState{}, fmt.Errorf("read relay artifact inbox head: %w", oErr)
+	}
+	if oErr == nil {
+		state.ArtifactOffered = offeredSeq
+		state.ArtifactOfferedDigest = offeredDigest
 	}
 	return state, nil
 }

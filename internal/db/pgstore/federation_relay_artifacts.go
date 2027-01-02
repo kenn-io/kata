@@ -69,6 +69,20 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 		if batch.After > result.Through {
 			return db.ErrFederationIngestValidation
 		}
+		if grant.ID == 0 {
+			divergence, err := feddb.RelayIncomingConflict(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
+			if err != nil {
+				return err
+			}
+			if divergence > 0 {
+				rewound, err := feddb.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence, batch)
+				if err != nil {
+					return err
+				}
+				result.Through = rewound
+				result.Digest = ""
+			}
+		}
 		previous := batch.After
 		var declaredBytes int64
 		manifestBytes := 0

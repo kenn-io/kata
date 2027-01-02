@@ -69,8 +69,12 @@ type RelayCursorState struct {
 	ReceiptAccepted        int64
 	ArtifactEmitted        int64
 	ArtifactAcknowledged   int64
+	ArtifactHead           int64
+	ArtifactHeadDigest     string
 	ArtifactAccepted       int64
 	ArtifactAcceptedDigest string
+	ArtifactOffered        int64
+	ArtifactOfferedDigest  string
 }
 
 // RelayRootRollbackQuery carries the upstream hub's advertised stream heads and
@@ -117,6 +121,7 @@ type RelayCursorStore interface {
 	RelayBindingCursorState(ctx context.Context, bindingUID string, epoch int64) (RelayCursorState, error)
 	RelayOutboxDigestAt(ctx context.Context, bindingUID, stream string, epoch, sequence int64) (string, bool, error)
 	RelayRootRollbackState(ctx context.Context, q RelayRootRollbackQuery) (RelayRootRollbackInfo, error)
+	RewindRelayArtifactDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error)
 	// RelayCheckpointMetadata returns the root manifest epoch and snapshot
 	// digest of the currently installed checkpoint and, if that checkpoint
 	// reconciled a root rollback, its recorded rollback root epoch.

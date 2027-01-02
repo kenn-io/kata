@@ -2,8 +2,11 @@ package federation
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -45,6 +48,16 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		batch := db.RelayBatch{Stream: db.RelayStreamArtifact, Envelopes: pending}
 		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 		if err != nil {
+			if !db.RelayBatchAfterAuthoritative(ctx) {
+				if status, ok := errors.AsType[*HubStatusError](err); ok && status.StatusCode == http.StatusBadRequest {
+					if _, body, parsed := api.ParsePrefixedErrorEnvelope(status.Body); parsed && body.Code == "relay_invalid" {
+						if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
+							return recErr
+						}
+						return errRelayRecoveredNewEpoch
+					}
+				}
+			}
 			return err
 		}
 		if len(accepted.MissingDigests) > 0 {
@@ -69,7 +82,7 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		if accepted.Through > 0 {
+		if accepted.Through > 0 && accepted.Digest != "" {
 			if err := store.AckRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamArtifact, accepted.Through, accepted.Digest); err != nil {
 				if cursorStore, ok := store.(db.RelayCursorStore); ok {
 					if local, cErr := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch); cErr == nil {
@@ -231,7 +244,7 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		if accepted.Through > 0 {
+		if accepted.Through > 0 && accepted.Digest != "" {
 			if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, db.RelayStreamArtifact, accepted); err != nil {
 				return err
 			}

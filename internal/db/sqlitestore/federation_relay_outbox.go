@@ -58,6 +58,47 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 	return count, err
 }
 
+// RewindRelayArtifactDeliveries reopens acknowledged artifact offers lost by a
+// restored upstream hub while keeping emitted_through intact so an interrupted
+// re-upload does not falsely look like a spoke restore against staged manifests.
+func (d *Store) RewindRelayArtifactDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error) {
+	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	stream := db.RelayStreamArtifact
+	var count int
+	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
+		if err != nil {
+			return err
+		}
+		if grant.ID != 0 || grant.RelayResetEpoch != epoch || epoch <= 0 || through < 0 {
+			return db.ErrFederationIngestValidation
+		}
+		var acknowledged int64
+		err = tx.QueryRowContext(ctx, `SELECT acknowledged_through FROM federation_relay_cursors WHERE binding_uid=? AND stream=? AND reset_epoch=?`, bindingUID, stream, epoch).Scan(&acknowledged)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if through >= acknowledged {
+			return nil
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=0 WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1`, bindingUID, stream, epoch, through)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		count = int(n)
+		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET acknowledged_through=? WHERE binding_uid=? AND stream=? AND reset_epoch=?`, through, bindingUID, stream, epoch)
+		return err
+	})
+	return count, err
+}
+
 // PendingRelayDeliveries durably marks the selected prefix emitted before the
 // caller can send it. Lost responses replay its retained bytes and identities.
 func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream string, limit int) ([]db.RelayEnvelope, error) {
