@@ -211,6 +211,7 @@ var alreadyImplemented = map[string]bool{
 	"RevokeFederationEnrollment":           true, // federation_control.go
 	"SkipFederationQuarantine":             true, // federation_quarantine.go
 	"UpsertFederationBinding":              true, // federation_control.go
+	"RefreshFederationBinding":             true, // federation_control.go
 	"AliasByID":                            true, // aliases.go
 	"AliasByIdentity":                      true, // aliases.go
 	"AddLabel":                             true, // labels.go
@@ -383,6 +384,7 @@ var alreadyImplemented = map[string]bool{
 	"PatchProjectMetadata":                 true, // metadata.go
 	"PatchRecurrence":                      true, // recurrences.go
 	"PendingFederationPushEvents":          true, // federation_events.go
+	"CheckHeldFederationReset":             true, // federation_events.go
 	"PendingFederationPushStats":           true, // federation_events.go
 	"ProjectByID":                          true, // projects.go
 	"ProjectByName":                        true, // projects.go

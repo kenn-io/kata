@@ -24,6 +24,9 @@ func (s *Store) ResetFederatedProject(
 		if err := rejectLegacyFederationResetTx(ctx, tx, projectID); err != nil {
 			return err
 		}
+		if err := db.CheckHeldFederationReset(ctx, tx, projectID, s.InstanceUID(), true); err != nil {
+			return mapSQLError(err, nil)
+		}
 		if err := clearFederatedProjectTx(ctx, tx, projectID, s.InstanceUID()); err != nil {
 			return err
 		}
@@ -91,8 +94,8 @@ WHERE project_id=$3`, replayHorizonEventID, pullCursorEventID, projectID); err !
 }
 
 func (s *Store) restoreRetainedFederationProjection(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	kept, err := db.HasKeptFederationEvents(ctx, tx, projectID)
-	if err != nil || !kept {
+	restore, err := db.HasFederationEventsToRestore(ctx, tx, projectID, s.InstanceUID())
+	if err != nil || !restore {
 		return err
 	}
 	return s.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)

@@ -20,7 +20,8 @@ func FederationReadOnlyError(err error) error {
 		return api.NewError(409, "private_issue_gone_from_hub", db.ErrPrivateIssueGoneFromHub.Error(), "", nil)
 	}
 	if errors.Is(err, db.ErrFederatedMoveUnsharedHistory) {
-		return api.NewError(409, "federated_move_unsupported", db.ErrFederatedMoveUnsharedHistory.Error(), "", nil)
+		return api.NewError(409, "federated_move_unsupported", db.ErrFederatedMoveUnsharedHistory.Error(),
+			"Move the task on the project's owning hub instead, for example with --daemon <hub-name>.", nil)
 	}
 	if errors.Is(err, db.ErrFederatedMoveUnsupported) {
 		return api.NewError(409, "federated_move_unsupported",

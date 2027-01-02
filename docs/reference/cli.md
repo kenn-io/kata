@@ -4133,6 +4133,10 @@ kata federation quarantine retry <id> --confirm "RETRY FEDERATION BATCH <id>" --
 kata federation quarantine skip <id> --confirm "SKIP FEDERATION BATCH <id>" --reason <text>
 ```
 
+Joining again without `--push` turns push off, even when you only want to
+replace a token. See
+[Stop sending edits to the hub](../operations/federation.md#stop-sending-edits-to-the-hub).
+
 `kata federation status --project <project>` shows detailed sync status for one
 project on the selected daemon. Project readers need a CLI with scoped status
 support and daemon API 0.49.0 or later, while owners can use this command with

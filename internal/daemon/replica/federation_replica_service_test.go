@@ -2276,3 +2276,90 @@ func checkPushChangeWaitsForRunningSync(t *testing.T, actor, replaces string) {
 	assert.True(t, got.result.Binding.PushEnabled)
 	assert.Equal(t, actor, got.result.Binding.Actor)
 }
+
+// A sync that is pushing when push turns off finishes first, so no edits are
+// sent after the join reports that push is off. That holds even when push looks
+// off already, because another join can turn it on before this one finishes.
+func TestEnsureFederationReplicaPushOffWaitsForRunningSync(t *testing.T) {
+	for _, name := range []string{"same project name", "other project name", "push already off"} {
+		t.Run(name, func(t *testing.T) {
+			store := daemontest.OpenReplicaServiceStore(t)
+			credentials := daemontest.NewReplicaCredentialStore()
+			params := daemontest.ReplicaServiceParams()
+			params.PushEnabled = name != "push already off"
+			result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+			require.NoError(t, err)
+			require.Equal(t, params.PushEnabled, result.Binding.PushEnabled)
+			key := federationcoord.Key(store.InstanceUID(), result.Project.ID)
+			finishSync, err := federationcoord.BeginSync(t.Context(), key, store, result.Project.ID)
+			require.NoError(t, err)
+			finishSync = sync.OnceFunc(finishSync)
+			defer finishSync()
+			_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+			require.NoError(t, err, "a join that changes nothing does not wait")
+			if name == "other project name" {
+				params.ProjectName = "another-name"
+			}
+			params.PushEnabled, params.StopPush = false, true
+			type outcome struct {
+				result replica.EnsureFederationReplicaResult
+				err    error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				stopped, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+				done <- outcome{stopped, err}
+			}()
+			// A waiting drain makes new transport admission report busy.
+			for {
+				select {
+				case got := <-done:
+					require.Failf(t, "turning push off did not wait for the running sync", "err %v", got.err)
+				default:
+				}
+				release, err := federationcoord.TryBeginSync(t.Context(), key, store, result.Project.ID)
+				if errors.Is(err, federationcoord.ErrBusy) {
+					break
+				}
+				require.NoError(t, err)
+				release()
+				runtime.Gosched()
+			}
+			finishSync()
+			got := <-done
+			require.NoError(t, got.err)
+			assert.Equal(t, result.Binding.PushEnabled, got.result.PushTurnedOff)
+			assert.False(t, got.result.Binding.PushEnabled)
+		})
+	}
+}
+
+// stopBeforeRefreshStore turns push off after the join read the binding, as a
+// second daemon on the same database can.
+type stopBeforeRefreshStore struct {
+	db.Storage
+}
+
+func (s stopBeforeRefreshStore) RefreshFederationBinding(ctx context.Context, b db.FederationBinding, stopPush bool) (db.FederationBinding, error) {
+	if _, err := s.Storage.RefreshFederationBinding(ctx, b, true); err != nil {
+		return db.FederationBinding{}, err
+	}
+	return s.Storage.RefreshFederationBinding(ctx, b, stopPush)
+}
+
+func TestEnsureFederationReplicaRefreshKeepsConcurrentStop(t *testing.T) {
+	store := daemontest.OpenReplicaServiceStore(t)
+	credentials := daemontest.NewReplicaCredentialStore()
+	params := daemontest.ReplicaServiceParams()
+	params.PushEnabled = true
+	joined, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+	require.NoError(t, err)
+	require.True(t, joined.Binding.PushEnabled)
+
+	// The caller asked for push, so it must hear that push is off.
+	_, err = replica.EnsureFederationReplica(t.Context(), stopBeforeRefreshStore{store}, credentials, nil, params)
+	require.ErrorIs(t, err, replica.ErrFederationReplicaBindingConflict)
+	binding, err := store.FederationBindingByProject(t.Context(), joined.Project.ID)
+	require.NoError(t, err)
+	assert.False(t, binding.PushEnabled)
+}

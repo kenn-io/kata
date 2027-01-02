@@ -504,6 +504,11 @@ type Storage interface {
 	SkipFederationQuarantine(ctx context.Context, p SkipFederationQuarantineParams) (FederationQuarantine, error)
 	RetryFederationQuarantine(ctx context.Context, p RetryFederationQuarantineParams) (FederationQuarantine, error)
 	UpsertFederationBinding(ctx context.Context, b FederationBinding) (FederationBinding, error)
+	// RefreshFederationBinding updates the hub access of an attached spoke. The
+	// stored sync progress and push setting stay, because a sync or another join
+	// can change them after the caller read them; stopPush turns push off. It
+	// returns ErrNotFound when the binding is gone.
+	RefreshFederationBinding(ctx context.Context, b FederationBinding, stopPush bool) (FederationBinding, error)
 	IsFederationRetainedProject(ctx context.Context, uid string) (bool, error)
 	// LocallyMovedIssues lists issues that moved from the project to another
 	// local project outside federation. Syncing the project leaves them there.
@@ -566,7 +571,13 @@ type Storage interface {
 	HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error)
 	KeepFederationCommentDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error)
 	FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error)
+	// PendingFederationPushStats counts the local events after afterID that
+	// wait for the hub. While push is off, only events held for the next push
+	// wait.
 	PendingFederationPushStats(ctx context.Context, projectID int64, originInstanceUID string, afterID int64) (int64, int64, error)
+	// CheckHeldFederationReset returns ErrFederationResetBlockedByPendingPush
+	// when a reset would delete work that waits while push is off.
+	CheckHeldFederationReset(ctx context.Context, projectID int64) error
 	AdvanceFederationPushCursor(ctx context.Context, projectID, nextCursor int64) error
 	// AcknowledgeFederationPush advances the push cursor. It also deletes this
 	// home's own adoption snapshots that the hub acknowledged without storing

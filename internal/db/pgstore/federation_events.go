@@ -94,6 +94,11 @@ func (s *Store) queryPendingFederationPushEvents(ctx context.Context, query stri
 	return output, mapSQLError(rows.Err(), nil)
 }
 
+// CheckHeldFederationReset reports whether work that waits while push is off blocks a reset.
+func (s *Store) CheckHeldFederationReset(ctx context.Context, projectID int64) error {
+	return mapSQLError(db.CheckHeldFederationReset(ctx, s, projectID, s.InstanceUID(), true), nil)
+}
+
 // PendingFederationPushStats returns the supported pending count and event high-water mark.
 func (s *Store) PendingFederationPushStats(
 	ctx context.Context,
@@ -108,7 +113,8 @@ func (s *Store) PendingFederationPushStats(
 	var count int64
 	var highWater sql.NullInt64
 	err := s.QueryRowContext(ctx, `SELECT COUNT(*),MAX(e.id) FROM events e
-WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+db.FederationUnresolvedEventSQL("e"),
+WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3
+AND e.id>`+db.FederationPushWaitsAfterSQL()+` AND `+db.FederationUnresolvedEventSQL("e"),
 		projectID, originInstanceUID, afterID).Scan(&count, &highWater)
 	if err != nil {
 		return 0, 0, mapSQLError(err, nil)
@@ -159,7 +165,7 @@ func (s *Store) InsertRemoteEvents(ctx context.Context, projectID int64, events 
 				return err
 			}
 		}
-		return nil
+		return mapSQLError(db.AcknowledgeReturnedEvents(ctx, tx, s.InstanceUID(), events, inserted), nil)
 	})
 	if err != nil {
 		return nil, err

@@ -2163,8 +2163,9 @@ By default, `join` uses the enrollment token to fetch hub project metadata, so
 the hub must be reachable and the token must include `pull`. The command
 creates a spoke replica bound to the hub project's UID and replay horizon,
 saves the hub URL, project ID, and token locally, and turns on push only when
-you pass `--push`. `--actor` is required; copy it from the printed join
-command.
+you pass `--push`. Joining again without `--push`
+[turns push off](#stop-sending-edits-to-the-hub). `--actor` is required; copy it
+from the printed join command.
 
 If you automate setup in a script, you can pass metadata explicitly:
 
@@ -2205,8 +2206,70 @@ Enrollment capabilities and local spoke behavior are independent:
 - `--push` on the spoke tells this replica to push local-origin events back to
   the hub.
 
-If a token includes `push` and you join without `--push`, the spoke stays
-pull-only and the CLI prints a warning.
+If you join without `--push`, the project only receives and refuses local edits.
+The CLI prints a warning if the token includes `push`.
+
+### Stop sending edits to the hub
+
+To stop sending, run the same join command again without `--push`. This
+turns push off whatever your reason for joining again. When you only want to
+replace a token, for example, **keep `--push` in the command**, or the
+project stops sending.
+
+After the command reports that push is off, Kata sends no more edits from this
+project. Lease requests still go to the hub:
+
+- If a sync is running, the command waits for it to finish. That sync can still
+  send edits you made before you ran the command.
+- The project becomes read-only on this computer. Creating or changing an issue
+  returns `federated_read_only`. To keep private issues, use a project that is
+  not shared.
+- Edits the hub has not received stay on this computer. The command and
+  `kata federation status` show how many wait. They go to the hub when you join
+  again with `--push`. To keep them off the hub, don't turn push on again.
+  The hub refuses an edit to an issue that it has purged, which
+  [quarantines the push](#quarantine) and holds the edits sent with it.
+- If an issue you moved into this project, a new issue with cross-project
+  history, or snapshots from adopting it never reached the hub, a purge of any
+  issue there stops receiving with `federation reset blocked by pending push`.
+  Otherwise Kata would delete them. Single-project new issues and other waiting
+  edits don't stop receiving; see [What a reset keeps](#what-a-reset-keeps).
+  `kata federation status` shows `reset blocker: pending_push` before that
+  happens. See
+  [Receive again while unsent work blocks a reset](#receive-again-while-unsent-work-blocks-a-reset).
+
+The output always says what is in effect. The human output warns
+`push was on for <project> and is now OFF`. With `--agent`, read `push_enabled`,
+`push_turned_off`, and `unsent_changes`. With `--json`, read
+`binding.push_enabled`, `push_turned_off`, and `unsent_change_count`; the last two
+are left out when they are false or zero.
+
+Kata keeps push on and says why when:
+
+- An issue you moved out of the project has not reached the hub yet. Let both
+  projects sync, then run the command again. The project that now has the issue
+  must still send edits.
+- The project is connected with `kata federation bridge connect`. A bridge always
+  sends. Use `kata federation bridge disconnect` instead.
+- `config.toml` maps the project to a hub, because the next restart would turn
+  push on again. Remove the `[[federation.project]]` entry and restart the daemon
+  first. If the entry uses a credential provider,
+  [change its intent](#change-replica-intent) instead. With `migrate`, leave the
+  hub first.
+- The project has an active external root binding. Unbind the root first.
+
+#### Receive again while unsent work blocks a reset
+
+If you can still push, join again with `--push` and let the project sync.
+
+If you can no longer push, or want to keep the issue to yourself, move it to a
+project that is not shared:
+
+1. [Leave the hub](#leaving-a-federation) with `kata federation leave <project>`.
+2. Move each unsent issue with `kata move <issue> <private-project>`. It
+   [stays private](#issues-moved-while-disconnected), with your edits.
+3. Join again without `--push`, with a new enrollment token from the hub. A token
+   with only `pull` is enough; then also pass `--capabilities pull`.
 
 ### Adopting an existing project
 
@@ -2573,7 +2636,10 @@ acknowledged the comment when it pushes. While a project has retained local
 events, tasks cannot move into or out of it, though moves received from the hub
 still apply.
 
-A read-only rejoin keeps held offline edits local until push is enabled.
+A rejoin without `--push` keeps held offline tasks and edits local until push is
+enabled. Its output and `kata federation status` show how many wait. If the hub
+purges a task in the project before that, the project resets and
+[only some of that work stays](#what-a-reset-keeps).
 
 If you run `join` naming a *different* project while a local project still
 holds the hub project's UID, Kata refuses the join with
@@ -3040,7 +3106,8 @@ active:
 - `kata next --claim` and changes to native recurring jobs are refused, because
   they need the hub to have all of your earlier work. Claiming a named task
   works.
-- The hub can't [reset](#reset-recovery) the project on this spoke.
+- While push is on, the hub can't [reset](#reset-recovery) the project on this
+  spoke.
 
 A move to another shared project can arrive before the hub has the task's earlier
 changes. Then only that task waits in the new project, without a quarantine, and
@@ -3281,7 +3348,16 @@ earlier change that still waits stays pending. Check the whole list first. The
 quarantine for cron changes, for example, can include comments on the recurring
 tasks, and a skip gives those up too. Skipping does not delete local events, and
 it does not make skipped work appear on the hub. The last successful sync time
-does not change.
+does not change. If the hub later purges a task in the project, the project
+resets and [only some of the skipped work stays](#what-a-reset-keeps).
+
+A skipped task that stays local never reaches the hub, and neither do later
+changes to it. To share it, create it again as a new task. A move sends the
+task's own comments and links to the hub, so the spoke refuses to move a task
+with surviving skipped work, or either end of a skipped link, with
+`federated_move_unsupported`. Move that task on the hub instead; unrelated
+tasks in the project can still move unless the project holds rejoin local-only
+work.
 
 If you moved the task to another shared project, fix the cause and retry instead
 of skipping. When you skip a comment edit, the hub never gets it, so that task
@@ -3377,8 +3453,35 @@ replace yours, even in fields the hub did not touch. Comments on both sides are
 kept, and a comment on the hub does not count as such a change.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
-events or an active quarantine. Negotiated relays use the full
-[reset blocker checks](#reset-recovery).
+events or an active quarantine. A spoke with push off refuses it while an unsent
+[moved issue or adoption snapshot waits](#receive-again-while-unsent-work-blocks-a-reset).
+Negotiated relays use the full [reset blocker checks](#reset-recovery).
+
+### What a reset keeps
+
+A reset replaces a direct spoke's copy of the project with the hub's current
+version. It keeps some work that never reached the hub: events passed over with
+[`quarantine skip`](#other-validation-quarantines), and offline work held by a
+[read-only rejoin](#rejoining-after-a-leave) or after
+[stopping push](#stop-sending-edits-to-the-hub).
+
+| Skipped or held work | After the reset |
+| --- | --- |
+| New tasks created here that the hub never confirmed | Kept in full |
+| Comments, comment edits, and added labels and links on shared tasks | Kept |
+| Skipped: other changes to shared tasks, such as a new title, a close, or a removed label or link | Dropped |
+| Held: other changes to shared tasks | The newer of your change and the hub's version shows, on the hub too once push is enabled |
+| Any work on a task that the hub purged | Gone from the task list; if you later enable push after a read-only rejoin, held edits to a purged task quarantine for you to skip without blocking other held tasks |
+| Any work on a task that ever moved between projects | Can be lost |
+
+If one skipped edit adds and removes links, or adds several links and a later
+edit removes one of them, the reset drops that edit. If
+the hub received a new task but its reply got lost, and the hub then purges
+that task, your copy stays, and enabling push after a read-only rejoin creates
+the task on the hub again. Restoring a backup with `--new-instance` assigns a
+new instance ID, so held offline tasks from the old instance are lost at the
+next purge reset. Work skipped with an older version of Kata is lost.
+Run `kata export` before the reset if you need any work that it does not keep.
 
 ## Consistency limitations
 

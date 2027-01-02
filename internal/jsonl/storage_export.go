@@ -61,18 +61,23 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 	}
 
 	var selectedProjectUID string
+	var selectedIssues map[string]struct{}
 	if opts.ProjectID > 0 {
 		uid, err := selectedExportProjectUID(ctx, store, f)
 		if err != nil {
 			return err
 		}
 		selectedProjectUID = uid
+		selectedIssues, err = selectedExportIssueUIDs(ctx, store, f)
+		if err != nil {
+			return err
+		}
 	}
 	for record, err := range store.ExportMeta(ctx) {
 		if err != nil {
 			return err
 		}
-		if opts.ProjectID > 0 && (omitFederationLocalMeta(record.Key, selectedProjectUID) || strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix)) {
+		if opts.ProjectID > 0 && (omitFederationLocalMeta(record.Key, selectedProjectUID, selectedIssues) || strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
 		if opts.ProjectID > 0 && record.Key == "project_access_revision" {
@@ -209,14 +214,37 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 }
 
 // omitFederationLocalMeta reports whether a single-project export leaves out a
-// federation row. The marks that resolve the project's own events ahead of its
-// push cursor travel with the cursor. Without them, a restored project would
-// send a change that an operator skipped.
-func omitFederationLocalMeta(key, selectedProjectUID string) bool {
-	if selectedProjectUID != "" && strings.HasPrefix(key, db.FederationAcknowledgedEventPrefix+selectedProjectUID+".") {
-		return false
+// federation row. The selected project's own resolved-event marks, its held
+// push cursor, and skipped-comment guards for its exported issues travel with
+// the project so a restored copy keeps the same push, reset, and move guards.
+func omitFederationLocalMeta(key, selectedProjectUID string, selectedIssues map[string]struct{}) bool {
+	if selectedProjectUID != "" {
+		if strings.HasPrefix(key, db.FederationAcknowledgedEventPrefix+selectedProjectUID+".") {
+			return false
+		}
+		if key == db.FederationHeldCursorPrefix+selectedProjectUID {
+			return false
+		}
+	}
+	if issueUID, ok := strings.CutPrefix(key, db.FederationSkippedCommentPrefix); ok {
+		if _, selected := selectedIssues[issueUID]; selected {
+			return false
+		}
 	}
 	return db.IsFederationLocalMetaKey(key)
+}
+
+func selectedExportIssueUIDs(ctx context.Context, store db.Storage, filter db.ExportFilter) (map[string]struct{}, error) {
+	selected := map[string]struct{}{}
+	for issue, err := range store.ExportIssues(ctx, filter) {
+		if err != nil {
+			return nil, err
+		}
+		if issue.UID != "" {
+			selected[issue.UID] = struct{}{}
+		}
+	}
+	return selected, nil
 }
 
 // selectedExportProjectUID resolves the scoped project through ExportProjects so

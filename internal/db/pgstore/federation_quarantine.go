@@ -103,8 +103,9 @@ func (s *Store) ActiveFederationQuarantinesByProject(ctx context.Context, projec
 	return output, mapSQLError(rows.Err(), nil)
 }
 
-// SkipFederationQuarantine resolves exactly the events a push quarantine lists
-// and advances the cursor past the resolved prefix.
+// SkipFederationQuarantine resolves exactly the events a push quarantine lists,
+// marks the skipped work that a later hub reset keeps, and advances the cursor
+// past the resolved prefix.
 func (s *Store) SkipFederationQuarantine(
 	ctx context.Context,
 	input db.SkipFederationQuarantineParams,
@@ -136,7 +137,7 @@ func (s *Store) SkipFederationQuarantine(
 		if quarantine.Direction != db.FederationQuarantineDirectionPush {
 			return fmt.Errorf("skip federation quarantine: unsupported direction %q", quarantine.Direction)
 		}
-		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs); err != nil {
+		if err := db.SkipFederationEvents(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs, s.InstanceUID()); err != nil {
 			return mapSQLError(err, nil)
 		}
 		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, quarantine.ProjectID, s.InstanceUID()); err != nil {

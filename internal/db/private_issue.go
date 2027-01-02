@@ -37,9 +37,10 @@ const (
 )
 
 // federationPrivateMark acknowledges a local event that must not reach the hub
-// because it belongs to a private issue. Unlike "1" it does not claim that the
-// hub has the event, and unlike "local" it does not block later moves.
-const federationPrivateMark = "private"
+// because it belongs to a private issue. Unlike accepted ("1") it does not
+// claim that the hub has the event, and unlike local-only ("local") it does
+// not block later moves.
+const federationPrivateMark = string(FederationDispositionPrivate)
 
 // privateIssueJoin pairs each mark with its issue row.
 var privateIssueJoin = `meta m JOIN issues i ON i.uid=substr(m.key,` + strconv.Itoa(len(PrivateIssuePrefix)+1) + `)
@@ -135,21 +136,22 @@ func (e *PrivateIssuesError) Hint() string {
 func (e *PrivateIssuesError) Is(target error) bool { return target == ErrPrivateIssues }
 
 // federationUnacceptedLocalSQL identifies local events the hub does not have:
-// those it refused after a rejoin and those of private issues.
+// those refused after a rejoin, those skipped, and those of private issues.
 func federationUnacceptedLocalSQL(alias string) string {
-	return federationMarkedEventSQL(alias, `'local','`+federationPrivateMark+`'`)
+	return federationDispositionInSQL(alias, FederationDispositionLocalOnly, FederationDispositionPrivate, FederationDispositionSkipped, federationDispositionSkippedKept)
 }
 
 // FederationPrivateEventSQL identifies local events kept off the hub because
 // they belong to a private issue: its return, and links to issues elsewhere.
 func FederationPrivateEventSQL(alias string) string {
-	return federationMarkedEventSQL(alias, `'`+federationPrivateMark+`'`)
+	return federationDispositionInSQL(alias, FederationDispositionPrivate)
 }
 
 // FederationResolvedEventSQL identifies events the push resolved ahead of its
-// cursor: those the hub accepted out of order and those an operator skipped.
+// cursor: those accepted out of order, those kept local-only after a rejoin
+// refusal, and those an operator skipped.
 func FederationResolvedEventSQL(alias string) string {
-	return federationMarkedEventSQL(alias, `'1'`)
+	return federationDispositionInSQL(alias, FederationDispositionAccepted, FederationDispositionLocalOnly, FederationDispositionSkipped, federationDispositionSkippedKept)
 }
 
 // privateEventIssueSQL reports whether another, unshared project holds the
@@ -157,10 +159,6 @@ func FederationResolvedEventSQL(alias string) string {
 func privateEventIssueSQL(alias string) string {
 	return `EXISTS (SELECT 1 FROM issues i JOIN projects p ON p.id=i.project_id JOIN meta m ON m.key='` + PrivateIssuePrefix + `' || i.uid
  WHERE i.uid=` + alias + `.issue_uid AND i.project_id<>` + alias + `.project_id AND NOT ` + sharedHolderSQL("p") + `)`
-}
-
-func federationMarkedEventSQL(alias, values string) string {
-	return `EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid AND value IN (` + values + `))`
 }
 
 // PreparePrivateIssuesForShare runs before a project joins or becomes a hub.

@@ -359,9 +359,10 @@ func (d *Store) CountActiveFederationEnrollments(ctx context.Context, projectID 
 }
 
 // SkipFederationQuarantine marks a quarantine skipped and resolves exactly the
-// events it lists. Push quarantine skip never deletes local events; it only
-// records that the operator gave up sending them. The cursor then passes the
-// resolved prefix, so an earlier event that still waits is not passed over.
+// events it lists. Push quarantine skip never deletes local events; it records
+// that the operator gave up sending them and marks the ones a later hub reset
+// keeps. The cursor then passes the resolved prefix, so an earlier event that
+// still waits is not passed over.
 func (d *Store) SkipFederationQuarantine(ctx context.Context, p db.SkipFederationQuarantineParams) (db.FederationQuarantine, error) {
 	return retryWrite1(ctx, d, func() (db.FederationQuarantine, error) {
 		return d.skipFederationQuarantine(ctx, p)
@@ -397,8 +398,8 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 	}
 	switch q.Direction {
 	case db.FederationQuarantineDirectionPush:
-		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
-			return db.FederationQuarantine{}, fmt.Errorf("resolve skipped quarantine events: %w", err)
+		if err := db.SkipFederationEvents(ctx, tx, q.ProjectID, q.EventUIDs, d.instanceUID); err != nil {
+			return db.FederationQuarantine{}, fmt.Errorf("skip quarantine events: %w", err)
 		}
 		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, q.ProjectID, d.InstanceUID()); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)
@@ -514,29 +515,47 @@ func (d *Store) upsertFederationSyncTime(ctx context.Context, projectID int64, c
 // UpsertFederationBinding inserts or replaces one local federation binding.
 func (d *Store) UpsertFederationBinding(ctx context.Context, b db.FederationBinding) (db.FederationBinding, error) {
 	return retryWrite1(ctx, d, func() (db.FederationBinding, error) {
-		return d.upsertFederationBinding(ctx, b)
+		return d.upsertFederationBinding(ctx, b, nil)
 	})
 }
 
-func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBinding) (db.FederationBinding, error) {
+// RefreshFederationBinding updates hub access and keeps the stored progress.
+func (d *Store) RefreshFederationBinding(ctx context.Context, b db.FederationBinding, stopPush bool) (db.FederationBinding, error) {
+	return retryWrite1(ctx, d, func() (db.FederationBinding, error) {
+		return d.upsertFederationBinding(ctx, b, &stopPush)
+	})
+}
+
+// upsertFederationBinding keeps the stored progress and push setting when
+// stopPush is set.
+func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBinding, stopPush *bool) (db.FederationBinding, error) {
 	enabled := 0
 	if b.Enabled {
 		enabled = 1
 	}
-	pushEnabled := 0
-	if b.PushEnabled {
-		pushEnabled = 1
-	}
 	actor := strings.TrimSpace(b.Actor)
-	if b.Role == db.FederationRoleSpoke && b.PushEnabled && actor == "" {
-		return db.FederationBinding{}, fmt.Errorf("push-enabled federation spoke binding requires actor")
-	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return db.FederationBinding{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	previous, err := federationBindingTransitionState(ctx, tx, b.ProjectID)
+	if err != nil {
+		return db.FederationBinding{}, err
+	}
+	if stopPush != nil {
+		if err := db.KeepFederationProgress(previous, &b, *stopPush); err != nil {
+			return db.FederationBinding{}, err
+		}
+	}
+	pushEnabled := 0
+	if b.PushEnabled {
+		pushEnabled = 1
+	}
+	if b.Role == db.FederationRoleSpoke && b.PushEnabled && actor == "" {
+		return db.FederationBinding{}, fmt.Errorf("push-enabled federation spoke binding requires actor")
+	}
 	if b.Role == db.FederationRoleSpoke {
 		if err := publications.EnsureNoPending(ctx, tx, b.ProjectID, 0); err != nil {
 			return db.FederationBinding{}, err
@@ -549,10 +568,6 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 				return db.FederationBinding{}, err
 			}
 		}
-	}
-	previous, err := federationBindingTransitionState(ctx, tx, b.ProjectID)
-	if err != nil {
-		return db.FederationBinding{}, err
 	}
 	if err := feddb.CheckRelayBindingUpdate(previous, b); err != nil {
 		return db.FederationBinding{}, err
@@ -572,6 +587,9 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 		if err != nil {
 			return db.FederationBinding{}, err
 		}
+	}
+	if err := db.HoldFederationPushOnStop(ctx, tx, previous, b, d.InstanceUID()); err != nil {
+		return db.FederationBinding{}, err
 	}
 	allowInsecure := 0
 	if b.AllowInsecure {
@@ -907,6 +925,9 @@ func (d *Store) insertRemoteEvents(ctx context.Context, projectID int64, events 
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := db.AcknowledgeReturnedEvents(ctx, tx, d.InstanceUID(), events, inserted); err != nil {
+		return nil, fmt.Errorf("acknowledge returned events: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit remote event insert: %w", err)
@@ -1818,6 +1839,9 @@ func (d *Store) resetFederatedProject(ctx context.Context, projectID, replayHori
 	if err := reserveFederationResetTx(ctx, tx, projectID); err != nil {
 		return err
 	}
+	if err := db.CheckHeldFederationReset(ctx, tx, projectID, d.InstanceUID(), false); err != nil {
+		return err
+	}
 	if err := db.ClearFederatedMovedIssueHistory(ctx, tx, projectID, d.instanceUID, false); err != nil {
 		return err
 	}
@@ -1854,8 +1878,8 @@ func (d *Store) resetFederatedProject(ctx context.Context, projectID, replayHori
 }
 
 func (d *Store) restoreRetainedFederationProjection(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	kept, err := db.HasKeptFederationEvents(ctx, tx, projectID)
-	if err != nil || !kept {
+	restore, err := db.HasFederationEventsToRestore(ctx, tx, projectID, d.instanceUID)
+	if err != nil || !restore {
 		return err
 	}
 	return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)
