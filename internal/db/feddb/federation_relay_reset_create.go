@@ -188,7 +188,15 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded, pin.AuthorityUID)
+	var rollbackAuthorityUID string
+	if db.RelayRootRollbackInstall(ctx) {
+		rollbackAuthorityUID = pin.AuthorityUID
+	} else if _, active, err := p.Backend.Meta(ctx, db.RelayRootRollbackKey(project.UID)); err != nil {
+		return db.RelayResetCheckpoint{}, err
+	} else if active {
+		rollbackAuthorityUID = pin.AuthorityUID
+	}
+	deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded, rollbackAuthorityUID)
 	if err := RelayDownstreamOwesRootWork(grant, deliveries, nil); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}

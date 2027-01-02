@@ -19,16 +19,17 @@ type RelayDeliveryRow struct {
 	HasReceipt        bool
 }
 
-func filterUnsupersededDeliveries(deliveries []RelayDeliveryRow, epoch int64, superseded db.RelayResetSupersededDeliveries, authorityUID string) []RelayDeliveryRow {
+func filterUnsupersededDeliveries(deliveries []RelayDeliveryRow, epoch int64, superseded db.RelayResetSupersededDeliveries, rollbackAuthorityUID string) []RelayDeliveryRow {
 	out := make([]RelayDeliveryRow, 0, len(deliveries))
 	for _, d := range deliveries {
 		if superseded.Epoch == epoch && superseded.ThroughID > 0 && d.ID > 0 && d.ID <= superseded.ThroughID && (d.Stream == db.RelayStreamEvent || d.Stream == db.RelayStreamArtifact) {
 			continue
 		}
-		// Root-authored events came from the root authority itself and are
-		// superseded by any newer signed root checkpoint even when their
-		// receipt has not arrived yet or was displaced during rollback.
-		if authorityUID != "" && d.Stream == db.RelayStreamEvent && d.OriginInstanceUID == authorityUID {
+		// During root rollback reconciliation, root-authored events came from
+		// the root authority itself and are superseded by the replacement
+		// signed root checkpoint even when their receipt has not arrived yet or
+		// was displaced during rollback.
+		if rollbackAuthorityUID != "" && d.Stream == db.RelayStreamEvent && d.OriginInstanceUID == rollbackAuthorityUID {
 			continue
 		}
 		out = append(out, d)
@@ -77,9 +78,13 @@ func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int6
 	if err != nil {
 		return nil, err
 	}
-	pin, err := p.Backend.RootPin(ctx, projectUID, "")
-	if err != nil {
-		return nil, err
+	var rollbackAuthorityUID string
+	if db.RelayRootRollbackInstall(ctx) {
+		pin, err := p.Backend.RootPin(ctx, projectUID, "")
+		if err != nil {
+			return nil, err
+		}
+		rollbackAuthorityUID = pin.AuthorityUID
 	}
 	grants, err := p.Backend.RelayActiveDownstreamGrants(ctx, projectID)
 	if err != nil {
@@ -94,7 +99,7 @@ func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int6
 		if err != nil {
 			return nil, err
 		}
-		deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded, pin.AuthorityUID)
+		deliveries = filterUnsupersededDeliveries(deliveries, grant.RelayResetEpoch, superseded, rollbackAuthorityUID)
 		if err := RelayDownstreamOwesRootWork(grant, deliveries, rootAccepted); err != nil {
 			return nil, err
 		}
