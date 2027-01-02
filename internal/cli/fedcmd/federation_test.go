@@ -2202,6 +2202,7 @@ func TestFederationJoinAgainWithoutPushStopsSending(t *testing.T) {
 	_, stderr := join()
 	assert.Contains(t, stderr, "push was on for fedlab and is now OFF")
 	assert.Contains(t, stderr, "unsent changes: 1")
+	assert.Contains(t, stderr, "Join again with --push to turn it back on")
 	// The sync still holds the binding it read before push turned off.
 	syncOnce()
 	_, err = hub.DB.IssueByUID(ctx, private.UID, db.IncludeDeletedNo)

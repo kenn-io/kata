@@ -1881,17 +1881,21 @@ func printFederationRevoke(cmd *cobra.Command, bs []byte) error {
 // reads the daemon's answer, because an older daemon leaves push on.
 func warnFederationJoinPush(w io.Writer, body api.CreateFederationReplicaResponseBody, tokenCanPush bool) error {
 	name := textsafe.Line(body.Project.Name)
+	resume := "Join again with --push to turn it back on"
+	if !tokenCanPush {
+		resume = "To turn it back on, join with --push and an enrollment token that can push"
+	}
 	warning := ""
 	switch {
 	case body.Binding.PushEnabled:
 		warning = fmt.Sprintf("warning: push is still ON for %s and local edits go to the hub; upgrade and restart this daemon, then join again without --push\n", name)
 	case body.PushTurnedOff:
-		warning = fmt.Sprintf("warning: push was on for %s and is now OFF; the project only receives and refuses local edits. Join again with --push to turn it back on\n", name)
+		warning = fmt.Sprintf("warning: push was on for %s and is now OFF; the project only receives and refuses local edits. %s\n", name, resume)
 	case tokenCanPush:
 		warning = fmt.Sprintf("warning: push is off for %s; the project only receives and refuses local edits. Join again with --push to send edits to the hub\n", name)
 	}
 	if body.UnsentChangeCount > 0 {
-		warning += fmt.Sprintf("unsent changes: %d; they stay on this computer and go to the hub when you join with --push\n", body.UnsentChangeCount)
+		warning += fmt.Sprintf("unsent changes: %d; they stay on this computer until push is on again. Changes in quarantine then still wait; see `kata federation quarantine list`\n", body.UnsentChangeCount)
 	}
 	_, err := io.WriteString(w, warning)
 	return err

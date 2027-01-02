@@ -504,6 +504,11 @@ type Storage interface {
 	SkipFederationQuarantine(ctx context.Context, p SkipFederationQuarantineParams) (FederationQuarantine, error)
 	RetryFederationQuarantine(ctx context.Context, p RetryFederationQuarantineParams) (FederationQuarantine, error)
 	UpsertFederationBinding(ctx context.Context, b FederationBinding) (FederationBinding, error)
+	// RefreshFederationBinding updates the hub access of an attached spoke. The
+	// stored sync progress and push setting stay, because a sync or another join
+	// can change them after the caller read them; stopPush turns push off. It
+	// returns ErrNotFound when the binding is gone.
+	RefreshFederationBinding(ctx context.Context, b FederationBinding, stopPush bool) (FederationBinding, error)
 	IsFederationRetainedProject(ctx context.Context, uid string) (bool, error)
 	// LocallyMovedIssues lists issues that moved from the project to another
 	// local project outside federation. Syncing the project leaves them there.

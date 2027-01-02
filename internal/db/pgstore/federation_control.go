@@ -111,15 +111,35 @@ WHERE project_id=$2 AND role=$3 AND hub_project_id=$4 AND hub_project_uid=$5
 
 // UpsertFederationBinding creates or replaces one local binding.
 func (s *Store) UpsertFederationBinding(ctx context.Context, input db.FederationBinding) (db.FederationBinding, error) {
+	return s.upsertFederationBinding(ctx, input, nil)
+}
+
+// RefreshFederationBinding updates hub access and keeps the stored progress.
+func (s *Store) RefreshFederationBinding(ctx context.Context, input db.FederationBinding, stopPush bool) (db.FederationBinding, error) {
+	return s.upsertFederationBinding(ctx, input, &stopPush)
+}
+
+// upsertFederationBinding keeps the stored progress and push setting when
+// stopPush is set.
+func (s *Store) upsertFederationBinding(ctx context.Context, input db.FederationBinding, stopPush *bool) (db.FederationBinding, error) {
 	actor := strings.TrimSpace(input.Actor)
-	if input.Role == db.FederationRoleSpoke && input.PushEnabled && actor == "" {
-		return db.FederationBinding{}, fmt.Errorf("push-enabled federation spoke binding requires actor")
-	}
 	var output db.FederationBinding
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		output = db.FederationBinding{}
 		if _, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=$1 FOR UPDATE`, input.ProjectID)); err != nil {
 			return err
+		}
+		previous, err := federationBindingTransitionState(ctx, tx, input.ProjectID)
+		if err != nil {
+			return err
+		}
+		if stopPush != nil {
+			if err := db.KeepFederationProgress(previous, &input, *stopPush); err != nil {
+				return err
+			}
+		}
+		if input.Role == db.FederationRoleSpoke && input.PushEnabled && actor == "" {
+			return fmt.Errorf("push-enabled federation spoke binding requires actor")
 		}
 		if input.Role == db.FederationRoleSpoke {
 			if err := publications.EnsureNoPending(ctx, tx, input.ProjectID, 0); err != nil {
@@ -145,10 +165,6 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 					return mapSQLError(err, nil)
 				}
 			}
-		}
-		previous, err := federationBindingTransitionState(ctx, tx, input.ProjectID)
-		if err != nil {
-			return err
 		}
 		if err := feddb.CheckRelayBindingUpdate(previous, input); err != nil {
 			return err

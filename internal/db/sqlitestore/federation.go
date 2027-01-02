@@ -514,29 +514,47 @@ func (d *Store) upsertFederationSyncTime(ctx context.Context, projectID int64, c
 // UpsertFederationBinding inserts or replaces one local federation binding.
 func (d *Store) UpsertFederationBinding(ctx context.Context, b db.FederationBinding) (db.FederationBinding, error) {
 	return retryWrite1(ctx, d, func() (db.FederationBinding, error) {
-		return d.upsertFederationBinding(ctx, b)
+		return d.upsertFederationBinding(ctx, b, nil)
 	})
 }
 
-func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBinding) (db.FederationBinding, error) {
+// RefreshFederationBinding updates hub access and keeps the stored progress.
+func (d *Store) RefreshFederationBinding(ctx context.Context, b db.FederationBinding, stopPush bool) (db.FederationBinding, error) {
+	return retryWrite1(ctx, d, func() (db.FederationBinding, error) {
+		return d.upsertFederationBinding(ctx, b, &stopPush)
+	})
+}
+
+// upsertFederationBinding keeps the stored progress and push setting when
+// stopPush is set.
+func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBinding, stopPush *bool) (db.FederationBinding, error) {
 	enabled := 0
 	if b.Enabled {
 		enabled = 1
 	}
-	pushEnabled := 0
-	if b.PushEnabled {
-		pushEnabled = 1
-	}
 	actor := strings.TrimSpace(b.Actor)
-	if b.Role == db.FederationRoleSpoke && b.PushEnabled && actor == "" {
-		return db.FederationBinding{}, fmt.Errorf("push-enabled federation spoke binding requires actor")
-	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return db.FederationBinding{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	previous, err := federationBindingTransitionState(ctx, tx, b.ProjectID)
+	if err != nil {
+		return db.FederationBinding{}, err
+	}
+	if stopPush != nil {
+		if err := db.KeepFederationProgress(previous, &b, *stopPush); err != nil {
+			return db.FederationBinding{}, err
+		}
+	}
+	pushEnabled := 0
+	if b.PushEnabled {
+		pushEnabled = 1
+	}
+	if b.Role == db.FederationRoleSpoke && b.PushEnabled && actor == "" {
+		return db.FederationBinding{}, fmt.Errorf("push-enabled federation spoke binding requires actor")
+	}
 	if b.Role == db.FederationRoleSpoke {
 		if err := publications.EnsureNoPending(ctx, tx, b.ProjectID, 0); err != nil {
 			return db.FederationBinding{}, err
@@ -549,10 +567,6 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 				return db.FederationBinding{}, err
 			}
 		}
-	}
-	previous, err := federationBindingTransitionState(ctx, tx, b.ProjectID)
-	if err != nil {
-		return db.FederationBinding{}, err
 	}
 	if err := feddb.CheckRelayBindingUpdate(previous, b); err != nil {
 		return db.FederationBinding{}, err

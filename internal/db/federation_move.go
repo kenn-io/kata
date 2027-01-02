@@ -242,6 +242,19 @@ func PreserveFederationLeaveFenceOnStop(previous *FederationBinding, next Federa
 	return previous != nil && previous.IsDirectSpoke() && next.IsDirectSpoke() && !next.Enabled && !next.PushEnabled && previous.HubURL == next.HubURL && previous.HubProjectID == next.HubProjectID && previous.HubProjectUID == next.HubProjectUID && previous.Actor == next.Actor && previous.AllowInsecure == next.AllowInsecure
 }
 
+// KeepFederationProgress gives next the sync progress and push setting that the
+// store holds now.
+func KeepFederationProgress(previous, next *FederationBinding, stopPush bool) error {
+	if previous == nil {
+		return ErrNotFound
+	}
+	next.ReplayHorizonEventID = previous.ReplayHorizonEventID
+	next.PullCursorEventID = previous.PullCursorEventID
+	next.PushCursorEventID = previous.PushCursorEventID
+	next.PushEnabled = previous.PushEnabled && !stopPush
+	return nil
+}
+
 // HoldFederationPushOnStop keeps unsent edits for the next push when a joined
 // direct spoke stops pushing. It leaves the project as a leave followed by a
 // rejoin without push does, and refuses for the same owed moves as a leave.
