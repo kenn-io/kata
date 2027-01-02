@@ -848,3 +848,26 @@ func TestMoveIssue_ArchivedDescendantConflict(t *testing.T) {
 		assert.Equal(t, db.IssueMoveDescendant{UID: child.UID, ShortID: child.ShortID, ProjectUID: archived.UID, ProjectName: archived.Name}, envelope.Error.Data.Descendant)
 	}
 }
+
+func TestMoveIssue_IntoLeftFederatedProject_409(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
+	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: tgt.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 1, HubProjectUID: tgt.UID, Actor: "tester", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	_, err = env.DB.LeaveFederationReplica(t.Context(), tgt.ID)
+	require.NoError(t, err)
+
+	for _, dry := range []bool{true, false} {
+		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, tgt.UID, dry)
+		resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, fmt.Sprintf(`"rev-%d"`, iss.Revision))
+		raw := daemontest.ReadClose(t, resp)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "federated_move_unsupported")
+		var envelope api.ErrorEnvelope
+		require.NoError(t, json.Unmarshal(raw, &envelope))
+		assert.Equal(t, db.ErrFederatedMoveIntoLeftProject.Error(), envelope.Error.Message)
+		assert.Contains(t, envelope.Error.Hint, "reconnect the project first")
+	}
+}

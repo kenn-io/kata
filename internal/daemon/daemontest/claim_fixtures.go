@@ -156,7 +156,7 @@ func MoveLocalIssueForLeaseTests(t *testing.T, env *testenv.Env) (db.Project, db
 	source, target, issue := SeedMovePair(t, env)
 	_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
-	for _, project := range []db.Project{source, target} {
+	for _, project := range []db.Project{target, source} {
 		_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "worker")
 		require.NoError(t, err)
 	}

@@ -100,6 +100,8 @@ func checkEffectiveCloseMessages(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		require.True(t, changed)
 	}
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: moved.ID, FromProjectID: other.ID, ToProjectID: project.ID, IfMatchRev: moved.Revision + 1, Actor: "worker"})
+	require.NoError(t, err)
 	// So does a restatement of the issue that a hub accepted from a repeated import.
 	origin := MustUID(t)
 	for i, status := range []string{"open", "closed"} {
@@ -110,8 +112,6 @@ func checkEffectiveCloseMessages(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		require.True(t, inserted)
 	}
-	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: moved.ID, FromProjectID: other.ID, ToProjectID: project.ID, IfMatchRev: moved.Revision + 1, Actor: "worker"})
-	require.NoError(t, err)
 
 	messages, err := store.EffectiveCloseMessages(ctx, project.ID,
 		[]string{closed.UID, reclosed.UID, reopened.UID, open.UID, synced.UID, restated.UID, elsewhere.UID, moved.UID})

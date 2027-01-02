@@ -519,7 +519,7 @@ func CheckFederatedIssueMove(ctx context.Context, q MoveQuery, from, to int64) e
 	a, ae := read(from)
 	b, be := read(to)
 	if errors.Is(ae, sql.ErrNoRows) && errors.Is(be, sql.ErrNoRows) {
-		return nil
+		return CheckLeftProjectMove(ctx, q, to)
 	}
 	for _, err := range []error{ae, be} {
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {

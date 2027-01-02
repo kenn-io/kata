@@ -15,21 +15,28 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// An issue can move while local and then join federation in its new project.
-// A timed assignment through the historical route must reach that new hub.
+// An issue moved into a federated project keeps its historical route on a
+// spoke. A timed assignment through that route must reach the target's hub.
 func TestClaim_TimedAssignmentHistoricalRouteUsesCurrentFederation(t *testing.T) {
 	hub := testenv.New(t)
+	hubSource, err := hub.DB.CreateProject(t.Context(), "original-project")
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(t.Context(), hubSource.ID, "tester")
+	require.NoError(t, err)
 	hubProject, hubIssue := daemontest.CreateClaimHubIssue(t, hub)
+
 	spoke := testenv.New(t)
-	source, err := spoke.DB.CreateProject(t.Context(), "original-project")
+	source, err := spoke.DB.CreateProjectWithUID(t.Context(), hubSource.Name, hubSource.UID)
 	require.NoError(t, err)
 	target, err := spoke.DB.CreateProjectWithUID(t.Context(), hubProject.Name, hubProject.UID)
+	require.NoError(t, err)
+	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: source.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: hubSource.ID, HubProjectUID: hubSource.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: target.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
 	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, UID: hubIssue.UID, Title: "Moved task", Author: "tester"})
 	require.NoError(t, err)
 	_, err = spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "tester"})
-	require.NoError(t, err)
-	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: target.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
 	// Joining the target pulls its canonical creation baseline before later
 	// assignment events can rebuild the replica's read model.

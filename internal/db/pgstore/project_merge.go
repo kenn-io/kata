@@ -81,7 +81,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
 			return err
 		}
-		if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID); err != nil {
+		if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID, true); err != nil {
 			return mapSQLError(err, nil)
 		}
 		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
@@ -323,6 +323,9 @@ func rejectProjectMergeBindingsTx(ctx context.Context, tx *sql.Tx, sourceID, tar
 	}
 	if count > 0 {
 		return db.ErrProjectMergeFederationBinding
+	}
+	if err := db.CheckLeftProjectMerge(ctx, tx, targetID); err != nil {
+		return mapSQLError(err, nil)
 	}
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM issue_sync_bindings WHERE project_id IN ($1,$2)`, sourceID, targetID).Scan(&count); err != nil {
