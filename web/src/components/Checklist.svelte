@@ -27,7 +27,7 @@
   let checklistPending = $state(false)
   let checklistDraft = $state('')
   let addingItem = $state(false)
-  let renamingKey = $state<string | null>(null)
+  let renaming = $state<{ key: string; text: string } | null>(null)
   let checklistInput: HTMLInputElement | null = $state(null)
   let trackedUID = $state<string | null>(null)
   let lastDraftResetGeneration = $state<number | null>(null)
@@ -59,6 +59,18 @@
       return [{ key, index, item }]
     })
   })
+  // A refresh can remove the item being renamed and give its key to another one
+  // with the same ID. The rename ends then, so it can't change that one.
+  const renamingKey = $derived(
+    renaming &&
+      (checklistPending ||
+        rows.some(({ key, item }) => key === renaming?.key && item.text === renaming.text))
+      ? renaming.key
+      : null,
+  )
+  $effect(() => {
+    if (renaming && renamingKey === null) renaming = null
+  })
   const doneItems = $derived(rows.filter(({ item }) => item.done))
   const openItems = $derived(rows.filter(({ item }) => !item.done))
 
@@ -71,7 +83,7 @@
     if (uid === trackedUID) return
     trackedUID = uid
     checklistDraft = ''
-    renamingKey = null
+    renaming = null
     checklistPending = false
     pendingDraftResetUID = null
     pendingDraftResetGeneration = null
@@ -117,7 +129,7 @@
 
   function resetChecklistDraft(): void {
     checklistDraft = ''
-    renamingKey = null
+    renaming = null
     pendingDraftResetUID = null
     pendingDraftResetGeneration = null
     queueMicrotask(() => checklistInput?.focus())
@@ -149,7 +161,7 @@
 
   // The issue view reports a failure, so the field gets no message.
   async function renameChecklistItem(key: string, text: string): Promise<false | void> {
-    if (!text) return false
+    if (!text || renamingKey !== key) return false
     const uid = issue.issue.uid
     const changed = await guarded(() =>
       onPatchMetadata(uid, {
@@ -198,7 +210,7 @@
         ariaLabel="Rename checklist item"
         {disabled}
         onsave={(text) => renameChecklistItem(key, text)}
-        onclose={() => (renamingKey = null)}
+        onclose={() => (renaming = null)}
         returnFocus={() => renameButton(key)}
       />
     {:else}
@@ -215,7 +227,7 @@
         ariaLabel={`Rename ${item.text}`}
         disabled={disabled || checklistPending}
         onclick={() => {
-          renamingKey = key
+          renaming = { key, text: item.text }
         }}><PencilIcon size={13} aria-hidden="true" /></IconButton
       >
     {/if}

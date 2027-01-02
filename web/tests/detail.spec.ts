@@ -153,6 +153,38 @@ test('comments, links, checklist, and history update without API fan-out', async
   await expect(page.getByRole('heading', { name: 'History' })).toBeVisible()
 })
 
+test('a rename ends when another tab removes its item', async ({ page, context, kata }) => {
+  const credentials = await kata.launch(page)
+  const id = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Repeated checklist IDs',
+    metadata: {
+      checklist: [
+        { id, text: 'First item', done: false },
+        { id, text: 'Second item', done: false },
+      ],
+    },
+  })
+  const url = `${kata.origin}/kata?issue=${issue.uid}`
+  await page.goto(url)
+  const other = await context.newPage()
+  await other.goto(url)
+
+  await page.getByRole('button', { name: 'Rename First item' }).click()
+  const field = page.getByRole('textbox', { name: 'Rename checklist item' })
+  await field.fill('Draft text')
+  await other.getByRole('button', { name: 'Remove First item' }).click()
+  await expect(other.getByRole('checkbox', { name: 'First item' })).toHaveCount(0)
+
+  await expect(field).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  for (const tab of [page, other]) {
+    await tab.reload()
+    await expect(tab.getByRole('checkbox', { name: 'Second item' })).toBeVisible()
+    await expect(tab.getByText('Draft text')).toHaveCount(0)
+  }
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 

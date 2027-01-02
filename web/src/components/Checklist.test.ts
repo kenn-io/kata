@@ -75,6 +75,28 @@ describe('Checklist', () => {
     expect(screen.queryByRole('textbox', { name: 'New checklist item' })).toBeNull()
   })
 
+  it('ends a rename when a refresh replaces the item it started on', async () => {
+    const onPatchMetadata = vi.fn(async () => true)
+    const first = { id: 'same', text: 'First', done: false }
+    const second = { id: 'same', text: 'Second', done: false }
+    const { rerender } = render(Checklist, {
+      props: { issue: makeIssue([first, second]), onPatchMetadata },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Rename First' }))
+    const field = screen.getByRole('textbox', { name: 'Rename checklist item' })
+    await fireEvent.input(field, { target: { value: 'Draft' } })
+
+    // A change to the other item leaves the rename open.
+    await rerender({ issue: makeIssue([first, { ...second, done: true }]), onPatchMetadata })
+    expect(field.isConnected).toBe(true)
+
+    await rerender({ issue: makeIssue([second]), onPatchMetadata })
+    await fireEvent.keyDown(field, { key: 'Enter' })
+    expect(screen.queryByRole('textbox', { name: 'Rename checklist item' })).toBeNull()
+    expect(screen.getByRole('checkbox', { name: 'Second' })).toBeTruthy()
+    expect(onPatchMetadata).not.toHaveBeenCalled()
+  })
+
   it('removes the chosen row when a repeated ID looks like another row', async () => {
     const onPatchMetadata = vi.fn(async () => true)
     const items = [
