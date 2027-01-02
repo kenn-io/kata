@@ -38,6 +38,7 @@ func checkIssueMoveMappingCollisionWithinTree(t *testing.T, store db.Storage) er
 	_, err = store.MoveIssueProject(ctx, move)
 	var collision *db.ProjectMergeImportMappingCollisionError
 	require.ErrorAs(t, err, &collision)
+	require.NotNil(t, collision)
 	require.Equal(t, []db.ProjectMergeImportMappingCollision{{Source: "connector", ExternalID: "same-task", ObjectType: "issue"}}, collision.Mappings)
 
 	// Moving the parent alone brings only one of the two mappings.
