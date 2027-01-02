@@ -1,4 +1,4 @@
-package federation_test
+package storetest
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -33,8 +34,8 @@ func TestStuckBridgeOfflineMoveRefusesDrainsUnrelatedAndDisconnectsCleanly(t *te
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
-			root := newRelayMatrixNode(t, backend, "root-member")
-			relay := newRelayMatrixNode(t, backend, "relay-member")
+			root := federationtest.NewRelayMatrixNode(t, backend, "root-member")
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			project, err := root.Store.CreateProject(ctx, "bridge-offline-move")
 			require.NoError(t, err)
 			root.Project = project
@@ -48,14 +49,14 @@ func TestStuckBridgeOfflineMoveRefusesDrainsUnrelatedAndDisconnectsCleanly(t *te
 				ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(),
 				KeyID: db.RootPublicKeyID(public), PublicKey: public,
 			}))
-			enrollRelayMatrixReplica(t, root, relay, "bridge-alias", false)
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "bridge-alias", false)
 			// Create a root issue and sync before disconnecting so root can
 			// purge it later without pending-push refusal.
 			purged, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{
 				ProjectID: project.ID, Title: "Root purge", Author: "root-member",
 			})
 			require.NoError(t, err)
-			syncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, relay)
 
 			// Capture the relay binding and relay_config so we can simulate an
 			// upgraded bridge that reconnected while carrying an offline-moved task.
@@ -194,7 +195,7 @@ func TestStuckBridgeOfflineMoveRefusesDrainsUnrelatedAndDisconnectsCleanly(t *te
 				ResetEpoch: grant.Relay.ResetEpoch,
 			})
 			require.NoError(t, err)
-			syncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, relay)
 
 			_, err = root.Store.IssueByUID(ctx, privTask.UID, db.IncludeDeletedYes)
 			require.ErrorIs(t, err, db.ErrNotFound)

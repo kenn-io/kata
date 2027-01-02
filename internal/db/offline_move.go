@@ -502,9 +502,45 @@ func CheckOfflineMovesTx(ctx context.Context, tx *sql.Tx, projectID int64, write
 		if err != nil {
 			return err
 		}
+		var hadFederationHistory bool
+		if connected {
+			hadFederationHistory = true
+		} else if len(candidates) > 0 {
+			hadFederationHistory, err = projectHadFederationHistory(ctx, tx, projectID, projectUID, origin)
+			if err != nil {
+				return err
+			}
+		}
 		for _, cand := range candidates {
 			if seen[cand.issueUID] {
 				continue
+			}
+			// A brand-new local project with no prior federation history can
+			// carry ordinary local moves from another never-federated project
+			// into its first federation join. Keep refusing when the source
+			// project is missing, had federation history, or the issue already
+			// had earlier events here.
+			if !hadFederationHistory && cand.fromUID != "" {
+				var sourceID int64
+				err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE uid=$1 AND deleted_at IS NULL`, cand.fromUID).Scan(&sourceID)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					sourceFed, err := projectHadFederationHistory(ctx, tx, sourceID, cand.fromUID, origin)
+					if err != nil {
+						return err
+					}
+					var earlierHere bool
+					if !sourceFed {
+						if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=$1 AND issue_uid=$2 AND id<$3)`, projectID, cand.issueUID, cand.id).Scan(&earlierHere); err != nil {
+							return err
+						}
+					}
+					if !sourceFed && !earlierHere {
+						continue
+					}
+				}
 			}
 			proven, depClock, err := isProvenLegacyReturn(ctx, tx, projectID, projectUID, cand)
 			if err != nil {
@@ -554,6 +590,17 @@ func offlineMoveScanCursor(ctx context.Context, tx *sql.Tx, projectID int64, pro
 		return cursor, err
 	}
 	return heldCursorForProject(ctx, tx, projectUID)
+}
+
+func projectHadFederationHistory(ctx context.Context, tx *sql.Tx, projectID int64, projectUID, origin string) (bool, error) {
+	var had bool
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
+ OR EXISTS(SELECT 1 FROM meta WHERE key=$2)
+ OR EXISTS(SELECT 1 FROM events e WHERE e.project_id=$1
+   AND (e.type IN (`+FederationSnapshotEventTypesSQL()+`) OR NOT `+localOrFormerOriginSQL("e", "$3")+`))`,
+		projectID, FederationHeldCursorPrefix+projectUID, origin).Scan(&had)
+	return had, err
 }
 
 func purgeOfflineMoveRelayOutboxTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, issueUIDs []string) error {
