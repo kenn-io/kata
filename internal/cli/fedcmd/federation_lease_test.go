@@ -220,7 +220,8 @@ func TestClaimForceRelease_EnrollmentBearerCannotForceRelease(t *testing.T) {
 	require.Error(t, err)
 	var cliErr *cli.Error
 	require.True(t, errors.As(err, &cliErr))
-	assert.Equal(t, cli.ExitInternal, cliErr.ExitCode)
+	assert.Equal(t, cli.KindAuth, cliErr.Kind)
+	assert.Equal(t, cli.ExitAuth, cliErr.ExitCode)
 	assert.Contains(t, strings.ToLower(cliErr.Error()), "token")
 }
 

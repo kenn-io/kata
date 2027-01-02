@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-26
+last_edited: 2027-01-02
 ---
 
 # Agent output format
@@ -99,8 +99,8 @@ Hint: run "kata init --project <name>" in the workspace root, or pass --project 
   Human-mode look-alike refusals include the same refs after the message,
   for example `kata: 1 existing issue matches this title (example-project#abc4 (open))`.
 - `<kind>` uses the CLI error taxonomy: `usage`, `validation`, `not_found`,
-  `conflict`, `confirm`, `daemon_unavailable`, `checks_failed`, `internal`,
-  `timeout`, or `canceled`.
+  `conflict`, `confirm`, `daemon_unavailable`, `auth`, `checks_failed`,
+  `internal`, `timeout`, or `canceled`.
   A `checks_failed` kind means `kata doctor` finished and found failed checks;
   read its findings for the setup problems and suggested fixes.
 - When present, an optional second line, `Hint: <next step>`, suggests a

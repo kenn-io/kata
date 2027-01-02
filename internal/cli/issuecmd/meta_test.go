@@ -190,7 +190,7 @@ func TestMetaRejectsBadArgumentsBeforeAnyRequest(t *testing.T) {
 		{"null unset guard", []string{"unset", "--json-value", "--if-value", "null", "abc4", "deck.rank"}, "skip the removal if the key was absent, otherwise pass the non-null value you observed"},
 		{"null among several", []string{"set", "--json-value", "abc4", "--meta", "work.state=null"}, `--meta "work.state": null is not allowed with --json-value; use --unset to clear a key`},
 		{"broken JSON among several", []string{"set", "--json-value", "abc4", "--meta", "someday=true", "--meta", "work.note=ready"}, `--meta "work.note": invalid JSON`},
-		{"invalid text among several", []string{"set", "abc4", "--meta", "work.note=ok", "--meta", "work.branch=\xff"}, `--meta "work.branch": `},
+		{"invalid text among several", []string{"set", "abc4", "--meta", "work.note=ok", "--meta", "work.branch=\xff"}, "--meta is not valid UTF-8; convert it to UTF-8 and try again"},
 		{"JSON without a value", []string{"set", "--json-value", "abc4", "--unset", "work.note"}, "--json-value requires --meta"},
 		{"key set twice", []string{"set", "abc4", "--meta", "deck.rank=1", "--meta", "deck.rank=2"}, `metadata key "deck.rank" is given more than once`},
 		{"key cleared twice", []string{"set", "abc4", "--unset", "deck.rank", "--unset", "deck.rank"}, `metadata key "deck.rank" is given more than once`},

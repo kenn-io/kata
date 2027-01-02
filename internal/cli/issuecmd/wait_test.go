@@ -40,6 +40,16 @@ func TestWaitClassifyFetchErr(t *testing.T) {
 			wantPermanent: true,
 		},
 		{
+			name:          "unauthorized-401-is-permanent",
+			err:           cli.APIErrFromBody(http.StatusUnauthorized, []byte(`{"error":{"code":"auth_required","message":"authentication required"}}`)),
+			wantPermanent: true,
+		},
+		{
+			name:          "forbidden-403-is-permanent",
+			err:           cli.APIErrFromBody(http.StatusForbidden, []byte(`{"error":{"code":"token_invalid","message":"token invalid"}}`)),
+			wantPermanent: true,
+		},
+		{
 			name:          "server-5xx-is-transient",
 			err:           cli.APIErrFromBody(http.StatusInternalServerError, []byte(`{"error":{"code":"internal","message":"boom"}}`)),
 			wantPermanent: false,

@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -124,6 +125,69 @@ func TestNextFull(t *testing.T) {
 			assert.Equal(t, fakeProjectName, resolve["name"])
 		}
 	})
+}
+
+func TestNextFull_UsesEffectiveOwnerForExpiredClaim(t *testing.T) {
+	t.Setenv("KATA_TEAMMATE", "")
+	expiredAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	// ready evaluates effective ownership and omits the expired owner/expiry,
+	// while show still returns the stored owner/expiry until cleanup runs.
+	readyRow := fakeIssue("exp1", "expired claim task", func(i *api.IssueOut) {
+		i.Body = "Task body."
+	})
+	storedRow := fakeIssue("exp1", "expired claim task", func(i *api.IssueOut) {
+		i.Owner = new("previous-worker")
+		i.AssignmentExpiresOn = new(expiredAt)
+		i.Body = "Task body."
+	})
+
+	d := newBoundFakeDaemon(t)
+	respondReady(d, readyRow)
+	respondShow(d, fakeShow(storedRow))
+
+	human := d.Output("next", "--unowned", "--full")
+	assert.Contains(t, human, "example-project#exp1  expired claim task  [open]  by tester\n")
+	assert.NotContains(t, human, "owner:")
+	assert.NotContains(t, human, "previous-worker")
+
+	agent := d.Output("next", "--unowned", "--full", "--agent")
+	assert.Contains(t, agent, "OK next example-project#exp1\n")
+	assert.NotContains(t, agent, "Owner:")
+	assert.NotContains(t, agent, "Assignment-Expires-On:")
+	assert.NotContains(t, agent, "previous-worker")
+
+	var got struct {
+		Issue map[string]any `json:"issue"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(d.Output("next", "--unowned", "--full", "--json")), &got))
+	assert.NotContains(t, got.Issue, "owner")
+	assert.NotContains(t, got.Issue, "assignment_expires_on")
+}
+
+func TestNextFull_AllFromOtherWorkspaceKeepsQualifiedRef(t *testing.T) {
+	t.Setenv("KATA_TEAMMATE", "")
+	d := newFakeDaemon(t)
+	require.NoError(t, config.WriteProjectConfig(d.Dir, "demo"))
+	selected := fakeIssue("abcd", "Finish billing export", func(i *api.IssueOut) {
+		i.ProjectID = 99
+		i.Priority = new(int64(1))
+		i.Body = "Export details."
+	})
+	var global api.ReadyGlobalResponse
+	global.Body.Issues = []api.ReadyGlobalIssueOut{{IssueOut: selected, ProjectName: "sample"}}
+	d.Respond("GET /api/v1/ready", global)
+	d.Respond("POST /api/v1/projects/resolve", api.ResolveProjectResponse{Body: api.ProjectResolveBody{
+		Project: fakeProject(99, "01HZNQ7VFPK1XGD8R5MABCD499", "sample"),
+	}})
+	d.Respond("GET /api/v1/projects/99/issues/abcd", fakeShow(selected))
+
+	agent := d.Output("next", "--all", "--full", "--agent")
+	assert.True(t, strings.HasPrefix(agent, "OK next sample#abcd\n"), agent)
+	assert.Contains(t, agent, "Issue: sample#abcd \"Finish billing export\"\n")
+
+	human := d.Output("next", "--all", "--full")
+	assert.Contains(t, human, "sample#abcd  Finish billing export  [open]  by tester\n")
 }
 
 // next asks the daemon for one issue in priority order.

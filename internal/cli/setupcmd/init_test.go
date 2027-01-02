@@ -823,6 +823,71 @@ func TestInit_HeaderWriteFailureWarns(t *testing.T) {
 	}
 }
 
+func TestInit_WithAgents_NonUTF8GuidanceFileWarnsAndLeavesUntouched(t *testing.T) {
+	utf16BOM := []byte{0xff, 0xfe, '#', 0x00, ' ', 0x00, 'A', 0x00, '\n', 0x00}
+	utf16NoBOM := []byte{'#', 0x00, ' ', 0x00, 'A', 0x00, '\n', 0x00}
+	latin1 := []byte("caf\xe9\n")
+
+	for _, tc := range []struct {
+		name    string
+		badFile string
+		sibling string
+		content []byte
+	}{
+		{name: "AGENTS.md UTF-16 BOM", badFile: "AGENTS.md", sibling: "CLAUDE.md", content: utf16BOM},
+		{name: "AGENTS.md UTF-16 without BOM", badFile: "AGENTS.md", sibling: "CLAUDE.md", content: utf16NoBOM},
+		{name: "CLAUDE.md Latin-1", badFile: "CLAUDE.md", sibling: "AGENTS.md", content: latin1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
+				t.Run(string(mode), func(t *testing.T) {
+					clitest.ResetFlags(t)
+					cli.Flags.Mode = mode
+					env := testenv.New(t)
+					dir := t.TempDir()
+					badPath := filepath.Join(dir, tc.badFile)
+					siblingPath := filepath.Join(dir, tc.sibling)
+					require.NoError(t, os.WriteFile(badPath, tc.content, 0o644))                //nolint:gosec // test fixture under TempDir
+					require.NoError(t, os.WriteFile(siblingPath, []byte("# Sibling\n"), 0o644)) //nolint:gosec // test fixture under TempDir
+
+					var out string
+					var err error
+					stderr := captureProcessStderr(t, func() {
+						out, err = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{
+							Project:    "spoke-project",
+							WithAgents: true,
+						})
+					})
+					require.NoError(t, err)
+
+					gotBad, readErr := os.ReadFile(badPath) //nolint:gosec // test fixture under TempDir
+					require.NoError(t, readErr)
+					assert.Equal(t, tc.content, gotBad, "non-UTF-8 file must remain untouched")
+
+					gotSibling, readErr := os.ReadFile(siblingPath) //nolint:gosec // test fixture under TempDir
+					require.NoError(t, readErr)
+					assert.Contains(t, string(gotSibling), "<!-- BEGIN KATA", "valid UTF-8 sibling must still be updated")
+
+					warning := stderr
+					switch mode {
+					case cli.OutputJSON:
+						var body struct {
+							Warning string `json:"agent_guidance_warning"`
+						}
+						require.NoError(t, json.Unmarshal([]byte(out), &body))
+						warning = body.Warning
+					case cli.OutputAgent:
+						assert.Contains(t, out, "agent_guidance_warning=")
+						warning = out
+					}
+					assert.Contains(t, warning, tc.badFile)
+					assert.Contains(t, warning, "not valid UTF-8; convert it to UTF-8 and try again")
+				})
+			}
+		})
+	}
+}
+
 func TestInit_AgentOutputQuotesProjectName(t *testing.T) {
 	clitest.ResetFlags(t)
 	cli.Flags.Mode = cli.OutputAgent

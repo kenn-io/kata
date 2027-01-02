@@ -201,7 +201,12 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found, all, full b
 		issueRef = selected.ProjectName + "#" + selected.ShortID
 	}
 	if full {
-		return runShow(cmd, issueRef, "next", showRunOptions{})
+		return runShow(cmd, issueRef, "next", showRunOptions{
+			EffectiveOwner: &effectiveOwnerOverride{
+				Owner:               selected.Owner,
+				AssignmentExpiresOn: selected.AssignmentExpiresOn,
+			},
+		})
 	}
 	switch mode {
 	case cli.OutputJSON:

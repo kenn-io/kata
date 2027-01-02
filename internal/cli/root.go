@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
-
-	"os"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
@@ -85,7 +86,7 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 			}
 			return cmd.Help()
 		},
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			ctx := selection.WithTranscriptPolicy(cmd.Context(), nil)
 			path := cmd.CommandPath()
 			if path != "kata tui" && path != "kata daemon" && !strings.HasPrefix(path, "kata daemon ") && path != "kata mcp" && !strings.HasPrefix(path, "kata mcp ") {
@@ -99,6 +100,9 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 				return err
 			}
 			Flags.Mode = mode
+			if err := validateArgsUTF8(cmd, args); err != nil {
+				return err
+			}
 			// Freeze defaults and errors for identity consumers, but reject an
 			// invalid explicitly supplied flag as CLI validation before transport.
 			if _, err := ResolveTeammate(cmd); err != nil && cmd.Flags().Changed("teammate") {
@@ -106,6 +110,10 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 			}
 			if cmd.Flags().Changed("as") && Flags.As == "" {
 				return &Error{Message: "--as must be non-empty", Kind: KindValidation, ExitCode: ExitValidation}
+			}
+			// An unset shell variable must not fall back to the workspace project.
+			if cmd.Flags().Changed("project") && strings.TrimSpace(Flags.Project) == "" {
+				return &Error{Message: "--project must not be empty (omit the flag to use the default selection)", Kind: KindValidation, ExitCode: ExitValidation}
 			}
 			// An unset shell variable must not select another daemon.
 			if cmd.Flags().Changed("daemon") && strings.TrimSpace(Flags.Daemon) == "" {
@@ -162,6 +170,36 @@ func ExecuteRootCmd(ctx context.Context, cmd *cobra.Command, args []string, stde
 		return ExitCodeForErr(err, RunEEntered)
 	}
 	return 0
+}
+
+func validateArgsUTF8(cmd *cobra.Command, args []string) error {
+	var badFlag string
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		if badFlag != "" {
+			return
+		}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			for _, item := range sv.GetSlice() {
+				if !utf8.ValidString(item) {
+					badFlag = "--" + f.Name
+					return
+				}
+			}
+			return
+		}
+		if !utf8.ValidString(f.Value.String()) {
+			badFlag = "--" + f.Name
+		}
+	})
+	if badFlag != "" {
+		return invalidUTF8Error(badFlag)
+	}
+	for _, arg := range args {
+		if !utf8.ValidString(arg) {
+			return invalidUTF8Error("argument")
+		}
+	}
+	return nil
 }
 
 // EmitErrorForMode writes err in the given output mode.
