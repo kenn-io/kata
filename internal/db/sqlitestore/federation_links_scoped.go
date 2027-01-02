@@ -187,13 +187,13 @@ SELECT e.uid, e.origin_instance_uid, p.uid, e.issue_uid, e.related_issue_uid,
   JOIN projects p ON p.id = e.project_id
  WHERE e.project_id IN (SELECT id FROM target_projects)
     OR (e.issue_uid IN (SELECT uid FROM moved_uids)
-     OR (EXISTS(SELECT 1 FROM reloc_resets r WHERE r.issue_uid = e.issue_uid AND (r.move_project_id = e.project_id OR r.reset_project_id = e.project_id))
-         AND NOT (e.type = 'issue.snapshot' AND EXISTS(SELECT 1 FROM reloc_resets r
-           WHERE r.issue_uid = e.issue_uid AND r.reset_project_id = e.project_id
-             AND (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid) > (r.m_ms, r.m_cnt, r.m_orig, r.m_uid)
+     OR (EXISTS(SELECT 1 FROM reloc_resets rr WHERE rr.issue_uid = e.issue_uid AND (rr.move_project_id = e.project_id OR rr.reset_project_id = e.project_id))
+         AND NOT (e.type = 'issue.snapshot' AND EXISTS(SELECT 1 FROM reloc_resets rr
+           WHERE rr.issue_uid = e.issue_uid AND rr.reset_project_id = e.project_id
+             AND (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid) > (rr.m_ms, rr.m_cnt, rr.m_orig, rr.m_uid)
              AND NOT EXISTS(SELECT 1 FROM reloc_resets back
                WHERE back.issue_uid = e.issue_uid AND back.move_project_id = e.project_id
-                 AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) > (r.m_ms, r.m_cnt, r.m_orig, r.m_uid)
+                 AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) > (rr.m_ms, rr.m_cnt, rr.m_orig, rr.m_uid)
                  AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) <= (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid))))))`
 	return query, []any{encodeFederationProjectIDArray(projectIDs), encodeFederationUIDArray(uids)}
 }
@@ -291,7 +291,7 @@ WITH target_projects(id) AS MATERIALIZED (
 SELECT e.uid, e.origin_instance_uid, p.uid, e.issue_uid, e.related_issue_uid,
        e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
   FROM target_projects tp
-  CROSS JOIN events e ON e.project_id = tp.id
+  CROSS JOIN events e INDEXED BY idx_events_project_events ON e.project_id = tp.id
   JOIN projects p ON p.id = e.project_id
  WHERE e.type LIKE 'project.%' AND e.type = 'project.author_rewritten'`
 	return query, []any{encodeFederationProjectIDArray(projectIDs)}
