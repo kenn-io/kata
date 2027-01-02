@@ -98,9 +98,7 @@ func Parse(s string) (Ref, error) {
 	// Split on the LAST '#' so project names containing '#' parse
 	// unambiguously. (Project names with '#' are forbidden by schema
 	// after cutover, but Parse must work consistently regardless.)
-	if i := strings.LastIndex(s, "#"); i >= 0 {
-		project := s[:i]
-		short := s[i+1:]
+	if project, short, ok := strings.CutLast(s, "#"); ok {
 		if project == "" || !Valid(short) {
 			return Ref{}, ErrInvalidRef
 		}

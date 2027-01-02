@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -89,9 +90,10 @@ func RetainFederationAdoptedComments(ctx context.Context, tx *sql.Tx, projectID 
 	return err
 }
 
-// FederationUnresolvedEventSQL excludes events already accepted or superseded on leave.
+// FederationUnresolvedEventSQL excludes events already accepted or superseded on leave,
+// as well as historical imported closes restored from adoption or hub baselines.
 func FederationUnresolvedEventSQL(alias string) string {
-	return alias + `.type IN (` + FederationPushEventTypesSQL() + `) AND NOT EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid)`
+	return alias + `.type IN (` + FederationPushEventTypesSQL() + `) AND NOT ` + IsImportedCloseSQL(alias) + ` AND NOT EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid)`
 }
 
 // RecordFederationAcknowledgedEvents retains exact accepted event identities.
@@ -130,9 +132,25 @@ func IsFederationEventAcknowledged(ctx context.Context, q MoveQuery, projectID i
 
 // FoldFederationAcknowledgedEvents advances only through consecutive accepted events.
 func FoldFederationAcknowledgedEvents(ctx context.Context, tx *sql.Tx, projectID int64, origin string) error {
-	var cursor int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(e.id),0) FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=e.project_id JOIN meta m ON m.key=$1 || p.uid || '.' || e.uid WHERE e.project_id=$2 AND e.origin_instance_uid=$3 AND e.id>b.push_cursor_event_id AND NOT EXISTS (SELECT 1 FROM events prior WHERE prior.project_id=e.project_id AND prior.origin_instance_uid=$3 AND prior.id>b.push_cursor_event_id AND prior.id<e.id AND `+FederationUnresolvedEventSQL("prior")+`)`, FederationAcknowledgedEventPrefix, projectID, origin).Scan(&cursor)
+	var start int64
+	err := tx.QueryRowContext(ctx, `SELECT push_cursor_event_id FROM federation_bindings WHERE project_id=$1`, projectID).Scan(&start)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
+		return err
+	}
+	// Find the first unresolved event once, then the last resolved one before
+	// it. Asking each resolved event whether something unresolved precedes it
+	// costs the square of the work delivered past a long wait.
+	first := int64(math.MaxInt64)
+	err = tx.QueryRowContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+FederationUnresolvedEventSQL("e")+` ORDER BY e.id LIMIT 1`, projectID, origin, start).Scan(&first)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var cursor int64
+	err = tx.QueryRowContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND e.id<$4 AND EXISTS (SELECT 1 FROM meta WHERE key=$5 || (SELECT uid FROM projects WHERE id=e.project_id) || '.' || e.uid) ORDER BY e.id DESC LIMIT 1`, projectID, origin, start, first, FederationAcknowledgedEventPrefix).Scan(&cursor)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if cursor > 0 {

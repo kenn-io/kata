@@ -17,7 +17,7 @@ func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db
 	var after int64
 	for {
 		//nolint:gosec // The event-type predicate is fixed; values use placeholders.
-		rows, err := b.tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=? AND e.id>? AND `+federationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT 100`, projectID, after)
+		rows, err := b.tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=? AND e.id>? AND e.type<>'issue.close_history' AND `+federationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT 100`, projectID, after)
 		if err != nil {
 			return err
 		}

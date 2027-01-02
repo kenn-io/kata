@@ -196,9 +196,11 @@ func TestProviderProcess(_ *testing.T) {
 		if _, err := io.WriteString(os.Stdout, strings.Repeat(" ", 32*1024)); err != nil {
 			os.Exit(19)
 		}
+		//nolint:kennlint // sleeptest: this process plays a provider that never answers; its client must end it.
 		time.Sleep(time.Hour)
 		os.Exit(20)
 	case "wait":
+		//nolint:kennlint // sleeptest: this process plays a provider that never answers; its client must end it.
 		time.Sleep(time.Hour)
 		os.Exit(15)
 	case "marker":

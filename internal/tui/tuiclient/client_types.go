@@ -104,7 +104,7 @@ type CloseAttachment struct {
 	Ref metadata.Attachment
 }
 
-// label names the file as the CLI does, "report.pdf · 2048 bytes".
+// Label names the file as the CLI does, "report.pdf · 2048 bytes".
 func (a CloseAttachment) Label() string {
 	return fmt.Sprintf("%s · %d bytes", a.Ref.Name, a.Ref.Size)
 }
@@ -141,7 +141,7 @@ func (i Issue) HasAttachments() bool {
 	return false
 }
 
-// attachments lists the valid references by ID.
+// Attachments lists the valid references by ID.
 func (i Issue) Attachments() []CloseAttachment {
 	var out []CloseAttachment
 	for id, ref := range i.AttachmentRefs() {

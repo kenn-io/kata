@@ -283,17 +283,23 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 // projects (deleted_at != NULL) are excluded; callers needing them too can
 // use ListProjectsIncludingArchived.
 func (d *Store) ListProjects(ctx context.Context) ([]db.Project, error) {
-	return d.listProjects(ctx, false)
+	return listProjects(ctx, d.QueryContext, false)
 }
 
 // ListProjectsIncludingArchived returns every project including archived
 // rows. Used by surfaces that want to render archived state explicitly
 // (e.g. operator inspection or restore tooling).
 func (d *Store) ListProjectsIncludingArchived(ctx context.Context) ([]db.Project, error) {
-	return d.listProjects(ctx, true)
+	return listProjects(ctx, d.QueryContext, true)
 }
 
-func (d *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Project, error) {
+// ListProjectsIncludingArchivedTx returns every project including archived
+// rows on the caller's transaction.
+func (d *Store) ListProjectsIncludingArchivedTx(ctx context.Context, tx db.Transaction) ([]db.Project, error) {
+	return listProjects(ctx, tx.QueryContext, true)
+}
+
+func listProjects(ctx context.Context, queryContext func(context.Context, string, ...any) (*sql.Rows, error), includeArchived bool) ([]db.Project, error) {
 	q := projectSelect
 	if !includeArchived {
 		q += ` WHERE deleted_at IS NULL AND name <> ?`
@@ -303,7 +309,7 @@ func (d *Store) listProjects(ctx context.Context, includeArchived bool) ([]db.Pr
 	args := []any{db.SystemProjectName}
 	q += " AND " + authorizedProjectPredicate(ctx, "uid", &args)
 	q += ` ORDER BY id ASC`
-	rows, err := d.QueryContext(ctx, q, args...)
+	rows, err := queryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
@@ -2924,7 +2930,7 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	if err != nil {
 		return db.Event{}, fmt.Errorf("read event: %w", err)
 	}
-	if in.Type != db.ProjectScopeResetEventType {
+	if in.Type != db.ProjectScopeResetEventType && (!in.SkipRelay || in.Type != "issue.close_history") {
 		if in.ContentHash == "" {
 			if err := d.recordNativeRootAttributionTx(ctx, tx, e); err != nil {
 				return db.Event{}, err

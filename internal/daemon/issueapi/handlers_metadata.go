@@ -61,6 +61,18 @@ func patchIssueMetadataHandler(cfg httpd.Config) func(context.Context, *api.Patc
 		if err != nil {
 			return nil, err
 		}
+		if metadata.HasNonNullAttachmentKey(in.Body.Patch) {
+			ctx, err = httpd.AuthorizeDocbankVaultReference(ctx, cfg.DB)
+			if err != nil {
+				return nil, err
+			}
+			if httpd.HostAccessGoverns(ctx) {
+				ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, true)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		rev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err

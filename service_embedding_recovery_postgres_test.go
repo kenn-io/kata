@@ -44,7 +44,7 @@ func TestServicePgvectorRecoveryWithSchemaBootstrap(t *testing.T) {
 	t.Cleanup(func() {
 		cancelMissing()
 		if missingDone != nil {
-			<-missingDone
+			require.NoError(t, <-missingDone)
 		}
 	})
 	server := httptest.NewServer(service.Handler())

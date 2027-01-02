@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,30 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Linking an existing Docbank file now needs access to every project on the
+  daemon, because the vault has no access rules of its own. Before, anyone who
+  could edit one task could link, and so download, any file in the vault.
+  Uploading still works for everyone who can edit the task. Upgrade computers
+  and relays together with the hub, or linking from them can fail with
+  `hub_credential_rejected`. See
+  [Link a file](guide/attachments.md#link-a-file-already-in-docbank).
+- Keep using the Docbank vault you approved. `kata docbank setup` now saves the
+  vault's folder as `home` in `[docbank]`. Before, a daemon that started without
+  `DOCBANK_HOME` could share files from `~/.docbank` instead. If you already use
+  another vault, add its folder as `home`. Older Kata versions refuse to start
+  with that line; see
+  [Connect from the terminal](guide/attachments.md#connect-from-the-terminal).
+- Start the daemon even when the scheduled backup folder is unavailable, such
+  as an external drive that is not connected. Kata shows the error in Settings,
+  logs it, and retries at the next backup interval, creating the storage
+  subdirectory once the folder returns. See
+  [Scheduled backups](operations/backup-restore.md#scheduled-backups).
+- Keep the current close message, evidence, author, timestamp, and successor of
+  closed tasks on directly joined spokes after a hub purge or a fresh join. Hub
+  baselines now carry each closed issue's effective close record so
+  `kata audit closes`, close-message `kata search`, and `kata show` stay
+  complete on upgraded spokes without disrupting older spokes. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
   private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it. See
@@ -22,9 +46,40 @@ All notable changes to kata, grouped by release. Versioned releases start with
   project it left can't both be shared at the same time. Tasks that an earlier
   version already moved back stay in the shared project. See
   [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
+- Keep syncing when the hub refuses one of your changes. Only that task waits,
+  together with tasks you linked to it or that reply to it, and the rest of your
+  work reaches the hub. One refused change used to hold back everything you did
+  after it in that project. `kata federation quarantine list` shows each refused task, and
+  `retry` and `skip` act on exactly the changes it lists. Skipping no longer
+  drops earlier work that still waited. After 20 refused tasks in one project,
+  sync stops until you retry or skip one. The hub doesn't need an update. On
+  PostgreSQL, run `kata storage postgres migrate` with Kata stopped and backed
+  up. See [Quarantine](operations/federation.md#quarantine).
+- Keep syncing with a PostgreSQL hub when an old comment or description holds a
+  NUL character, which cut-off logs sometimes contain. PostgreSQL can't store it,
+  so one such comment used to stop everything you sent after it. Now only that
+  task waits in the quarantine. Update the hub and the computers that send to
+  it. Kata refuses the character in new text, and importing an export into
+  PostgreSQL names the comment or task that holds it. See
+  [Text with a NUL character](operations/federation.md#text-with-a-nul-character).
+- Choose where to save an attachment whose name starts with a dot or contains a
+  colon. [`kata docbank attachments get`](reference/cli.md) now asks for `-o` in
+  that case. It used to create the hidden file in the current folder.
+- Keep `kata init` inside the repository. It now refuses a `.kata.toml` that
+  links to a file elsewhere, as it already did with `--workspace`.
+- Restore a backup of a disconnected shared project with `--new-instance` on
+  PostgreSQL. The restore used to fail with `not found`.
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
   command. Repeat `--meta key=value` and `--unset key` to apply all changes
   together. If any key fails validation, the issue stays unchanged.
+- Save a task or comment with a very long list of links when Kata uses
+  PostgreSQL. About 10,500 links used to be refused with
+  `postgres SQLSTATE 54000`, and one such task from a teammate's computer
+  stopped all sync for that project. Kata now saves it, and
+  [search](reference/cli.md#list-and-inspect) finds single words in its first
+  100,000 characters. Creating a task is also faster when it resembles a very long one.
+  Run `kata storage postgres migrate` with Kata stopped and backed up. Sync that
+  was stuck then continues by itself.
 - Open Kata at a name such as `http://kata.localhost` on your own computer
   without entering the token. Put the name in `[web].local_hostnames` and
   `[web].public_origin`, and point a local nginx or port redirect at Kata. Anyone
@@ -249,6 +304,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   accepts `event = "issue.moved"`. Existing hooks on `issue.*` or `*` start
   receiving this event too, once per moved issue, so check that their scripts
   handle it. See [issue lifecycle](reference/cli.md#issue-lifecycle).
+- Daemon hooks now receive the issue for changes synced from another computer,
+  with its title, owner, labels, and status. The issue is left out if it has
+  been purged or has moved to another project since the event. This also
+  applies to changes made on the same computer.
+- `KATA_PROJECT_NAME` in daemon hooks and the project names in `kata digest` are
+  now the project's current name on this computer. Before, they could show a
+  name from before a rename, or the name on another computer, which no command
+  accepted.
+- Keep an issue open when it was reopened on another computer after it was
+  closed in Beads, GitHub, GitLab, or another source. The next import on this
+  computer used to close it again.
 - Save a follow-up for later without a worker claiming it first.
   `kata create "Check upstream replies" --someday` parks the issue as it is
   created, so `kata ready` and `kata next` never offer it in between. See
@@ -307,6 +373,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
+- Keep the edits you made on an offline spoke when someone purges another issue
+  on the hub. A close, title, body, or metadata change made after the hub's last
+  change to that issue now reaches the hub when the spoke syncs. The hub used to
+  undo it on both sides. Upgrade the hub to get this. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - Close a repeating issue as done on a federated spoke and get the next one.
   The hub now creates the next occurrence of its own recurrence when the close
   arrives. A spoke that joined with `--adopt-existing` can again close its
@@ -332,6 +403,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep words such as `@maria` in the title when you publish an issue to Todoist.
+  Todoist used to turn them into labels and remove them from the title, and the
+  next sync then removed them from the Kata issue too.
 - Keep text you add in Kata to a [Notion](operations/notion-sync.md) task whose
   page has an uploaded image or file. Notion signs file addresses again on each
   read, and sync took that for an edit and deleted your text. Paragraphs, quotes,
@@ -452,6 +526,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   later full exports don't contain them. Records from earlier purges keep their
   titles. See
   [Project commands](guide/workspaces-projects.md#project-commands) for what stays.
+- Open a closed issue quickly however often it has been edited. Showing a closed
+  issue used to load its whole history, so one with 217,000 metadata changes
+  took about 50 seconds and 6 GB of memory, enough to crash the daemon on a small
+  server. It now takes a few milliseconds. SQLite adds the schema 76 index at
+  startup. On PostgreSQL, run `kata storage postgres migrate` before starting the
+  new binary. See
+  [schema 76](development/postgres-migrations.md#schema-76-issue-status-history-index).
 
 ## 0.28.0
 <small>2026-12-23</small>

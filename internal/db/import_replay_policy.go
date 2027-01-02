@@ -97,7 +97,7 @@ func ValidateImportRecords(records []ImportRecord) error {
 	return validateProvenanceReplay(records)
 }
 
-// Validate complete portable cron documents before either backend clears
+// ValidateCronImportEvents checks complete portable cron documents before either backend clears
 // a replacement target. Cron event payloads must decode strictly against the
 // current event shape and reference an imported project.
 func ValidateCronImportEvents(records []ImportRecord) error {

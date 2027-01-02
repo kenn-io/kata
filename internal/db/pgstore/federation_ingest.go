@@ -273,7 +273,7 @@ func (s *Store) IngestFederationEvents(
 				if repeated != nil {
 					// A newer copy becomes ordinary hub events, written after the
 					// batch's own events below.
-					current, err := federationIssueSnapshotPayload(ctx, tx, *repeated)
+					current, err := federationAdoptionIssueSnapshotPayload(ctx, tx, *repeated)
 					if err != nil {
 						return err
 					}
@@ -387,6 +387,7 @@ func (s *Store) IngestFederationEvents(
 			cronAffected := false
 			fullReplay := false
 			var issueScope []string
+			var batchEvents []db.FoldEvent
 			seenScope := map[string]struct{}{}
 			addScope := func(eventType string, issueUID *string) {
 				if db.EventRequiredFeatures(eventType) == db.CronEventFeature {
@@ -425,6 +426,7 @@ func (s *Store) IngestFederationEvents(
 					linksAffected = true
 				}
 				addScope(input.event.Type, input.event.IssueUID)
+				batchEvents = append(batchEvents, feddb.FoldEventFromRemoteEvent(input.event))
 				result.InsertedEventUIDs = append(result.InsertedEventUIDs, input.event.EventUID)
 				auditEvents, err := s.annotateFederationIngestClaimWorkTx(
 					ctx, tx, params.ProjectID, input.event, db.ClaimPrincipal{
@@ -467,11 +469,12 @@ func (s *Store) IngestFederationEvents(
 					// The change replays the pushing home's copy, not the request teammate's work.
 					event, err := s.insertEventTx(db.WithoutEventTeammate(ctx), tx, insert)
 					if err != nil {
-						return err
+						return nulEventError(err, winner.event, insert)
 					}
 					if feddb.FederationEventAffectsLinks(delta.Type) {
 						linksAffected = true
 					}
+					batchEvents = append(batchEvents, feddb.FoldEventFromDBEvent(event))
 					result.Events = append(result.Events, event)
 					result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
 					// The change comes from the pushing spoke, so a claim another
@@ -507,6 +510,7 @@ func (s *Store) IngestFederationEvents(
 				default:
 					if err := s.materializeFederatedProjectScopedTx(ctx, tx, params.ProjectID, federatedMaterializeOptions{
 						issueScope:        issueScope,
+						batchEvents:       batchEvents,
 						reconcileLinks:    linksAffected,
 						reconcileCron:     cronAffected,
 						acceptedEventUIDs: result.InsertedEventUIDs,
@@ -582,18 +586,18 @@ func (s *Store) insertFederationEventTx(
 		storedProjectName = projectName
 	}
 	clock := db.EventHLCTimestamp{PhysicalMS: event.HLCPhysicalMS, Counter: event.HLCCounter}
-	_, err := s.insertEventTx(ctx, tx, eventInsert{
+	insert := eventInsert{
 		ProjectID: projectID, ProjectUID: event.ProjectUID, ProjectName: storedProjectName,
 		IssueUID: event.IssueUID, RelatedIssueUID: event.RelatedIssueUID,
 		Type: event.Type, Actor: event.Actor, Payload: string(event.Payload),
 		UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID, HLC: &clock,
 		CreatedAt: formatStoredTime(event.CreatedAt), ContentHash: event.ContentHash,
 		SkipRelay: db.IsImportedClose(event.Type, event.HLCPhysicalMS),
-	})
-	if err == nil {
-		return true, nil
 	}
-	return false, err
+	if _, err := s.insertEventTx(ctx, tx, insert); err != nil {
+		return false, nulEventError(err, event, insert)
+	}
+	return true, nil
 }
 
 // negotiateEmptyFederationIngest answers a push that carries no events. It

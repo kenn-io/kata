@@ -170,7 +170,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		}
 		snapshotPayloads := make([]string, len(issues))
 		for i, issue := range issues {
-			payload, err := federationIssueSnapshotPayload(ctx, tx, issue)
+			payload, err := federationAdoptionIssueSnapshotPayload(ctx, tx, issue)
 			if err != nil {
 				return err
 			}

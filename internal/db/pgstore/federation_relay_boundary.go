@@ -536,7 +536,7 @@ func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, 
 	// #nosec G202 -- The event-type predicate is fixed native SQL; all project and cursor values remain bound.
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events m
 		WHERE m.project_id=$1 AND m.id>$2 AND m.issue_uid IS NOT NULL
-		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot')
+		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot','issue.close_history')
 		AND `+pgFederationPushEventTypeCondition("m.type")+`
 		AND NOT `+db.FederationPrivateEventSQL("m")+`
 		AND NOT EXISTS(SELECT 1 FROM events i WHERE i.project_id=m.project_id

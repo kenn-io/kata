@@ -56,6 +56,11 @@ func (e *HubStatusError) HTTPBody() string { return e.Body }
 func (e *HubStatusError) HTTPRetryAfter() time.Duration { return e.RetryAfter }
 
 func (e *HubStatusError) Error() string {
+	if e.StatusCode == http.StatusRequestEntityTooLarge {
+		if _, body, ok := api.ParsePrefixedErrorEnvelope(e.Body); !ok || body.Code == "" {
+			return fmt.Sprintf("hub %s returned 413: request body too large; a proxy or server refused the request size (raise its request body size limit, such as nginx client_max_body_size)", e.Path)
+		}
+	}
 	return fmt.Sprintf("hub %s returned %d: %s", e.Path, e.StatusCode, e.Body)
 }
 

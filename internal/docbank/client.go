@@ -51,6 +51,9 @@ type Client struct {
 	// key resolves the configured API key; nil for the local Docbank, whose
 	// key comes from its runtime record.
 	key func() (string, error)
+	// localHome resolves the local Docbank vault path for diagnostics; nil for
+	// remote clients.
+	localHome func() (string, error)
 }
 
 // New returns the client for cfg, or nil when Docbank is not configured.
@@ -60,7 +63,7 @@ func New(cfg config.DocbankConfig) *Client {
 	case !cfg.Enabled():
 		return nil
 	case cfg.UsesLocal():
-		return NewLocalClient(Local{})
+		return NewLocalClient(Local{Home: cfg.Home})
 	default:
 		return NewClient(cfg.URL, cfg.ResolveKey)
 	}
@@ -90,6 +93,19 @@ func (c *Client) CheckKey() (checked bool, err error) {
 	}
 	_, err = c.resolveKey()
 	return true, err
+}
+
+// LocalHome returns the resolved vault directory for a local Docbank client
+// without starting or contacting Docbank. Remote clients return "", false.
+func (c *Client) LocalHome() (string, bool) {
+	if c == nil || c.localHome == nil {
+		return "", false
+	}
+	home, err := c.localHome()
+	if err != nil {
+		return "", false
+	}
+	return home, true
 }
 
 func (c *Client) resolveKey() (string, error) {

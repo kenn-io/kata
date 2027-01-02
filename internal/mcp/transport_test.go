@@ -216,6 +216,7 @@ func TestStdioConnectionChecksCancellationAfterWaitingForWriter(t *testing.T) {
 	go func() {
 		writeDone <- conn.Write(t.Context(), testResponse(t, 1, map[string]any{"late": true}))
 	}()
+	//nolint:kennlint // sleeptest: the writer waits for a mutex, which synctest does not count as blocked; only this counter shows it.
 	require.Eventually(t, func() bool {
 		return impl.writeWaiting.Load() > 0
 	}, time.Second, time.Millisecond)

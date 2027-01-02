@@ -397,6 +397,57 @@ func TestInit_ExplicitWorkspaceSymlinkBinding(t *testing.T) {
 	}
 }
 
+func TestInit_PlainInitRefusesBindingLinkOutsideWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		git  bool
+		args []string
+	}{
+		{"repository", true, []string{"--project", "demo"}},
+		{"folder", false, []string{"--project", "demo"}},
+		{"folder without a project name", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			dir := filepath.Join(base, "workspace")
+			require.NoError(t, os.Mkdir(dir, 0o755)) //nolint:gosec // test fixture under TempDir
+			if tc.git {
+				clitest.RunGit(t, dir, "init", "--quiet")
+			}
+			outside := filepath.Join(base, "notes.toml")
+			if err := os.Symlink(outside, filepath.Join(dir, ".kata.toml")); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			t.Chdir(dir)
+			daemon := newFakeDaemon(t)
+			err := executeInitSetup(t, daemon.srv.URL, tc.args...)
+			var ce *cli.Error
+			require.ErrorAs(t, err, &ce)
+			assert.Equal(t, "project_binding_conflict", ce.Code)
+			assert.Nil(t, daemon.request())
+			assert.NoFileExists(t, outside)
+		})
+	}
+}
+
+func TestInit_PlainInitFollowsBindingLinkInsideRepository(t *testing.T) {
+	repo := t.TempDir()
+	clitest.RunGit(t, repo, "init", "--quiet")
+	shared := filepath.Join(repo, "shared.toml")
+	require.NoError(t, os.WriteFile(shared, []byte("version = 1\n[project]\nname = \"notes\"\n"), 0o644)) //nolint:gosec // test fixture matches production binding mode
+	nested := filepath.Join(repo, "app")
+	require.NoError(t, os.Mkdir(nested, 0o755)) //nolint:gosec // test fixture under TempDir
+	if err := os.Symlink(shared, filepath.Join(nested, ".kata.toml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Chdir(nested)
+	daemon := newFakeDaemon(t)
+	require.NoError(t, executeInitSetup(t, daemon.srv.URL, "--replace", "--project", "demo"))
+	got, err := os.ReadFile(shared) //nolint:gosec // test fixture under TempDir
+	require.NoError(t, err)
+	assert.Contains(t, string(got), `name = "demo"`)
+}
+
 func TestInit_BindingChangedDuringDaemonRequest(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "workspace")

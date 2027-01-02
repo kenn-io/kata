@@ -362,7 +362,7 @@ func (h *hubSpokeHarness) startConfiguredRunner(tb testing.TB, runner *Runner) f
 	stop := func() {
 		once.Do(func() {
 			cancel()
-			<-done
+			require.ErrorIs(tb, <-done, context.Canceled)
 		})
 	}
 	tb.Cleanup(stop)

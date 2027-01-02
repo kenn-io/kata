@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -66,49 +67,55 @@ func TestReconcileInboundRootUsesNativeEventAndPreservesAttention(t *testing.T) 
 }
 
 func TestReconcileRenewsClaimDuringLongConnectorCall(t *testing.T) {
-	h := newPublishingReconcileHarness(t)
-	comment, _, err := h.store.CreateComment(t.Context(), db.CreateCommentParams{
-		IssueID: h.issue.ID, Author: "tester", Body: "Wait for publication",
-	})
-	require.NoError(t, err)
-	h.client.publishResult = publishedComment(h, "long-call-comment", comment.Body)
-	publishedAt := time.Now().UTC().Add(time.Minute)
-	h.client.publishResult.CreatedAt = publishedAt
-	h.client.publishResult.UpdatedAt = publishedAt
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	h.client.beforePublish = func() {
-		close(entered)
-		<-release
-	}
-	const staleAfter = 120 * time.Millisecond
-	h.reconciler = NewReconciler(h.store, h.registry, ReconcilerConfig{ClaimStaleAfter: staleAfter})
-	type outcome struct {
-		result RunResult
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, runErr := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
-		done <- outcome{result: result, err: runErr}
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		// The harness dates its fixture in August 2026. Start later, so that the
+		// comment is new enough to publish and only the claim can refuse the
+		// competitor.
+		time.Sleep(time.Until(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)))
+		h := newPublishingReconcileHarness(t)
+		comment, _, err := h.store.CreateComment(t.Context(), db.CreateCommentParams{
+			IssueID: h.issue.ID, Author: "tester", Body: "Wait for publication",
+		})
+		require.NoError(t, err)
+		h.client.publishResult = publishedComment(h, "long-call-comment", comment.Body)
+		publishedAt := time.Now().UTC().Add(time.Minute)
+		h.client.publishResult.CreatedAt = publishedAt
+		h.client.publishResult.UpdatedAt = publishedAt
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		h.client.beforePublish = func() {
+			close(entered)
+			<-release
+		}
+		const staleAfter = 120 * time.Millisecond
+		h.reconciler = NewReconciler(h.store, h.registry, ReconcilerConfig{ClaimStaleAfter: staleAfter})
+		type outcome struct {
+			result RunResult
+			err    error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			result, runErr := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
+			done <- outcome{result: result, err: runErr}
+		}()
 
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "publication did not start")
-	}
-	time.Sleep(3 * staleAfter)
-	now := time.Now().UTC()
-	_, acquired, err := h.store.ClaimExternalRootBinding(
-		t.Context(), h.binding.ID, "competing-long-call", now, now.Add(-staleAfter),
-	)
-	require.NoError(t, err)
-	assert.False(t, acquired, "a valid long connector call must retain its exclusive claim")
-	close(release)
-	completed := <-done
-	require.NoError(t, completed.err)
-	assert.Equal(t, 1, h.client.publishCalls)
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "publication did not start")
+		}
+		time.Sleep(3 * staleAfter)
+		now := time.Now().UTC()
+		_, acquired, err := h.store.ClaimExternalRootBinding(
+			t.Context(), h.binding.ID, "competing-long-call", now, now.Add(-staleAfter),
+		)
+		require.NoError(t, err)
+		assert.False(t, acquired, "a valid long connector call must retain its exclusive claim")
+		close(release)
+		completed := <-done
+		require.NoError(t, completed.err)
+		assert.Equal(t, 1, h.client.publishCalls)
+	})
 }
 
 func TestReconcileRejectsStaleRootBeforeContentOrLifecycleProjection(t *testing.T) {

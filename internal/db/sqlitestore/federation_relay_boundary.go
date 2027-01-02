@@ -536,7 +536,7 @@ func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, 
 	//nolint:gosec // Only fixed event-type SQL is concatenated; values use placeholders.
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events m
 		WHERE m.project_id=? AND m.id>? AND m.issue_uid IS NOT NULL
-		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot')
+		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot','issue.close_history')
 		AND `+federationPushEventTypeCondition("m.type")+`
 		AND NOT `+db.FederationPrivateEventSQL("m")+`
 		AND NOT EXISTS(SELECT 1 FROM events i WHERE i.project_id=m.project_id

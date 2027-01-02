@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # Backup and restore
@@ -228,7 +228,11 @@ retain = "720h"
 Environment settings override the matching config keys, and an invalid duration
 stops startup. Without `dir`, scheduling is disabled, though the interval and
 retention can remain configured. Each daemon creates its owner-only storage
-subdirectory when its schedule starts.
+subdirectory once on its first reachable backup attempt and requires that
+subdirectory to exist on later runs, so unmounting a drive does not silently
+redirect backups onto an empty local mount point. If the folder is unavailable
+at startup, such as on a disconnected external drive, the daemon still starts,
+shows the error in Settings, logs it, and retries at the next interval.
 
 Kata exports all projects, including soft-deleted rows, through the same
 consistent snapshot exporter as `kata export`. Exports run serially, and each
@@ -528,6 +532,9 @@ To restore that snapshot into a fresh database, run:
 kata import --input backups/example-project.jsonl \
   --target /tmp/example-project-only.db
 ```
+
+The export of a shared project also records which changes the hub already has
+and which you skipped, so a restored copy doesn't send them again.
 
 Single-project exports work well for archiving one project, handing history to
 a collaborator setting up a fresh Kata install, or moving a project to another

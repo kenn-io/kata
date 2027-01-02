@@ -79,6 +79,8 @@ func TestDaemonRestartPublishesReachableBrowserAddress(t *testing.T) {
 			requireBrowserAddressReachable(t, ns.DataDir, first)
 			require.NoError(t, daemonruntime.SignalDaemonStop(first, ns.DBHash))
 			require.NoError(t, cmd.Wait())
+			// Shutdown must keep the saved port, or every restart would move the browser address.
+			requireSavedBrowserPort(t, ns.DataDir, first)
 			_, before := start()
 			requireBrowserAddressReachable(t, ns.DataDir, before)
 			after, err := requestDaemonRestart(t.Context(), ns, before, exe, nil)
@@ -93,6 +95,18 @@ func TestDaemonRestartPublishesReachableBrowserAddress(t *testing.T) {
 // Address reuse is covered with a controlled listener in the HTTP server tests.
 func requireBrowserAddressReachable(t *testing.T, dataDir string, rec kitdaemon.RuntimeRecord) {
 	t.Helper()
+	requireSavedBrowserPort(t, dataDir, rec)
+	origin := rec.Metadata["web_origin"]
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func requireSavedBrowserPort(t *testing.T, dataDir string, rec kitdaemon.RuntimeRecord) {
+	t.Helper()
 	origin := rec.Metadata["web_origin"]
 	require.NotEmpty(t, origin)
 	portFile := "daemon.port"
@@ -106,12 +120,6 @@ func requireBrowserAddressReachable(t *testing.T, dataDir string, rec kitdaemon.
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(origin, "http://"))
 	require.NoError(t, err)
 	require.Equal(t, port, strings.TrimSpace(string(saved)))
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
-	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestDaemonPrimaryBindUsesCurrentSettings(t *testing.T) {

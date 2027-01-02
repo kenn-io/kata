@@ -5,15 +5,22 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/pathresolve"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 )
@@ -201,12 +208,220 @@ func TestDocbankSetupLocal(t *testing.T) {
 	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "docbank", "setup", "--yes")
 	require.NoError(t, err, stderr)
 
+	resolvedDocbankHome, err := pathresolve.EvalSymlinksAllowMissing(docbankHome)
+	require.NoError(t, err)
 	require.Contains(t, fake.Requests(), "GET /api/v1/path")
 	written, err := os.ReadFile(filepath.Join(home, "config.toml")) // #nosec G304 -- test-owned configuration
 	require.NoError(t, err)
-	require.Equal(t, "[docbank]\nlocal = true\nfolder = \"/kata\"\n", string(written))
-	require.Contains(t, stderr, "can read any file in the Docbank vault at "+docbankHome)
-	require.Equal(t, "OK docbank-setup local=true folder=/kata changed=true\n", out)
+	require.Equal(t, "[docbank]\nlocal = true\nhome = "+strconv.Quote(resolvedDocbankHome)+"\nfolder = \"/kata\"\n", string(written))
+	require.Contains(t, stderr, "can read any file in the Docbank vault at "+resolvedDocbankHome)
+	require.Equal(t, "OK docbank-setup local=true home="+cli.AgentValue(resolvedDocbankHome)+" folder=/kata changed=true\n", out)
+}
+
+func TestDocbankSetupPinsVaultAcrossEnvironmentChanges(t *testing.T) {
+	setupDocbankEnv(t)
+	teamHome := stubLocalDocbank(t, func(context.Context, string) error { return errors.New("must not start docbank") })
+	privateHome := t.TempDir()
+	teamVault := docbanktest.New(t)
+	teamVault.Publish(t, teamHome)
+	privateVault := docbanktest.New(t)
+	privateVault.Publish(t, privateHome)
+
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--yes")
+	require.NoError(t, err, stderr)
+
+	// Reload config under a completely different DOCBANK_HOME and build the production client.
+	t.Setenv("DOCBANK_HOME", privateHome)
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	before := len(teamVault.Requests())
+	prodClient := docbank.New(cfg.Docbank)
+	require.NotNil(t, prodClient)
+	_, err = prodClient.ResolvePath(t.Context(), "/")
+	require.NoError(t, err)
+	require.Len(t, teamVault.Requests(), before+1, "reloaded daemon must still use the pinned team vault")
+	require.Empty(t, privateVault.Requests(), "reloaded daemon must never fall back to DOCBANK_HOME")
+}
+
+func TestDocbankSetupResolvesSymlinkBeforePinning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	home := setupDocbankEnv(t)
+	teamHome := t.TempDir()
+	privateHome := t.TempDir()
+	linkHome := filepath.Join(t.TempDir(), "active-docbank")
+	require.NoError(t, os.Symlink(teamHome, linkHome))
+	t.Setenv("DOCBANK_HOME", linkHome)
+	original := localDocbank
+	t.Cleanup(func() { localDocbank = original })
+	localDocbank = docbank.Local{Start: func(context.Context, string) error { return errors.New("must not start docbank") }}
+
+	teamVault := docbanktest.New(t)
+	teamVault.Publish(t, teamHome)
+	privateVault := docbanktest.New(t)
+	privateVault.Publish(t, privateHome)
+
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--yes")
+	require.NoError(t, err, stderr)
+
+	resolvedTeam, err := pathresolve.EvalSymlinksAllowMissing(teamHome)
+	require.NoError(t, err)
+	written, err := os.ReadFile(filepath.Join(home, "config.toml")) // #nosec G304 -- test-owned configuration
+	require.NoError(t, err)
+	require.Contains(t, string(written), "home = "+strconv.Quote(resolvedTeam))
+	require.NotContains(t, string(written), linkHome)
+
+	// Retarget the symlink to privateHome; the pinned config must still reach teamVault.
+	require.NoError(t, os.Remove(linkHome))
+	require.NoError(t, os.Symlink(privateHome, linkHome))
+
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	before := len(teamVault.Requests())
+	prodClient := docbank.New(cfg.Docbank)
+	require.NotNil(t, prodClient)
+	_, err = prodClient.ResolvePath(t.Context(), "/")
+	require.NoError(t, err)
+	require.Len(t, teamVault.Requests(), before+1)
+	require.Empty(t, privateVault.Requests())
+}
+
+func TestDocbankSetupLocalRejectsDifferentHomeOrUnpinnedConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+	}{
+		{"unpinned legacy local", "[docbank]\nlocal = true\nfolder = \"/kata\"\n"},
+		{"different pinned home", "[docbank]\nlocal = true\nhome = " + strconv.Quote(filepath.Join(t.TempDir(), "other-vault")) + "\nfolder = \"/kata\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := setupDocbankEnv(t)
+			docbankHome := stubLocalDocbank(t, func(context.Context, string) error { return errors.New("must not start docbank") })
+			fake := docbanktest.New(t)
+			fake.Publish(t, docbankHome)
+			path := filepath.Join(home, "config.toml")
+			require.NoError(t, os.WriteFile(path, []byte(tc.config), 0o600))
+
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--yes")
+
+			require.ErrorContains(t, err, "already has a different [docbank] section")
+			require.Empty(t, fake.Requests())
+		})
+	}
+}
+
+func TestDocbankSetupRejectsRunningDaemonUsingDifferentVault(t *testing.T) {
+	home := setupDocbankEnv(t)
+	teamHome := stubLocalDocbank(t, func(context.Context, string) error { return errors.New("must not start docbank") })
+	resolvedTeam, err := pathresolve.EvalSymlinksAllowMissing(teamHome)
+	require.NoError(t, err)
+	privateHome := filepath.Join(t.TempDir(), "private-docbank")
+	fakeDocbank := docbanktest.New(t)
+	fakeDocbank.Publish(t, teamHome)
+
+	// Config already pins teamHome, but a running daemon is still serving privateHome.
+	cfgPath := filepath.Join(home, "config.toml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("[docbank]\nlocal = true\nhome = "+strconv.Quote(resolvedTeam)+"\nfolder = \"/kata\"\n"), 0o600))
+
+	// Publish a fake live daemon record in this KATA_HOME reporting privateHome.
+	fakeDaemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/ping":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"service":"kata","version":"test","pid":` + strconv.Itoa(os.Getpid()) + `}`))
+		case "/api/v1/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"schema_version":30,"api_schema_version":"0.146.0","version":"test","uptime":"1s","started_at":"2026-01-01T00:00:00Z","docbank_config":{"configured":true,"state":"local","local_home":` + strconv.Quote(privateHome) + `}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fakeDaemon.Close)
+
+	ns, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	rec := kitdaemon.NewRuntimeRecord("kata", "test", kitdaemon.Endpoint{Network: "tcp", Address: strings.TrimPrefix(fakeDaemon.URL, "http://")})
+	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(rec)
+	require.NoError(t, err)
+
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--yes")
+
+	require.ErrorContains(t, err, privateHome)
+	require.ErrorContains(t, err, teamHome)
+}
+
+func TestSameDocbankHomeDoesNotCollapseSymlinkParentOrTrimSpaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	root := t.TempDir()
+	otherParent := t.TempDir()
+	otherDir := filepath.Join(otherParent, "nested")
+	require.NoError(t, os.MkdirAll(otherDir, 0o700))
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Symlink(otherDir, link))
+
+	teamVault := filepath.Join(root, "vault")
+	require.NoError(t, os.MkdirAll(teamVault, 0o700))
+	otherVault := filepath.Join(otherParent, "vault")
+	require.NoError(t, os.MkdirAll(otherVault, 0o700))
+
+	// link/../vault resolves to otherParent/vault, NOT root/vault, even though filepath.Clean equates them.
+	require.False(t, sameDocbankHome(link+"/../vault", teamVault))
+	require.True(t, sameDocbankHome(link+"/../vault", otherVault))
+	require.False(t, sameDocbankHome(teamVault+" ", teamVault))
+}
+
+func TestDocbankSetupFailsWhenRunningDaemonHealthCannotConfirmVault(t *testing.T) {
+	for _, tc := range []struct {
+		name, health, wantErr string
+	}{
+		{
+			name:    "omits docbank_config",
+			health:  `{"ok":true,"schema_version":30,"api_schema_version":"0.146.0","version":"test","uptime":"1s","started_at":"2026-01-01T00:00:00Z"}`,
+			wantErr: "health response omitted docbank_config",
+		},
+		{
+			name:    "local without local_home",
+			health:  `{"ok":true,"schema_version":30,"api_schema_version":"0.146.0","version":"test","uptime":"1s","started_at":"2026-01-01T00:00:00Z","docbank_config":{"configured":true,"state":"local"}}`,
+			wantErr: "did not report its local Docbank vault path",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := setupDocbankEnv(t)
+			teamHome := stubLocalDocbank(t, func(context.Context, string) error { return errors.New("must not start docbank") })
+			resolvedTeam, err := pathresolve.EvalSymlinksAllowMissing(teamHome)
+			require.NoError(t, err)
+			fakeDocbank := docbanktest.New(t)
+			fakeDocbank.Publish(t, teamHome)
+
+			cfgPath := filepath.Join(home, "config.toml")
+			require.NoError(t, os.WriteFile(cfgPath, []byte("[docbank]\nlocal = true\nhome = "+strconv.Quote(resolvedTeam)+"\nfolder = \"/kata\"\n"), 0o600))
+
+			fakeDaemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/ping":
+					_, _ = w.Write([]byte(`{"ok":true,"service":"kata","version":"test","pid":` + strconv.Itoa(os.Getpid()) + `}`))
+				case "/api/v1/health":
+					_, _ = w.Write([]byte(tc.health))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(fakeDaemon.Close)
+
+			ns, err := daemonruntime.NewNamespace()
+			require.NoError(t, err)
+			rec := kitdaemon.NewRuntimeRecord("kata", "test", kitdaemon.Endpoint{Network: "tcp", Address: strings.TrimPrefix(fakeDaemon.URL, "http://")})
+			_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(rec)
+			require.NoError(t, err)
+
+			_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "docbank", "setup", "--yes")
+
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 func TestDocbankSetupLocalRefusesBeforeWriting(t *testing.T) {

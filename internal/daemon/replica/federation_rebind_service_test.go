@@ -734,13 +734,15 @@ func TestPrepareNativeLeaveFailureReleasesReplicaMutexBeforeGateWait(t *testing.
 		releaseGate()
 		if !prepareFinished {
 			select {
-			case <-prepareDone:
+			case err := <-prepareDone:
+				t.Logf("operation ended after the test failed: %v", err)
 			case <-time.After(time.Second):
 			}
 		}
 		if operationDone != nil && !operationFinished {
 			select {
-			case <-operationDone:
+			case err := <-operationDone:
+				t.Logf("operation ended after the test failed: %v", err)
 			case <-time.After(time.Second):
 			}
 		}
@@ -841,13 +843,15 @@ func TestAbortNativeLeaveDoesNotHoldReplicaMutexWhileWaitingForGate(t *testing.T
 		releaseGate()
 		if !abortFinished {
 			select {
-			case <-abortDone:
+			case err := <-abortDone:
+				t.Logf("operation ended after the test failed: %v", err)
 			case <-time.After(time.Second):
 			}
 		}
 		if operationDone != nil && !operationFinished {
 			select {
-			case <-operationDone:
+			case err := <-operationDone:
+				t.Logf("operation ended after the test failed: %v", err)
 			case <-time.After(time.Second):
 			}
 		}

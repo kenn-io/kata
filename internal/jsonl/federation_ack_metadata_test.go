@@ -20,6 +20,9 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 	other, err := store.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
 	var keys []string
+	// Only the selected project's own marks travel with it. They keep a skipped
+	// or already accepted change from being sent again after a restore.
+	var selectedMark string
 	for _, project := range []db.Project{selected, other} {
 		issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "issue", Author: "worker"})
 		require.NoError(t, err)
@@ -29,6 +32,9 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		_, err = store.ExecContext(ctx, query, key, "1")
 		require.NoError(t, err)
 		keys = append(keys, key)
+		if project.ID == selected.ID {
+			selectedMark = key
+		}
 		fence := db.FederationLeaveFencePrefix + project.UID
 		_, err = store.ExecContext(ctx, query, fence, "{}")
 		require.NoError(t, err)
@@ -63,9 +69,22 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 			}
 			require.NoError(t, err)
 			for _, key := range keys {
-				require.NotContains(t, scoped.String(), key)
+				if key == selectedMark {
+					require.Contains(t, scoped.String(), key)
+				} else {
+					require.NotContains(t, scoped.String(), key)
+				}
 				require.Contains(t, full.String(), key)
 			}
+			single, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "single.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = single.Close() })
+			require.NoError(t, Import(ctx, bytes.NewReader(scoped.Bytes()), single))
+			restoredProject, err := single.ProjectByUID(ctx, selected.UID)
+			require.NoError(t, err)
+			pending, err := single.PendingFederationPushEvents(ctx, restoredProject.ID, single.InstanceUID(), 0, 10)
+			require.NoError(t, err)
+			require.Empty(t, pending)
 			restored, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "restored.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = restored.Close() })

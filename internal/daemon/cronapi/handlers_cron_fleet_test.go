@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -46,8 +47,9 @@ func cronFleetRunUIDs(page cronFleetRunPage) []string {
 // Contract (#831): both run lists accept repeated status, issue_uid,
 // executor_label, teammate and since. Values of one field are alternatives,
 // fields intersect before the page limit, and the echo carries every value.
-// A filter selects every executor label the observe route accepts (SQLite
-// keeps a NUL byte), and a cursor outside the selection is not found.
+// A filter selects every stored executor label, including one with a NUL byte
+// that SQLite kept before the observe route refused it, and a cursor outside
+// the selection is not found.
 func TestCronFleetRunReads(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	project := daemontest.SeedProject(t, env, "example-project")
@@ -70,7 +72,9 @@ func TestCronFleetRunReads(t *testing.T) {
 		}
 		runs[n] = daemontest.ObserveCronFleetRun(t, env, project.ID, job, fields)
 	}
-	labelled := daemontest.ObserveCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime\u0000suffix"})
+	labelled := daemontest.CronHTTPUID(t)
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: labelled, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "operator", Status: "failed", ExecutorLabel: new("runtime\x00suffix"), Summary: cron.Summary{Version: 1}})
+	require.NoError(t, err)
 	nearMiss := daemontest.ObserveCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime", "summary": map[string]any{"version": 1, "message": "reason: agent_quota\ndetails"}})
 	foreign := daemontest.ObserveCronFleetRun(t, env, other.ID, otherJob, map[string]any{"status": "failed"})
 	projectPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)

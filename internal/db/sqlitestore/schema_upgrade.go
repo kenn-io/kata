@@ -84,6 +84,47 @@ WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source_snapshot IS NUL
 	{71, 72, nil, nil, nil, nil, nil},
 	{72, 73, nil, []string{"idx_events_next_claim"}, nil, nil, nil},
 	{73, 74, nil, nil, nil, nil, nil},
+	{74, 75, nil, []string{"uniq_federation_quarantine_active"}, nil, []string{`DROP INDEX uniq_federation_quarantine_active`}, nil},
+	{75, 76, nil, []string{"idx_events_issue_status"}, nil, nil, nil},
+	{76, 77, nil, nil, nil, nil, nil},
+	{
+		From:              77,
+		To:                78,
+		TablesAndTriggers: []string{"event_link_refs", "events_ai_link_refs", "events_au_link_refs", "events_ad_link_refs"},
+		Indexes:           []string{"idx_event_link_refs_event", "idx_events_project_events"},
+		Statements: []string{
+			`WITH link_rows(id, type, issue_uid, payload) AS MATERIALIZED (
+  SELECT id, type, issue_uid, payload
+  FROM events
+  WHERE type IN ('issue.linked','issue.unlinked','issue.links_changed')
+     OR (type IN ('issue.created','issue.snapshot')
+         AND json_type(payload, '$.links') = 'array'
+         AND json_array_length(payload, '$.links') > 0)
+     OR (type = 'issue.moved'
+         AND json_type(payload, '$.snapshot') = 'object'
+         AND json_type(payload, '$.snapshot.links') = 'array'
+         AND json_array_length(payload, '$.snapshot.links') > 0)
+)
+INSERT OR IGNORE INTO event_link_refs(issue_uid, event_id)
+SELECT uid, id FROM (
+  SELECT id, issue_uid AS uid FROM link_rows
+  UNION ALL SELECT id, CASE WHEN json_type(payload, '$.from_uid') = 'text' THEN json_extract(payload, '$.from_uid') END FROM link_rows WHERE type IN ('issue.linked','issue.unlinked')
+  UNION ALL SELECT id, CASE WHEN json_type(payload, '$.to_uid') = 'text' THEN json_extract(payload, '$.to_uid') END FROM link_rows WHERE type IN ('issue.linked','issue.unlinked')
+  UNION ALL SELECT id, CASE WHEN json_type(payload, '$.link_from_uid') = 'text' THEN json_extract(payload, '$.link_from_uid') END FROM link_rows WHERE type IN ('issue.linked','issue.unlinked')
+  UNION ALL SELECT id, CASE WHEN json_type(payload, '$.link_to_uid') = 'text' THEN json_extract(payload, '$.link_to_uid') END FROM link_rows WHERE type IN ('issue.linked','issue.unlinked')
+  UNION ALL SELECT id, CASE WHEN json_type(payload, '$.parent_set_uid') = 'text' THEN json_extract(payload, '$.parent_set_uid') END FROM link_rows WHERE type = 'issue.links_changed'
+  UNION ALL SELECT id, CASE WHEN json_type(payload, '$.parent_removed_uid') = 'text' THEN json_extract(payload, '$.parent_removed_uid') END FROM link_rows WHERE type = 'issue.links_changed'
+  UNION ALL SELECT r.id, j.value FROM link_rows r, json_each(CASE WHEN json_type(r.payload, '$.blocks_added_uids') = 'array' THEN json_extract(r.payload, '$.blocks_added_uids') ELSE '[]' END) AS j WHERE r.type = 'issue.links_changed' AND j.type = 'text'
+  UNION ALL SELECT r.id, j.value FROM link_rows r, json_each(CASE WHEN json_type(r.payload, '$.blocks_removed_uids') = 'array' THEN json_extract(r.payload, '$.blocks_removed_uids') ELSE '[]' END) AS j WHERE r.type = 'issue.links_changed' AND j.type = 'text'
+  UNION ALL SELECT r.id, j.value FROM link_rows r, json_each(CASE WHEN json_type(r.payload, '$.blocked_by_added_uids') = 'array' THEN json_extract(r.payload, '$.blocked_by_added_uids') ELSE '[]' END) AS j WHERE r.type = 'issue.links_changed' AND j.type = 'text'
+  UNION ALL SELECT r.id, j.value FROM link_rows r, json_each(CASE WHEN json_type(r.payload, '$.blocked_by_removed_uids') = 'array' THEN json_extract(r.payload, '$.blocked_by_removed_uids') ELSE '[]' END) AS j WHERE r.type = 'issue.links_changed' AND j.type = 'text'
+  UNION ALL SELECT r.id, j.value FROM link_rows r, json_each(CASE WHEN json_type(r.payload, '$.related_added_uids') = 'array' THEN json_extract(r.payload, '$.related_added_uids') ELSE '[]' END) AS j WHERE r.type = 'issue.links_changed' AND j.type = 'text'
+  UNION ALL SELECT r.id, j.value FROM link_rows r, json_each(CASE WHEN json_type(r.payload, '$.related_removed_uids') = 'array' THEN json_extract(r.payload, '$.related_removed_uids') ELSE '[]' END) AS j WHERE r.type = 'issue.links_changed' AND j.type = 'text'
+  UNION ALL SELECT r.id, json_extract(j.value, '$.to_issue_uid') FROM link_rows r, json_each(r.payload, '$.links') AS j WHERE r.type IN ('issue.created','issue.snapshot') AND j.type = 'object' AND json_type(j.value, '$.to_issue_uid') = 'text'
+  UNION ALL SELECT r.id, json_extract(j.value, '$.to_issue_uid') FROM link_rows r, json_each(r.payload, '$.snapshot.links') AS j WHERE r.type = 'issue.moved' AND j.type = 'object' AND json_type(j.value, '$.to_issue_uid') = 'text'
+) WHERE typeof(uid) = 'text' AND uid <> ''`,
+		},
+	},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

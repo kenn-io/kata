@@ -864,11 +864,7 @@ func TestDaemonServesHealthFromPostgres(t *testing.T) {
 	require.NoError(t, err)
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
-	var runtimeRecord daemonRuntimeRecordJSON
-	require.Eventually(t, func() bool {
-		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned runtime path
-		return readErr == nil && json.Unmarshal(body, &runtimeRecord) == nil
-	}, 5*time.Second, 20*time.Millisecond)
+	runtimeRecord := waitForRuntimeRecord(t, runtimePath, nil)
 
 	client := &http.Client{Timeout: 2 * time.Second}
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+runtimeRecord.Address+"/api/v1/health", nil)
@@ -976,10 +972,7 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	require.NoError(t, err)
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, statErr := os.Stat(runtimePath)
-		return statErr == nil
-	}, 3*time.Second, 10*time.Millisecond, "daemon did not publish its runtime record")
+	waitForRuntimeRecord(t, runtimePath, nil)
 	close(runtimeSeen)
 
 	select {
@@ -1283,22 +1276,33 @@ func startDaemonAndReadRuntimeRecord(t *testing.T, listen string, insecureReadon
 	require.NoError(t, err)
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(runtimePath)
-		return err == nil
-	}, 3*time.Second, 10*time.Millisecond)
+	return ns, waitForRuntimeRecord(t, runtimePath, nil)
+}
 
-	// Read the way kata's runtime-record readers do. On Windows os.ReadFile
-	// does not share delete access, so it fails while the atomic rename that
-	// published the record still holds its handle.
-	file, err := safefileio.OpenCurrentUserFile(runtimePath)
-	require.NoError(t, err)
-	defer func() { _ = file.Close() }()
-	body, err := io.ReadAll(file)
-	require.NoError(t, err)
-	var got daemonRuntimeRecordJSON
-	require.NoError(t, json.Unmarshal(body, &got))
-	return ns, got
+// waitForRuntimeRecord returns the record at path once a daemon has published
+// one that ready accepts. A nil ready accepts every record.
+func waitForRuntimeRecord(t *testing.T, path string, ready func(daemonRuntimeRecordJSON) bool) daemonRuntimeRecordJSON {
+	t.Helper()
+	var record daemonRuntimeRecordJSON
+	//nolint:kennlint // sleeptest: the daemon announces that it is ready only through this file.
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		// Read the way kata's runtime-record readers do. On Windows os.ReadFile
+		// does not share delete access, so it fails while the atomic rename that
+		// published the record still holds its handle.
+		file, err := safefileio.OpenCurrentUserFile(path)
+		if !assert.NoError(collect, err) {
+			return
+		}
+		defer func() { _ = file.Close() }()
+		body, err := io.ReadAll(file)
+		if !assert.NoError(collect, err) {
+			return
+		}
+		record = daemonRuntimeRecordJSON{}
+		assert.NoError(collect, json.Unmarshal(body, &record))
+		assert.True(collect, ready == nil || ready(record), "unexpected runtime record: %+v", record)
+	}, 10*time.Second, 10*time.Millisecond, "daemon did not publish its runtime record")
+	return record
 }
 
 // Apps built before links were followed look for the daemon under the hash of
@@ -2099,22 +2103,20 @@ func TestDaemonFederationConfigRetriesWhenHubAppearsAndConverges(t *testing.T) {
 		hub.URL, `token = "catalog-bearer"`,
 	))
 
-	require.Eventually(t, func() bool {
-		health := readDaemonFederationHealth(t, baseURL)
+	waitForDaemonFederationHealth(t, baseURL, func(health daemonFederationHealth) bool {
 		return health.FederationConfig != nil &&
 			health.FederationConfig.LastErrorCategory == "hub_unavailable"
-	}, 3*time.Second, 20*time.Millisecond)
+	})
 
 	hubAvailable.Store(true)
 
-	require.Eventually(t, func() bool {
-		health := readDaemonFederationHealth(t, baseURL)
+	waitForDaemonFederationHealth(t, baseURL, func(health daemonFederationHealth) bool {
 		return health.OK &&
 			health.FederationConfig != nil &&
 			health.FederationConfig.Reconciled == 1 &&
 			health.FederationConfig.Pending == 0 &&
 			health.FederationConfig.Conflicted == 0
-	}, 5*time.Second, 20*time.Millisecond)
+	})
 	assert.Positive(t, catalogRequests.Load())
 }
 
@@ -2131,13 +2133,12 @@ func TestDaemonFederationConfigEmptyTokenEnvFailsOpenWithoutGlobalBearer(t *test
 	baseURL := startDaemonWithFederationConfig(t, federationDaemonConfig(
 		hub.URL, `token_env = "KATA_TEST_EMPTY_HUB_TOKEN"`,
 	))
-	require.Eventually(t, func() bool {
-		health := readDaemonFederationHealth(t, baseURL)
+	waitForDaemonFederationHealth(t, baseURL, func(health daemonFederationHealth) bool {
 		return health.OK &&
 			health.FederationConfig != nil &&
 			health.FederationConfig.Pending == 1 &&
 			health.FederationConfig.LastErrorCategory == "hub_authentication"
-	}, 3*time.Second, 20*time.Millisecond)
+	})
 	assert.Zero(t, requests.Load(), "empty catalog token_env must fail before sending any bearer")
 }
 
@@ -2352,6 +2353,14 @@ func startTestDaemonWithMode(t *testing.T, listen string, insecureReadonly bool)
 		}
 	})
 	return done
+}
+
+func waitForDaemonFederationHealth(t *testing.T, baseURL string, ready func(daemonFederationHealth) bool) {
+	t.Helper()
+	//nolint:kennlint // sleeptest: the daemon reports reconciliation only through its health endpoint.
+	require.Eventually(t, func() bool {
+		return ready(readDaemonFederationHealth(t, baseURL))
+	}, 5*time.Second, 20*time.Millisecond)
 }
 
 func readDaemonFederationHealth(t *testing.T, baseURL string) daemonFederationHealth {
@@ -3265,12 +3274,9 @@ func TestDaemonRuntimeWebMetadata_TokenProtectedReadonlyAllowsLoopbackSession(t 
 	require.NoError(t, err)
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
-	var record kitdaemon.RuntimeRecord
-	require.Eventually(t, func() bool {
-		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
-		return readErr == nil && json.Unmarshal(body, &record) == nil &&
-			record.Metadata["web_origin"] != ""
-	}, 3*time.Second, 10*time.Millisecond)
+	waitForRuntimeRecord(t, runtimePath, func(record daemonRuntimeRecordJSON) bool {
+		return record.Metadata["web_origin"] != ""
+	})
 
 	cancel()
 	select {
@@ -3510,10 +3516,11 @@ func startSleepProcess(t *testing.T) *exec.Cmd {
 	t.Cleanup(func() {
 		_ = stdin.Close()
 		select {
-		case <-done:
+		case err := <-done:
+			t.Logf("sleep helper exit: %v", err) // Tests also kill this process, so any status is valid.
 		case <-time.After(2 * time.Second):
 			_ = cmd.Process.Kill()
-			<-done
+			t.Logf("sleep helper exit after kill: %v", <-done)
 		}
 	})
 	_, err = bufio.NewReader(stdout).ReadString('\n')
@@ -3902,11 +3909,9 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 	require.NoError(t, err)
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, statErr := os.Stat(runtimePath)
-		return statErr == nil
-	}, 3*time.Second, 10*time.Millisecond)
+	waitForRuntimeRecord(t, runtimePath, nil)
 
+	//nolint:kennlint // sleeptest: the daemon pauses the binding in its own database handle and sends no signal.
 	require.Eventually(t, func() bool {
 		stored, readErr := inspect.ExternalRootBindingByID(t.Context(), binding.ID)
 		return readErr == nil && stored.Active && !stored.Enabled &&
@@ -3951,17 +3956,9 @@ command = %q
 	require.NoError(t, err)
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
-	var record daemonRuntimeRecordJSON
-	// Startup includes creating the database, so allow time for a busy CI runner.
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
-		if !assert.NoError(collect, readErr, "read daemon runtime record") {
-			return
-		}
-		if assert.NoError(collect, json.Unmarshal(body, &record), "decode daemon runtime record") {
-			assert.NotEmpty(collect, record.Address, "daemon runtime address")
-		}
-	}, 10*time.Second, 10*time.Millisecond)
+	record := waitForRuntimeRecord(t, runtimePath, func(record daemonRuntimeRecordJSON) bool {
+		return record.Address != ""
+	})
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+record.Address+"/api/v1/connectors/example-connector", nil)
 	require.NoError(t, err)
 	response, err := http.DefaultClient.Do(request)

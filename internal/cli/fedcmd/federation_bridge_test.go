@@ -131,3 +131,33 @@ func TestFederationBridgeConnectListsMovedIssues(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "moved_issues=private-project#abc4,notes#def5")
 }
+
+func TestFederationBridgeStatusShowsLastError(t *testing.T) {
+	const errMsg = "hub /api/v1/projects/1/federation/relay:accept returned 413: request body too large; a proxy or server refused the request size (raise its request body size limit, such as nginx client_max_body_size)"
+	server := newFederationRebindCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v1/federation/bridges/shared-replica", r.URL.Path)
+		writeFederationRebindJSON(t, w, map[string]any{
+			"project_name":      "shared-replica",
+			"project_uid":       "00000000000000000000000003",
+			"hub_catalog":       "example-hub",
+			"hub_url":           "https://hub.example",
+			"upstream_account":  "member",
+			"local_account":     "local-member",
+			"direction":         "bidirectional",
+			"state":             "offline",
+			"credential_status": "active",
+			"federation": map[string]any{
+				"last_error_at": "2026-05-23T12:00:00Z",
+				"last_error":    errMsg,
+			},
+		})
+	})
+
+	human, err := runFederationRebindAgainstServer(t, server.URL, "--project", "shared-replica", "federation", "bridge", "status")
+	require.NoError(t, err)
+	require.Contains(t, human, "last error: 2026-05-23T12:00:00Z "+errMsg+"\n")
+
+	agent, err := runFederationRebindAgainstServer(t, server.URL, "--agent", "--project", "shared-replica", "federation", "bridge", "status")
+	require.NoError(t, err)
+	require.Contains(t, agent, `last_error="2026-05-23T12:00:00Z `+errMsg+`"`)
+}

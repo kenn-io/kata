@@ -232,8 +232,9 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 				return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)
 			}
 			return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
-				issueScope:     ack.IssueUIDs,
-				reconcileLinks: true,
+				issueScope:          ack.IssueUIDs,
+				extraParentChildren: ack.ParentChildUIDs,
+				reconcileLinks:      true,
 			})
 		})
 	})
@@ -577,6 +578,7 @@ func (d *Store) resetFederatedProjectIfNoPendingPush(
 		return err
 	}
 
+	// #nosec G202 -- FederationResetOwedEventSQL returns fixed SQL for the constant alias "e"; every value is bound.
 	res, err := tx.ExecContext(ctx, `
 		UPDATE federation_bindings
 		   SET replay_horizon_event_id = ?,

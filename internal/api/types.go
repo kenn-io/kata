@@ -106,6 +106,7 @@ type UISessionResponse struct {
 type DocbankConfigHealth struct {
 	Configured bool   `json:"configured" doc:"Whether a Docbank integration is configured for this daemon."`
 	State      string `json:"state" enum:"unconfigured,local,remote" doc:"Docbank configuration mode, independent of reachability."`
+	LocalHome  string `json:"local_home,omitempty" doc:"Resolved local Docbank vault directory when state is local."`
 }
 
 // DocbankHealth reports whether the daemon can resolve its Docbank API key.
@@ -760,11 +761,7 @@ type IssueRef struct {
 	Status      string `json:"status"`
 }
 
-// ShowIssueRequest is GET /api/v1/projects/{id}/issues/{ref}. Ref accepts a
-// short_id (e.g. "abc4"), a qualified short_id (e.g. "kata#abc4"), or a
-// 26-char ULID; the daemon's path resolver picks the matching column.
-// IncludeDeleted=true allows fetching soft-deleted issues; default returns 404
-// for them.
+// CommentSelectors are the query filters for an issue's comments.
 type CommentSelectors struct {
 	Thread  string `query:"thread,omitempty"`
 	Inbound string `query:"inbound,omitempty"`
@@ -775,6 +772,11 @@ type CommentSelectors struct {
 // CommentOut adds authorized graph annotations to a persisted comment.
 type CommentOut = commentref.Record
 
+// ShowIssueRequest is GET /api/v1/projects/{id}/issues/{ref}. Ref accepts a
+// short_id (e.g. "abc4"), a qualified short_id (e.g. "kata#abc4"), or a
+// 26-char ULID; the daemon's path resolver picks the matching column.
+// IncludeDeleted=true allows fetching soft-deleted issues; default returns 404
+// for them.
 type ShowIssueRequest struct {
 	CommentSelectors
 	ProjectID      int64  `path:"project_id" required:"true"`

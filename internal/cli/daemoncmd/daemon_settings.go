@@ -30,12 +30,13 @@ import (
 // config.toml and applies them to the running daemon. It can connect Docbank
 // or switch to per-person tokens, both of which require a restart.
 type daemonSettings struct {
-	mu          sync.Mutex
-	config      config.DaemonConfig
-	storageID   string
-	zone        atomic.Pointer[string]
-	backups     func(config.BackupConfig) error
-	backupError func() string
+	mu             sync.Mutex
+	config         config.DaemonConfig
+	storageID      string
+	zone           atomic.Pointer[string]
+	backups        func(config.BackupConfig) error
+	backupError    func() string
+	backupPrepared func() bool
 	// startHelper runs a kata command that outlives this daemon's restart; nil
 	// when the daemon can't restart itself.
 	startHelper func(exited func(err error, output string), args ...string) error
@@ -282,7 +283,7 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 	if !filepath.IsAbs(b.Dir) {
 		return settingsValidationError("backup.dir", "backup folder must be absolute")
 	}
-	create := b.Dir != s.config.Backup.Dir
+	create := b.Dir != s.config.Backup.Dir || (s.backupPrepared != nil && !s.backupPrepared())
 	if err := checkBackupFolder(filepath.Join(b.Dir, s.storageID), create); err != nil {
 		return err
 	}

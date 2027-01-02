@@ -1,0 +1,1 @@
+CREATE INDEX idx_events_issue_status ON events(issue_uid, id) WHERE type IN ('issue.created','issue.snapshot','issue.restated','issue.closed','issue.reopened','issue.moved') OR (type = 'issue.updated' AND (payload::jsonb -> 'status' IS NOT NULL OR payload::jsonb -> 'closed_at' IS NOT NULL));

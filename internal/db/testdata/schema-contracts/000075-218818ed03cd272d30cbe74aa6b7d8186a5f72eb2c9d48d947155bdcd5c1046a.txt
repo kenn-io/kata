@@ -1,0 +1,1 @@
+Let a project hold several refused groups of changes at once.

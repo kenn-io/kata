@@ -83,6 +83,7 @@ func CheckWithBackend(name string, run func(*testing.T, db.Storage, Backend) err
 var storageScenarios = []Scenario{
 	{name: "live claims by issues", methods: []string{"CreateProject", "CreateIssue", "AcquireClaim", "ReleaseClaim", "LiveClaimsByIssues"}, run: checkLiveClaimsByIssues},
 	{name: "effective close messages", methods: []string{"CreateProject", "CreateIssue", "CloseIssue", "ReopenIssue", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping", "ClaimIssueSyncBinding", "InsertRemoteEvent", "EffectiveCloseMessages"}, run: checkEffectiveCloseMessages},
+	{name: "issue status history", methods: []string{"CreateProject", "CreateIssue", "EditIssue", "PatchIssueMetadata", "CloseIssue", "ReopenIssue", "MoveIssueProject", "InsertRemoteEvent", "EventsAfter"}, run: checkIssueStatusHistory},
 	{name: "comment display", run: checkCommentDisplay},
 	{name: "comment display moved export", runWithBackend: checkCommentDisplayMovedExport},
 	{name: "event transcript", runWithBackend: CheckEventTranscript},
@@ -264,6 +265,7 @@ var storageScenarios = []Scenario{
 	{name: "issue status archive fence", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "RemoveProject", "RestoreProject", "IssueSyncStatusByBinding"}, run: checkIssueStatusArchiveFence},
 	{name: "issue status locator", methods: []string{"CreateIssue", "CreateProject", "CloseIssue", "ClaimIssueSyncBinding", "SoftDeleteIssue", "UpsertIssueSyncBinding", "UpsertImportMapping"}, runWithBackend: checkIssueStatusLocator},
 	{name: "issue status locator providers", methods: []string{"CreateIssue", "CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusLocatorProviders},
+	{name: "issue move mapping collision within tree", methods: []string{"CreateProject", "CreateIssue", "CreateLink", "UpsertImportMapping", "MoveIssueProject", "ImportMappingBySource"}, run: checkIssueMoveMappingCollisionWithinTree},
 	{name: "issue status move", methods: []string{"CreateProject", "CreateIssue", "CloseIssueWithEvents", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusMove},
 	{name: "issue status settings keep content cursor", methods: []string{"CreateProject", "UpsertIssueSyncBinding"}, run: checkIssueStatusSettingsKeepContentCursor},
 	{name: "issue status page isolates invalid mapping", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusPageIsolatesInvalidMapping},
@@ -331,6 +333,7 @@ var storageScenarios = []Scenario{
 	{name: "search close message ranking", methods: []string{"SearchFTS"}, run: checkCloseMessageRanking},
 	{name: "search close message words", methods: []string{"SearchFTS", "CloseIssue", "MoveIssueProject"}, run: checkCloseMessageWords},
 	{name: "search close messages", methods: []string{"SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchCloseMessages},
+	{name: "search long text", methods: []string{"CreateIssue", "CreateComment", "SearchFTS"}, run: checkSearchLongText},
 	{name: "search status", methods: []string{"SearchFTS", "SearchFTSAny"}, run: checkSearchStatus},
 	{name: "lookalike keeps rewritten body duplicate", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeKeepsRewrittenBodyDuplicate},
 	{name: "lookalike finds equivalent title", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeFindsEquivalentTitle},
@@ -360,7 +363,7 @@ var storageScenarios = []Scenario{
 		name: "projects",
 		methods: []string{
 			"CreateProject", "CreateProjectAndEvent", "CreateProjectWithUID", "CreateProjectWithUIDAndEvent",
-			"ListProjects", "ListProjectsIncludingArchived", "ProjectByID", "ProjectByName",
+			"ListProjects", "ListProjectsIncludingArchived", "ListProjectsIncludingArchivedTx", "ProjectByID", "ProjectByName",
 			"ProjectByNameIncludingArchived", "ProjectByUID", "ProjectByUIDTx", "RenameProject", "RenameProjectAndEvent",
 		},
 		run: checkProjects,

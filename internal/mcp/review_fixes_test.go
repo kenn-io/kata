@@ -1741,7 +1741,7 @@ func TestNextExaminesAllReadyIssuesOnOlderDaemon(t *testing.T) {
 			assert.False(t, request.URL.Query().Has("limit"))
 			const count = 101
 			issues := make([]any, 0, count)
-			for index := 0; index < count; index++ {
+			for index := range count {
 				issue := globalIssueJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project", fmt.Sprintf("i%03d", index))
 				issue["uid"] = fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G%04d", index)
 				issue["priority"] = 4

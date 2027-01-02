@@ -26,7 +26,7 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-// Cron commands are finite API clients. The daemon schedules recurring
+// NewCronCmd builds the cron commands, which are finite API clients. The daemon schedules recurring
 // issue jobs; external adapters schedule execution and launch processes.
 func NewCronCmd() *cobra.Command {
 	command := &cobra.Command{

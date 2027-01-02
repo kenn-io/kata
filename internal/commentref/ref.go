@@ -30,11 +30,11 @@ func Parse(input string) (Ref, error) {
 	if uid.Valid(strings.ToUpper(input)) {
 		return Ref{UID: strings.ToUpper(input)}, nil
 	}
-	colon := strings.LastIndexByte(input, ':')
-	if colon < 0 {
+	left, suffix, ok := strings.CutLast(input, ":")
+	if !ok {
 		return Ref{}, ErrInvalidRef
 	}
-	left, suffix := input[:colon], strings.ToLower(input[colon+1:])
+	suffix = strings.ToLower(suffix)
 	if len(suffix) < MinLength || !shortid.Valid(suffix) {
 		return Ref{}, ErrInvalidRef
 	}
@@ -47,8 +47,8 @@ func Parse(input string) (Ref, error) {
 	}
 	// Project names retain their case, unlike the issue short ID.
 	project := ""
-	if pos := strings.LastIndex(left, "#"); pos >= 0 {
-		project = left[:pos]
+	if name, _, qualified := strings.CutLast(left, "#"); qualified {
+		project = name
 	}
 	if issue.ShortID == "c" || issue.ULID != "" {
 		return Ref{}, ErrInvalidRef

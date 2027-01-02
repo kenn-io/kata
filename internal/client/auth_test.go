@@ -1085,7 +1085,7 @@ func writeAuthConfig(home, tok string) error {
 
 // writeRawConfig writes config.toml verbatim under home.
 func writeRawConfig(home, body string) error {
-	return os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600)
+	return os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600) //nolint:gosec // G703: home is the temporary KATA_HOME of the calling test
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

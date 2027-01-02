@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-30
+last_edited: 2027-01-01
 ---
 
 # CLI reference
@@ -1293,6 +1293,8 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
+PostgreSQL stores at most 1 MB of search data for one text. Kata saves a title and body, or a comment, that needs more, and indexes the single words in its first 100,000 characters. A list of about 10,000 links can reach that limit. Search for words near the start of such a text. A whole link or path is found there only until one of its words has occurred 256 times.
+
 <a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
 words, and words with full-width digits, inside unspaced text: `kata search 登录`
@@ -1424,6 +1426,10 @@ On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
 byte order mark. In Windows PowerShell 5.1, `>` writes UTF-16, so convert
 that file to UTF-8 first. Pass the converted file with `--body-file`, because
 piping it in PowerShell 5.1 replaces non-ASCII characters with `?`.
+
+Kata refuses a NUL character (U+0000) in any text, such as a cut-off log passed
+with `--body-file`. Remove it first, for example with
+`tr -d '\000' < log.txt > clean.txt`.
 
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
@@ -2894,9 +2900,10 @@ sent through the pipe.
 Keep reading stdout until Kata exits. A write to a full pipe can block shutdown.
 Without the flag, closing stdin has no effect.
 
-`kata digest` groups recent activity by actor. Use `kata audit closes` to review
-close discipline and find lazy or duplicate closes. Each close has its own
-row, so reopening and closing an issue again preserves earlier sessions.
+`kata digest` groups recent activity by actor and shows each project's current
+name. Use `kata audit closes` to review close discipline and find lazy or
+duplicate closes. Each close has its own row, so reopening and closing an issue
+again preserves earlier sessions.
 
 ```sh
 kata audit closes --issue spoke-project#abc4 --json
@@ -4357,7 +4364,9 @@ read. Without `--reuse-existing`, each add or link creates a reference.
 
 `<attachment>` accepts a full ID or a unique suffix, and uploads are limited to
 256 MiB per file. `get` checks the stored byte count before publishing and
-requires `--force` to replace a destination. `rm` clears only that file's
+requires `--force` to replace a destination. Without `-o`, it saves the file
+under its own name in the current folder, unless that name starts with a dot or
+contains a colon. `rm` clears only that file's
 metadata key. All commands support the usual output modes.
 
 To point the daemon for the current `KATA_HOME` at a Docbank, run
@@ -4374,9 +4383,9 @@ ask once before writing and then restart running daemons; pass `--yes` to skip
 the question. Both forms reject `--daemon`. `--trust-private-network`, allowed
 only with `--url`, permits a plain-HTTP Docbank on a trusted private network.
 
-JSON output is `{"kata_api_version":1,"local":true,"folder":"/kata","changed":true}`
+JSON output is `{"kata_api_version":1,"local":true,"home":"/abs/vault","folder":"/kata","changed":true}`
 for the local form and `{"kata_api_version":1,"local":false,"url":"https://docbank.example","folder":"/kata","key_file":"/abs/path","changed":true}`
-for the remote form. Agent output is `OK docbank-setup local=true folder=/kata changed=true`
+for the remote form. Agent output is `OK docbank-setup local=true home=/abs/vault folder=/kata changed=true`
 or `OK docbank-setup url=<url> folder=/kata changed=true`. See
 [Configure the daemon](../guide/attachments.md#configure-the-daemon) for what
 setup writes, when it refuses, and what a rerun does.

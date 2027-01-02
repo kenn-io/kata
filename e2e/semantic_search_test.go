@@ -522,23 +522,23 @@ func runKataSearchCLI(t *testing.T, bin, repoDir string, env []string, query str
 // surfaces as a clear message instead of a bare timeout.
 func waitForSemanticHit(t *testing.T, client *http.Client, baseURL, pidStr, query, shortID string, daemonStderr *safeBuffer) searchResult {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
 	var lastSearch string
-	for time.Now().Before(deadline) {
+	var res searchResult
+	if !waitUntil(t, 15*time.Second, 100*time.Millisecond, func() bool {
 		status, body := searchStatus(t, client, baseURL, pidStr, query, "hybrid")
 		lastSearch = string(body)
-		if status == http.StatusOK {
-			var res searchResult
-			require.NoErrorf(t, json.Unmarshal(body, &res), "decode search response: %s", body)
-			if hit, ok := findHit(res, shortID); ok && slices.Contains(hit.MatchedIn, "semantic") {
-				return res
-			}
+		if status != http.StatusOK {
+			return false
 		}
-		time.Sleep(100 * time.Millisecond)
+		res = searchResult{}
+		require.NoErrorf(t, json.Unmarshal(body, &res), "decode search response: %s", body)
+		hit, ok := findHit(res, shortID)
+		return ok && slices.Contains(hit.MatchedIn, "semantic")
+	}) {
+		t.Fatalf("query %q never surfaced issue %s via the vector leg.\nlast search: %s\nlast /health: %s\ndaemon stderr: %s",
+			query, shortID, lastSearch, embeddingHealth(t, client, baseURL), daemonStderr.String())
 	}
-	t.Fatalf("query %q never surfaced issue %s via the vector leg.\nlast search: %s\nlast /health: %s\ndaemon stderr: %s",
-		query, shortID, lastSearch, embeddingHealth(t, client, baseURL), daemonStderr.String())
-	return searchResult{}
+	return res
 }
 
 // embeddingHealth fetches /health and returns the embeddings block as a string
@@ -569,9 +569,8 @@ func embeddingHealth(t *testing.T, client *http.Client, baseURL string) string {
 // timeout it reports the last /health snapshot and daemon stderr.
 func waitForBacklogZero(t *testing.T, client *http.Client, baseURL string, daemonStderr *safeBuffer) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
 	var last string
-	for time.Now().Before(deadline) {
+	drained := waitUntil(t, 15*time.Second, 100*time.Millisecond, func() bool {
 		last = embeddingHealth(t, client, baseURL)
 		// Embeddings is a pointer so a missing block cannot decode to a
 		// zero struct and vacuously satisfy backlog == 0.
@@ -581,13 +580,10 @@ func waitForBacklogZero(t *testing.T, client *http.Client, baseURL string, daemo
 				Backlog    int64 `json:"backlog"`
 			} `json:"embeddings"`
 		}
-		if err := json.Unmarshal([]byte(last), &health); err == nil &&
-			health.Embeddings != nil && health.Embeddings.Configured && health.Embeddings.Backlog == 0 {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatalf("embeddings backlog never reached 0.\nlast /health: %s\ndaemon stderr: %s", last, daemonStderr.String())
+		return json.Unmarshal([]byte(last), &health) == nil &&
+			health.Embeddings != nil && health.Embeddings.Configured && health.Embeddings.Backlog == 0
+	})
+	require.Truef(t, drained, "embeddings backlog never reached 0.\nlast /health: %s\ndaemon stderr: %s", last, daemonStderr.String())
 }
 
 // startDaemonCmd is startDaemon (see hooks_test.go) but also returns the

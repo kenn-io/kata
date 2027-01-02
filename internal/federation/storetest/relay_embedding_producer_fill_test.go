@@ -123,7 +123,8 @@ func TestEmbeddingProducerFillConnectionBounds(t *testing.T) {
 				t.Cleanup(func() {
 					cancel()
 					select {
-					case <-done:
+					case err := <-done:
+						require.ErrorIs(t, err, context.Canceled)
 					case <-time.After(20 * time.Second):
 						t.Error("worker did not stop")
 					}

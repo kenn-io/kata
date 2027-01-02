@@ -471,10 +471,9 @@ func (c *Client) Close(ctx context.Context, projectID int64, ref, actor string) 
 func (c *Client) CloseWithEvidence(
 	ctx context.Context, projectID int64, ref string, in CloseInput,
 ) (*MutationResp, error) {
-	body := api.CloseActionRequestBody{ //nolint:modernize // Embedded wire type is required by the current compiler.
-		ActionRequestBody: api.ActionRequestBody{
-			Actor: in.Actor, Reason: in.Reason, Message: in.Message, Source: "tui", Evidence: in.Evidence,
-		}}
+	body := api.CloseActionRequestBody{
+		Actor: in.Actor, Reason: in.Reason, Message: in.Message, Source: "tui", Evidence: in.Evidence,
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -1368,6 +1367,7 @@ func (c *Client) listIssueEvents(ctx context.Context, projectID int64, ref strin
 	}
 }
 
+// CurrentEventID returns the newest event ID.
 // A poll beyond the event head returns the daemon's durable reset cursor
 // without reading history. If the probe fails, replay from zero as usual.
 func (c *Client) CurrentEventID(ctx context.Context) int64 {

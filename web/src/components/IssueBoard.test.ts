@@ -1318,6 +1318,18 @@ describe('IssueBoard density, collapsing, and comments', () => {
     expect(cardButton('Choose a schema').hasAttribute('title')).toBe(false)
   })
 
+  it('shows the year on starts and deadlines outside the current year', async () => {
+    const issues = [{ ...triage, scheduled_on_date: '2027-02-01', deadline_on_date: '2026-08-31' }]
+    const view = render(IssueBoard, { props: baseProps({ issues, today: '2026-12-31' }) })
+    expect(screen.getByText("Starts Feb 1 '27")).toBeTruthy()
+    expect(screen.getByText('Aug 31')).toBeTruthy()
+
+    await view.rerender({ today: '2027-01-01' })
+
+    expect(screen.getByText('Starts Feb 1')).toBeTruthy()
+    expect(screen.getByText("Aug 31 '26")).toBeTruthy()
+  })
+
   it("follows the shell's date, so a board left open past midnight updates its markers", async () => {
     const scheduled = { ...triage, scheduled_on_date: '2026-06-10' }
     const view = render(IssueBoard, {

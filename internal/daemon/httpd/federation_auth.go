@@ -38,6 +38,12 @@ type FederationAuthorization struct {
 	peerCheck        db.ProjectAccessTransactionCheck
 }
 
+// Principal returns the authenticated federation principal and target project
+// snapshot captured when this authorization was evaluated.
+func (a FederationAuthorization) Principal() FederationPrincipal {
+	return a.principal
+}
+
 type federationAuthorizationContextKey struct{}
 
 type cachedFederationAuthorization struct {

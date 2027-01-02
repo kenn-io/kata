@@ -151,23 +151,18 @@ func waitForFederatedTitle(
 	timeout time.Duration,
 ) db.Issue {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	var uid string
 	var lastErr error
-	for time.Now().Before(deadline) {
-		var uid string
-		err := store.QueryRowContext(t.Context(),
+	found := waitUntil(t, timeout, 25*time.Millisecond, func() bool {
+		lastErr = store.QueryRowContext(t.Context(),
 			`SELECT uid FROM issues WHERE title = ?`, title).Scan(&uid)
-		if err == nil {
-			issue, err := store.IssueByUID(t.Context(), uid, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			return issue
-		}
-		lastErr = err
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatalf("federated issue title %q was not materialized: %v\ndaemon stderr: %s",
+		return lastErr == nil
+	})
+	require.Truef(t, found, "federated issue title %q was not materialized: %v\ndaemon stderr: %s",
 		title, lastErr, daemonStderr.String())
-	return db.Issue{}
+	issue, err := store.IssueByUID(t.Context(), uid, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	return issue
 }
 
 func waitForFoldedProjectionMatch(
@@ -180,18 +175,16 @@ func waitForFoldedProjectionMatch(
 	daemonStderr *safeBuffer,
 ) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	var lastHub, lastSpoke db.FoldProjection
-	for time.Now().Before(deadline) {
+	if waitUntil(t, 10*time.Second, 50*time.Millisecond, func() bool {
 		var err error
 		lastHub, lastSpoke, err = foldedProjections(t, hub, spoke, hubProjectID, spokeProjectID, hubAfterID)
 		require.NoError(t, err)
-		if assert.ObjectsAreEqual(lastHub.Issues, lastSpoke.Issues) &&
+		return assert.ObjectsAreEqual(lastHub.Issues, lastSpoke.Issues) &&
 			assert.ObjectsAreEqual(lastHub.Comments, lastSpoke.Comments) &&
-			assert.ObjectsAreEqual(lastHub.Labels, lastSpoke.Labels) {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+			assert.ObjectsAreEqual(lastHub.Labels, lastSpoke.Labels)
+	}) {
+		return
 	}
 	assert.Equal(t, lastHub.Issues, lastSpoke.Issues)
 	assert.Equal(t, lastHub.Comments, lastSpoke.Comments)

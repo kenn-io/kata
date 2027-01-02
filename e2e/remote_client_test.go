@@ -322,27 +322,21 @@ func freeTCPPort(t *testing.T) int {
 // or the deadline expires.
 func waitForPing(t *testing.T, base string, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: time.Second}
-	for time.Now().Before(deadline) {
+	answered := waitUntil(t, timeout, 50*time.Millisecond, func() bool {
 		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/api/v1/ping", nil)
 		require.NoError(t, reqErr)
 		resp, err := client.Do(req)
-		if err == nil {
-			body, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				var info struct {
-					OK bool `json:"ok"`
-				}
-				if json.Unmarshal(body, &info) == nil && info.OK {
-					return
-				}
-			}
+		if err != nil {
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("daemon at %s did not answer /api/v1/ping within %s", base, timeout)
+		defer func() { _ = resp.Body.Close() }()
+		var info struct {
+			OK bool `json:"ok"`
+		}
+		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&info) == nil && info.OK
+	})
+	require.Truef(t, answered, "daemon at %s did not answer /api/v1/ping within %s", base, timeout)
 }
 
 // runRemoteCmd runs a kata subcommand and asserts success, dumping

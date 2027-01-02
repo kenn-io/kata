@@ -401,3 +401,28 @@ func TestDigest_GlobalEndpoint(t *testing.T) {
 	assert.Equal(t, int64(0), body.ProjectID, "global digest reports project_id=0")
 	assert.GreaterOrEqual(t, body.Totals.Created, 1)
 }
+
+func TestDigestUsesCurrentProjectName(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "shop")
+	_ = daemontest.CreateIssueAs(t, env, pid, "alice", "before the rename")
+	_, err := env.DB.RenameProject(t.Context(), pid, "store")
+	require.NoError(t, err)
+	_ = daemontest.CreateIssueAs(t, env, pid, "alice", "after the rename")
+
+	for _, path := range []string{"/api/v1/digest", daemontest.ProjectPath(pid) + "/digest"} {
+		var body struct {
+			Actors []struct {
+				Issues []struct {
+					ProjectName string `json:"project_name"`
+				} `json:"issues"`
+			} `json:"actors"`
+		}
+		daemontest.EnvGetJSON(t, env, path+"?since="+url.QueryEscape(daemontest.Rfc3339Offset(-time.Hour)), &body)
+		require.Len(t, body.Actors, 1, path)
+		require.Len(t, body.Actors[0].Issues, 2, path)
+		for _, issue := range body.Actors[0].Issues {
+			assert.Equal(t, "store", issue.ProjectName, path)
+		}
+	}
+}

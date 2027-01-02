@@ -18,8 +18,8 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// Generate valid schedules and nonblank Unicode titles. The date/interval
-// subset keeps recurrence evaluation cheap.
+// Generate valid schedules and nonblank Unicode titles without NUL, which the
+// API refuses. The date/interval subset keeps recurrence evaluation cheap.
 func drawRecurrenceFields(ht *hegel.T) (rule, date, title string) {
 	first := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	last := time.Date(2100, 12, 31, 0, 0, 0, 0, time.UTC)
@@ -28,7 +28,7 @@ func drawRecurrenceFields(ht *hegel.T) (rule, date, title string) {
 	frequency := hegel.Draw(ht, hegel.SampledFrom([]string{"DAILY", "WEEKLY", "MONTHLY", "YEARLY"}))
 	interval := hegel.Draw(ht, hegel.Integers(1, 30))
 	rule = fmt.Sprintf("FREQ=%s;INTERVAL=%d", frequency, interval)
-	return rule, date, "Review " + hegel.Draw(ht, hegel.Text().MaxSize(128))
+	return rule, date, "Review " + hegel.Draw(ht, hegel.Text().MinCodepoint(1).MaxSize(128))
 }
 
 func TestPatchRecurrenceLocalCompatibilityProperty(t *testing.T) {

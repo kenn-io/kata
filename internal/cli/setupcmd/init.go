@@ -45,28 +45,43 @@ func init() { cli.LinkFolder = initForOffer }
 // initForOffer runs kata init with the --workspace limits and --as actor.
 func initForOffer(ctx context.Context, baseURL, start string) (string, error) {
 	var opts initOptions
-	if err := checkExplicitWorkspaceBinding(start, &opts); err != nil {
+	if err := checkWorkspaceBinding(start, &opts); err != nil {
 		return "", err
 	}
 	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	return callInit(ctx, baseURL, start, cli.CallInitOpts{Actor: actor, SkipLocalWrites: opts.SkipLocalWrites})
 }
 
-// checkExplicitWorkspaceBinding refuses an explicit --workspace whose binding
-// lives outside it and would be changed, or whose symlink resolves elsewhere.
-func checkExplicitWorkspaceBinding(workspace string, opts *initOptions) error {
-	if cli.Flags.Workspace == "" {
-		return nil
-	}
+// checkWorkspaceBinding refuses a binding whose symlink resolves outside the
+// workspace, and an explicit --workspace whose binding lives outside it and
+// would be changed. It runs before Kata starts or contacts a daemon.
+func checkWorkspaceBinding(workspace string, opts *initOptions) error {
 	paths, err := config.DiscoverPaths(workspace)
 	if err != nil {
 		return nil
 	}
 	dest := config.WriteDestination(paths, workspace)
+	if cli.Flags.Workspace == "" {
+		_, err := bindingTarget(bindingBoundary(paths, workspace), filepath.Join(dest, config.ProjectConfigFilename))
+		return err
+	}
 	if paths.WorkspaceRoot != "" && !sameAgentHookFile(dest, workspace) {
 		return checkEnclosingBinding(workspace, dest, opts)
 	}
 	return checkBindingLinks(workspace, dest)
+}
+
+// bindingBoundary is the folder that the binding file must stay inside. Without
+// --workspace, a folder in a repository may share the repository's own binding.
+func bindingBoundary(paths config.DiscoveredPaths, start string) string {
+	switch {
+	case cli.Flags.Workspace != "":
+		return start
+	case paths.GitRoot != "":
+		return paths.GitRoot
+	default:
+		return config.WriteDestination(paths, start)
+	}
 }
 
 func checkEnclosingBinding(workspace, dest string, opts *initOptions) error {
@@ -181,7 +196,7 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 				return err
 			}
 			opts.Project = cli.Flags.Project
-			if err := checkExplicitWorkspaceBinding(startPath, &opts); err != nil {
+			if err := checkWorkspaceBinding(startPath, &opts); err != nil {
 				return err
 			}
 			callOpts, err := prepareInitHookOptions(cmd.Context(), cli.CallInitOpts(opts))
@@ -343,12 +358,8 @@ func runNameInit(ctx context.Context, baseURL string, in cli.LocalInit, opts cli
 	if opts.SkipLocalWrites {
 		return formatInitOutput(bs, resp.Project.Name, dest, resp.Created, resp.Created, nil, "")
 	}
-	bindingPath := filepath.Join(dest, config.ProjectConfigFilename)
-	if cli.Flags.Workspace != "" {
-		bindingPath, err = bindingTarget(in.StartPath, bindingPath)
-	} else {
-		bindingPath, err = pathresolve.EvalSymlinksAllowMissing(bindingPath)
-	}
+	// The link can change while the daemon answers.
+	bindingPath, err := bindingTarget(bindingBoundary(in.Disc, in.StartPath), filepath.Join(dest, config.ProjectConfigFilename))
 	if err != nil {
 		return "", err
 	}
