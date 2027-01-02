@@ -216,7 +216,7 @@ func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectI
 	return localEvents, localArtifacts, false, nil
 }
 
-func (b relayResetBackend) RequeueLocalRelayArtifact(ctx context.Context, projectID int64, projectUID string, preserved feddb.RelayPreservedArtifact, upstreamGrant db.FederationEnrollment) error {
+func (b relayResetBackend) RequeueLocalRelayArtifact(ctx context.Context, projectID int64, projectUID string, preserved feddb.RelayPreservedArtifact, grants ...db.FederationEnrollment) error {
 	var rawManifest, title, body string
 	err := b.tx.QueryRowContext(ctx,
 		`SELECT a.manifest, i.title, i.body
@@ -239,7 +239,7 @@ func (b relayResetBackend) RequeueLocalRelayArtifact(ctx context.Context, projec
 		manifest.InputHash != embedding.ArtifactInputHash(embedding.EmbedText(title, body)) {
 		return nil
 	}
-	return mapSQLError(queueRelayBodyTx(feddb.WithRelayForwardPath(ctx, preserved.Path), b.tx, projectID, projectUID, db.RelayStreamArtifact, preserved.Digest, preserved.Digest, []byte(rawManifest), b.d.instanceUID, upstreamGrant), nil)
+	return mapSQLError(queueRelayBodyTx(feddb.WithRelayForwardPath(ctx, preserved.Path), b.tx, projectID, projectUID, db.RelayStreamArtifact, preserved.Digest, preserved.Digest, []byte(rawManifest), b.d.instanceUID, grants...), nil)
 }
 
 func (b relayResetBackend) RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error {

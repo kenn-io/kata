@@ -57,16 +57,20 @@ var ErrRelayResetNeedsUpstream = errors.New("relay has no installed root checkpo
 // endpoint digests at a single reset epoch so peers can detect backup rollbacks
 // and sequence-identity divergence on either side.
 type RelayCursorState struct {
-	EventEmitted        int64
-	EventAcknowledged   int64
-	EventHead           int64
-	EventHeadDigest     string
-	EventAccepted       int64
-	EventAcceptedDigest string
-	ReceiptAcknowledged int64
-	ReceiptHead         int64
-	ReceiptHeadDigest   string
-	ReceiptAccepted     int64
+	EventEmitted           int64
+	EventAcknowledged      int64
+	EventHead              int64
+	EventHeadDigest        string
+	EventAccepted          int64
+	EventAcceptedDigest    string
+	ReceiptAcknowledged    int64
+	ReceiptHead            int64
+	ReceiptHeadDigest      string
+	ReceiptAccepted        int64
+	ArtifactEmitted        int64
+	ArtifactAcknowledged   int64
+	ArtifactAccepted       int64
+	ArtifactAcceptedDigest string
 }
 
 // RelayRootRollbackQuery carries the upstream hub's advertised stream heads and

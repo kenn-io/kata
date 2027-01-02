@@ -1846,3 +1846,229 @@ func TestRelayRestoredIntermediateRelayWithPendingArtifactCatchesUp(t *testing.T
 		}
 	}
 }
+
+func TestRelayPendingArtifactOnPurgedIssueDoesNotBlockPurgeConvergence(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-mid")
+			leaf1 := federationtest.NewRelayMatrixNode(t, backend, "leaf-author")
+			leaf2 := federationtest.NewRelayMatrixNode(t, backend, "leaf-sibling")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-mid-proj", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf1, "leaf-author-proj", false)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf2, "leaf-sibling-proj", false)
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+			federationtest.SyncRelayMatrixNode(t, leaf2)
+
+			// 1. Back up the relay after accepting L1 from leaf1, before forwarding L1.
+			l1, _, err := leaf1.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf1.Project.ID, Title: "Leaf task L1", Author: leaf1.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, leaf1)
+			relayBackup := collectPreparedRelayBackupRecords(t, relay.Store)
+
+			// 2. Converge L1, create and converge L2, then retain unuploaded
+			// embeddings for both L2 (about to be purged) and L1 (stays live) on leaf1.
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.SyncRelayMatrixNode(t, leaf2)
+			}
+			l2, _, err := leaf1.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf1.Project.ID, Title: "Leaf task L2 to purge with pending artifact", Author: leaf1.Account,
+			})
+			require.NoError(t, err)
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf2)
+			}
+
+			leafL2, err := leaf1.Store.IssueByUID(ctx, l2.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			l2Art := relayBackupArtifact(t, root, leafL2)
+			durable, err := leaf1.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, l2Art)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			leafL1, err := leaf1.Store.IssueByUID(ctx, l1.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			l1Art := relayBackupArtifact(t, root, leafL1)
+			durable, err = leaf1.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, l1Art)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			// 3. Purge L2 on root.
+			rootL2, err := root.Store.IssueByUID(ctx, l2.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			_, err = root.Store.PurgeIssue(rootCtx, rootL2.ID, root.Account, nil)
+			require.NoError(t, err)
+
+			// 4. Restore relay, sync relay first, leaf1 twice (expecting rewind
+			// then convergence), then all nodes three times.
+			restoredRelay := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRelay.ImportReplay(ctx, relayBackup, db.ImportOptions{}))
+			relay.Store = restoredRelay
+			relay.Serve(t)
+
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			leaf1Binding, err := leaf1.Store.FederationBindingByProject(ctx, leaf1.Project.ID)
+			require.NoError(t, err)
+			_ = federation.SyncFederationOnce(ctx, leaf1.Store, leaf1Binding, leaf1.Credential)
+			for range 3 {
+				leaf1Binding, err = leaf1.Store.FederationBindingByProject(ctx, leaf1.Project.ID)
+				require.NoError(t, err)
+				require.NoError(t, federation.SyncFederationOnce(ctx, leaf1.Store, leaf1Binding, leaf1.Credential))
+			}
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.SyncRelayMatrixNode(t, leaf2)
+			}
+
+			leaf1Binding, err = leaf1.Store.FederationBindingByProject(ctx, leaf1.Project.ID)
+			require.NoError(t, err)
+			require.Greater(t, leaf1Binding.RelayConfig.ResetEpoch, int64(1), "leaf1 must advance past epoch 1 after purge")
+
+			for _, node := range []*federationtest.RelayMatrixNode{root, relay, leaf1, leaf2} {
+				_, gErr := node.Store.IssueByUID(ctx, l2.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, gErr, db.ErrNotFound, "node %s still has purged L2", node.Account)
+				_, gErr = node.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, l2Art.Digest)
+				require.ErrorIs(t, gErr, db.ErrNotFound, "node %s still has purged L2 artifact", node.Account)
+				storedL1, gErr := node.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, l1Art.Digest)
+				require.NoError(t, gErr, "node %s missing live L1 artifact", node.Account)
+				require.Equal(t, l1Art.Digest, storedL1.Digest)
+			}
+		})
+	}
+}
+
+func TestRelayRestoredRelayPreservesLocalIssueAndEmbeddingAcrossCatchUp(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-mid")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-one")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-mid-proj", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-one-proj", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			relayBackup := collectPreparedRelayBackupRecords(t, relay.Store)
+
+			// Advance root and relay past the backup.
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			newerRoot, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Newer root task", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			// Restore relay behind newer root work, then create a local issue
+			// AND retain its durable embedding before syncing.
+			restoredRelay := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRelay.ImportReplay(ctx, relayBackup, db.ImportOptions{}))
+			relay.Store = restoredRelay
+			relay.Serve(t)
+
+			localIssue, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: relay.Project.ID, Title: "Post-restore local issue with embedding", Author: relay.Account,
+			})
+			require.NoError(t, err)
+			localArt := relayBackupArtifact(t, root, localIssue)
+			durable, err := relay.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, localArt)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+			}
+
+			for _, node := range []*federationtest.RelayMatrixNode{root, relay, leaf} {
+				_, gErr := node.Store.IssueByUID(ctx, newerRoot.UID, db.IncludeDeletedNo)
+				require.NoError(t, gErr, "node %s missing newer root task", node.Account)
+				_, gErr = node.Store.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
+				require.NoError(t, gErr, "node %s missing post-restore local issue", node.Account)
+				gotArt, gErr := node.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, localArt.Digest)
+				require.NoError(t, gErr, "node %s missing durable embedding for post-restore local issue", node.Account)
+				require.Equal(t, localArt.Digest, gotArt.Digest)
+			}
+		})
+	}
+}
+
+func TestRelayArtifactOnlyAdvancementDetectedOnRestore(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-mid")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-mid-proj", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			issueA, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Artifact issue A", Author: root.Account,
+			})
+			require.NoError(t, err)
+			issueB, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Artifact issue B", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			// Retain artifact A on relay and back up before uploading A.
+			relayA, err := relay.Store.IssueByUID(ctx, issueA.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			artA := relayBackupArtifact(t, root, relayA)
+			durable, err := relay.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artA)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			relayBackup := collectPreparedRelayBackupRecords(t, relay.Store)
+
+			// Upload artifact A and artifact B without any issue edits.
+			relayB, err := relay.Store.IssueByUID(ctx, issueB.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			artB := relayBackupArtifact(t, root, relayB)
+			durable, err = relay.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artB)
+			require.NoError(t, err)
+			require.True(t, durable)
+
+			federationtest.SyncRelayMatrixNode(t, relay)
+
+			// Restore relay from backup (artifact A pending, B absent, event/receipt
+			// cursors identical to root) and sync three times.
+			restoredRelay := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restoredRelay.ImportReplay(ctx, relayBackup, db.ImportOptions{}))
+			relay.Store = restoredRelay
+			relay.Serve(t)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+			}
+
+			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
+			require.NoError(t, err)
+			require.Greater(t, binding.RelayConfig.ResetEpoch, int64(1), "artifact-only advancement must trigger catch-up epoch advance")
+
+			for _, node := range []*federationtest.RelayMatrixNode{root, relay} {
+				gotA, gErr := node.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest)
+				require.NoError(t, gErr, "node %s missing artifact A", node.Account)
+				require.Equal(t, artA.Digest, gotA.Digest)
+				gotB, gErr := node.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artB.Digest)
+				require.NoError(t, gErr, "node %s missing artifact B", node.Account)
+				require.Equal(t, artB.Digest, gotB.Digest)
+			}
+		})
+	}
+}

@@ -262,7 +262,7 @@ func RelayBindingCursorStateTx(ctx context.Context, tx *sql.Tx, bindingUID strin
 				}
 			}
 		}
-		if accepted > 0 && stream == db.RelayStreamEvent {
+		if accepted > 0 && (stream == db.RelayStreamEvent || stream == db.RelayStreamArtifact) {
 			aErr := tx.QueryRowContext(ctx,
 				`SELECT envelope_digest
 				 FROM federation_relay_inbox
@@ -283,6 +283,10 @@ func RelayBindingCursorStateTx(ctx context.Context, tx *sql.Tx, bindingUID strin
 	_, state.ReceiptAcknowledged, state.ReceiptAccepted, state.ReceiptHead, state.ReceiptHeadDigest, _, err = queryStream(db.RelayStreamReceipt)
 	if err != nil {
 		return db.RelayCursorState{}, fmt.Errorf("read relay receipt cursor state: %w", err)
+	}
+	state.ArtifactEmitted, state.ArtifactAcknowledged, state.ArtifactAccepted, _, _, state.ArtifactAcceptedDigest, err = queryStream(db.RelayStreamArtifact)
+	if err != nil {
+		return db.RelayCursorState{}, fmt.Errorf("read relay artifact cursor state: %w", err)
 	}
 	return state, nil
 }

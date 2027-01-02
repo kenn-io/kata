@@ -8257,9 +8257,17 @@ components:
     RelayHandshake:
       additionalProperties: true
       properties:
+        accepted_artifact_digest:
+          type: string
+        accepted_artifact_through:
+          format: int64
+          type: integer
         accepted_event_digest:
           type: string
         accepted_event_through:
+          format: int64
+          type: integer
+        artifact_acknowledged_through:
           format: int64
           type: integer
         binding_uid:

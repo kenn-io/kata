@@ -71,6 +71,22 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		}
 		if accepted.Through > 0 {
 			if err := store.AckRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamArtifact, accepted.Through, accepted.Digest); err != nil {
+				if cursorStore, ok := store.(db.RelayCursorStore); ok {
+					if local, cErr := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch); cErr == nil {
+						behind := accepted.Through > local.ArtifactEmitted
+						if !behind && accepted.Digest != "" {
+							if localDigest, found, dErr := cursorStore.RelayOutboxDigestAt(ctx, c.BindingUID, db.RelayStreamArtifact, c.ResetEpoch, accepted.Through); dErr == nil && (!found || localDigest != accepted.Digest) {
+								behind = true
+							}
+						}
+						if behind {
+							if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
+								return recErr
+							}
+							return errRelayRecoveredNewEpoch
+						}
+					}
+				}
 				return err
 			}
 		}

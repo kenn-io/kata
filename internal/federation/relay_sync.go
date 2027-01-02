@@ -112,7 +112,9 @@ var errRelayRecoveredNewEpoch = errors.New("relay spoke recovered to new epoch")
 func isRelaySpokeBehindHub(ctx context.Context, cursorStore db.RelayCursorStore, handshake *api.RelayHandshake, local db.RelayCursorState, bindingUID string, epoch int64) (bool, error) {
 	if handshake.EventAcknowledgedThrough > local.EventAccepted ||
 		handshake.ReceiptAcknowledgedThrough > local.ReceiptAccepted ||
-		handshake.AcceptedEventThrough > local.EventEmitted {
+		handshake.AcceptedEventThrough > local.EventEmitted ||
+		handshake.ArtifactAcknowledgedThrough > local.ArtifactAccepted ||
+		handshake.AcceptedArtifactThrough > local.ArtifactEmitted {
 		return true, nil
 	}
 	if handshake.AcceptedEventThrough > 0 && handshake.AcceptedEventDigest != "" {
@@ -121,6 +123,15 @@ func isRelaySpokeBehindHub(ctx context.Context, cursorStore db.RelayCursorStore,
 			return false, err
 		}
 		if !found || localDigest != handshake.AcceptedEventDigest {
+			return true, nil
+		}
+	}
+	if handshake.AcceptedArtifactThrough > 0 && handshake.AcceptedArtifactDigest != "" {
+		localDigest, found, err := cursorStore.RelayOutboxDigestAt(ctx, bindingUID, db.RelayStreamArtifact, epoch, handshake.AcceptedArtifactThrough)
+		if err != nil {
+			return false, err
+		}
+		if !found || localDigest != handshake.AcceptedArtifactDigest {
 			return true, nil
 		}
 	}
@@ -377,7 +388,8 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		// acknowledged cursors past post-checkpoint work and hide that history.
 		// Request a fresh checkpoint at handshake.ResetEpoch+1 instead.
 		if handshake.ResetEpoch > c.ResetEpoch && handshake.HasCursors &&
-			(handshake.EventAcknowledgedThrough > 0 || handshake.ReceiptAcknowledgedThrough > 0 || handshake.AcceptedEventThrough > 0) {
+			(handshake.EventAcknowledgedThrough > 0 || handshake.ReceiptAcknowledgedThrough > 0 || handshake.AcceptedEventThrough > 0 ||
+				handshake.ArtifactAcknowledgedThrough > 0 || handshake.AcceptedArtifactThrough > 0) {
 			requestedEpoch = handshake.ResetEpoch + 1
 		}
 		if handshake.ResetRequired || requestedEpoch > 0 {

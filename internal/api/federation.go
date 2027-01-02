@@ -306,16 +306,19 @@ type RelayHandshake struct {
 	// HasCursors reports whether the hub populated the stream cursor and digest
 	// fields below for this enrollment's active epoch so peers can detect backup
 	// rollbacks on either side before exchanging new edits.
-	HasCursors                 bool   `json:"has_cursors,omitempty,omitzero"`
-	EventAcknowledgedThrough   int64  `json:"event_acknowledged_through,omitempty,omitzero"`
-	EventHead                  int64  `json:"event_head,omitempty,omitzero"`
-	EventHeadDigest            string `json:"event_head_digest,omitempty,omitzero"`
-	ReceiptAcknowledgedThrough int64  `json:"receipt_acknowledged_through,omitempty,omitzero"`
-	ReceiptHead                int64  `json:"receipt_head,omitempty,omitzero"`
-	ReceiptHeadDigest          string `json:"receipt_head_digest,omitempty,omitzero"`
-	AcceptedEventThrough       int64  `json:"accepted_event_through,omitempty,omitzero"`
-	AcceptedEventDigest        string `json:"accepted_event_digest,omitempty,omitzero"`
-	RootRollback               bool   `json:"root_rollback,omitempty,omitzero"`
+	HasCursors                  bool   `json:"has_cursors,omitempty,omitzero"`
+	EventAcknowledgedThrough    int64  `json:"event_acknowledged_through,omitempty,omitzero"`
+	EventHead                   int64  `json:"event_head,omitempty,omitzero"`
+	EventHeadDigest             string `json:"event_head_digest,omitempty,omitzero"`
+	ReceiptAcknowledgedThrough  int64  `json:"receipt_acknowledged_through,omitempty,omitzero"`
+	ReceiptHead                 int64  `json:"receipt_head,omitempty,omitzero"`
+	ReceiptHeadDigest           string `json:"receipt_head_digest,omitempty,omitzero"`
+	AcceptedEventThrough        int64  `json:"accepted_event_through,omitempty,omitzero"`
+	AcceptedEventDigest         string `json:"accepted_event_digest,omitempty,omitzero"`
+	ArtifactAcknowledgedThrough int64  `json:"artifact_acknowledged_through,omitempty,omitzero"`
+	AcceptedArtifactThrough     int64  `json:"accepted_artifact_through,omitempty,omitzero"`
+	AcceptedArtifactDigest      string `json:"accepted_artifact_digest,omitempty,omitzero"`
+	RootRollback                bool   `json:"root_rollback,omitempty,omitzero"`
 }
 
 // RelayOfferRequest selects an authenticated stream prefix or exact offered artifact misses.

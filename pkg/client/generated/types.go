@@ -8394,16 +8394,19 @@ func (r RelayEnvelopeResponse) Validate() error {
 }
 
 type RelayHandshake struct {
-	AcceptedEventDigest      *string                   `json:"accepted_event_digest,omitempty"`
-	AcceptedEventThrough     *int64                    `json:"accepted_event_through,omitempty"`
-	BindingUID               string                    `json:"binding_uid" validate:"required"`
-	EmbeddingProducer        *ProjectEmbeddingProducer `json:"embedding_producer,omitempty"`
-	EnrollmentRoot           *RootKeyPin               `json:"enrollment_root,omitempty"`
-	EventAcknowledgedThrough *int64                    `json:"event_acknowledged_through,omitempty"`
-	EventHead                *int64                    `json:"event_head,omitempty"`
-	EventHeadDigest          *string                   `json:"event_head_digest,omitempty"`
-	HasCursors               *bool                     `json:"has_cursors,omitempty"`
-	HubPath                  []string                  `json:"hub_path" validate:"required"`
+	AcceptedArtifactDigest      *string                   `json:"accepted_artifact_digest,omitempty"`
+	AcceptedArtifactThrough     *int64                    `json:"accepted_artifact_through,omitempty"`
+	AcceptedEventDigest         *string                   `json:"accepted_event_digest,omitempty"`
+	AcceptedEventThrough        *int64                    `json:"accepted_event_through,omitempty"`
+	ArtifactAcknowledgedThrough *int64                    `json:"artifact_acknowledged_through,omitempty"`
+	BindingUID                  string                    `json:"binding_uid" validate:"required"`
+	EmbeddingProducer           *ProjectEmbeddingProducer `json:"embedding_producer,omitempty"`
+	EnrollmentRoot              *RootKeyPin               `json:"enrollment_root,omitempty"`
+	EventAcknowledgedThrough    *int64                    `json:"event_acknowledged_through,omitempty"`
+	EventHead                   *int64                    `json:"event_head,omitempty"`
+	EventHeadDigest             *string                   `json:"event_head_digest,omitempty"`
+	HasCursors                  *bool                     `json:"has_cursors,omitempty"`
+	HubPath                     []string                  `json:"hub_path" validate:"required"`
 
 	// PendingArtifactOffers Whether this hub holds artifact offers the presenting enrollment has not accepted yet. Set only on metadata reads by an enrolled relay.
 	PendingArtifactOffers      *bool               `json:"pending_artifact_offers,omitempty"`
