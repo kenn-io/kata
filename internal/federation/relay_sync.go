@@ -225,7 +225,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			return err
 		}
 		next := handshake.ResetEpoch + 1
-		rewound, rootOmitted, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, handshake.RootRollback, validateLease)
+		rewound, rootOmitted, err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, next, validateLease)
 		if err != nil {
 			return errors.Join(err, relayLostAcknowledgements(rewound))
 		}
@@ -539,7 +539,7 @@ func installRelayFreshCheckpoint(ctx context.Context, store db.Storage, binding 
 }
 
 // Rewind before activation so an interrupted recovery retries the same epoch.
-func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, rootRollback bool, validateLease func(context.Context) error) (int, bool, error) {
+func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error) (int, bool, error) {
 	c := binding.RelayConfig
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return 0, false, err
@@ -617,10 +617,17 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 					return n, false, err
 				}
-				installCtx := db.WithRelaySpokeRestorePreserveLocal(db.WithRelayUnactivatedEpochSupersede(ctx))
-				if rootRollback {
-					installCtx = db.WithRelayRootRollbackInstall(installCtx)
-				}
+				// Because this hop is unactivated in c.ResetEpoch, it has
+				// received no post-checkpoint root events since installing
+				// installedRootEpoch; any root-authored event omitted from
+				// this strictly newer manifest came from a superseded or
+				// rolled-back checkpoint and must be dropped rather than
+				// retained as a post-capture edit.
+				installCtx := db.WithRelaySpokeRestorePreserveLocal(
+					db.WithRelayRootRollbackInstall(
+						db.WithRelayUnactivatedEpochSupersede(ctx),
+					),
+				)
 				if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
 					if !errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
 						return n, false, err
@@ -648,37 +655,56 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.Fed
 				}
 				// A restored hub regenerating the same epoch assigns fresh
 				// synthetic snapshot event UIDs, so compare committed entity
-				// sets symmetrically rather than raw snapshot digest: keep the
-				// installed checkpoint unchanged only when the entity sets
-				// match, and require replacement whenever the epoch changed, an
-				// installed entity was omitted, or a restored pre-purge backup
-				// brought back an entity absent from the spoke.
+				// sets rather than raw snapshot digest: require replacement
+				// when the epoch changed, an installed entity was omitted, or
+				// a restored pre-purge backup resurrected an entity whose
+				// creation receipt was already present in the installed
+				// checkpoint (unlike newly created post-restore root issues,
+				// which arrive on the normal event stream).
 				installed := make(map[db.RelayCheckpointEntity]struct{}, len(cpMeta.InstalledEntities))
 				for _, ent := range cpMeta.InstalledEntities {
 					installed[ent] = struct{}{}
 				}
+				installedReceipts := make(map[string]struct{}, len(cpMeta.InstalledReceiptUIDs))
+				for _, uid := range cpMeta.InstalledReceiptUIDs {
+					installedReceipts[uid] = struct{}{}
+				}
 				present := make(map[db.RelayCheckpointEntity]struct{}, len(provenance.Entities)+len(checkpointEvents))
+				provenanceEntities := make(map[db.RelayCheckpointEntity]struct{}, len(provenance.Entities))
+				restoredPurgedEntity := false
 				for _, ref := range provenance.Entities {
-					if ref.Kind != "" && ref.EntityUID != "" {
-						present[db.RelayCheckpointEntity{Kind: ref.Kind, EntityUID: ref.EntityUID}] = struct{}{}
+					if ref.Kind == "" || ref.EntityUID == "" {
+						continue
+					}
+					ent := db.RelayCheckpointEntity{Kind: ref.Kind, EntityUID: ref.EntityUID}
+					present[ent] = struct{}{}
+					provenanceEntities[ent] = struct{}{}
+					if _, ok := installed[ent]; !ok {
+						if _, known := installedReceipts[ref.EventUID]; known {
+							restoredPurgedEntity = true
+						}
 					}
 				}
 				for _, ev := range checkpointEvents {
 					if ev.IssueUID != nil && *ev.IssueUID != "" {
-						present[db.RelayCheckpointEntity{Kind: "issue", EntityUID: *ev.IssueUID}] = struct{}{}
-					}
-				}
-				entitiesDiffer := len(present) != len(installed)
-				if !entitiesDiffer {
-					for ent := range installed {
-						if _, ok := present[ent]; !ok {
-							entitiesDiffer = true
-							break
+						ent := db.RelayCheckpointEntity{Kind: "issue", EntityUID: *ev.IssueUID}
+						present[ent] = struct{}{}
+						if _, ok := installed[ent]; !ok {
+							if _, hasProv := provenanceEntities[ent]; !hasProv {
+								restoredPurgedEntity = true
+							}
 						}
 					}
 				}
+				installedEntityOmitted := false
+				for ent := range installed {
+					if _, ok := present[ent]; !ok {
+						installedEntityOmitted = true
+						break
+					}
+				}
 				manifestRequiresReplacement := checkpoint.Manifest.ResetEpoch > installedRootEpoch ||
-					(installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch == installedRootEpoch && entitiesDiffer)
+					(installedRootEpoch > 0 && checkpoint.Manifest.ResetEpoch == installedRootEpoch && (installedEntityOmitted || restoredPurgedEntity))
 				if supersededBlocked || manifestRequiresReplacement {
 					rootOmitted = true
 				}

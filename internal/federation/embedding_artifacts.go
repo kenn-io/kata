@@ -50,11 +50,16 @@ func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, bindi
 		if len(pending) == 0 {
 			break
 		}
-		pending, err = nextRelayPushBatchEnvelopes(db.RelayStreamArtifact, 0, pending)
+		acked, err := store.RelayAcknowledgedThrough(ctx, c.BindingUID, epoch, db.RelayStreamArtifact)
 		if err != nil {
 			return err
 		}
-		batch := db.RelayBatch{Stream: db.RelayStreamArtifact, Envelopes: pending}
+		after := min(acked, pending[0].Sequence-1)
+		pending, err = nextRelayPushBatchEnvelopes(db.RelayStreamArtifact, after, pending)
+		if err != nil {
+			return err
+		}
+		batch := db.RelayBatch{Stream: db.RelayStreamArtifact, After: after, Envelopes: pending}
 		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 		if err != nil {
 			if currentEpoch && !db.RelayBatchAfterAuthoritative(ctx) {
@@ -77,7 +82,7 @@ func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, bindi
 			if err != nil {
 				return err
 			}
-			batch.Envelopes, batch.Artifacts, err = nextRelayArtifactPushBatch(pending, artifacts)
+			batch.Envelopes, batch.Artifacts, err = nextRelayArtifactPushBatch(after, pending, artifacts)
 			if err != nil {
 				return err
 			}
@@ -128,7 +133,7 @@ func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, bindi
 // non-empty envelope prefix (and matching artifact payloads) whose wire JSON
 // request body fits within relayPushBatchBodyBytes. An oversized first envelope
 // and its payload go alone.
-func nextRelayArtifactPushBatch(envelopes []db.RelayEnvelope, artifacts []embedding.EmbeddingArtifact) ([]db.RelayEnvelope, []embedding.EmbeddingArtifact, error) {
+func nextRelayArtifactPushBatch(after int64, envelopes []db.RelayEnvelope, artifacts []embedding.EmbeddingArtifact) ([]db.RelayEnvelope, []embedding.EmbeddingArtifact, error) {
 	if len(envelopes) <= 1 {
 		return envelopes, artifacts, nil
 	}
@@ -136,11 +141,11 @@ func nextRelayArtifactPushBatch(envelopes []db.RelayEnvelope, artifacts []embedd
 	for _, artifact := range artifacts {
 		byDigest[artifact.Digest] = artifact
 	}
-	overhead, err := relayWireBatchOverhead(db.RelayStreamArtifact, 0)
+	overhead, err := relayWireBatchOverhead(db.RelayStreamArtifact, after)
 	if err != nil {
 		return nil, nil, err
 	}
-	artifactsFieldOverhead, err := relayWireArtifactsFieldOverhead(db.RelayStreamArtifact, 0, overhead)
+	artifactsFieldOverhead, err := relayWireArtifactsFieldOverhead(db.RelayStreamArtifact, after, overhead)
 	if err != nil {
 		return nil, nil, err
 	}

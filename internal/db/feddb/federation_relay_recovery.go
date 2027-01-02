@@ -185,6 +185,12 @@ func RelayCheckpointMetadataTx(ctx context.Context, tx db.Transaction, projectUI
 				for _, ref := range prov.Entities {
 					addEntity(ref.Kind, ref.EntityUID)
 				}
+				meta.InstalledReceiptUIDs = make([]string, 0, len(prov.Receipts))
+				for _, receipt := range prov.Receipts {
+					if receipt.EventUID != "" {
+						meta.InstalledReceiptUIDs = append(meta.InstalledReceiptUIDs, receipt.EventUID)
+					}
+				}
 			}
 			var entities [][]byte
 			if json.Unmarshal(cp.Snapshot.Entities, &entities) == nil {

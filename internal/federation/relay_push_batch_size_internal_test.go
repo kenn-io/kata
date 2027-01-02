@@ -100,6 +100,7 @@ func TestNextRelayArtifactPushBatchMatchesWireBytesAndSplits(t *testing.T) {
 	// and JSON v1 HTML escaping of <, >, &).
 	t.Cleanup(SetRelayPushBatchBodyBytesForTest(twoBatchSize - 1))
 	gotEnvs, gotArts, err := nextRelayArtifactPushBatch(
+		0,
 		[]db.RelayEnvelope{env1, env2, env3},
 		[]embedding.EmbeddingArtifact{art1, art2, art3},
 	)
@@ -118,6 +119,7 @@ func TestNextRelayArtifactPushBatchMatchesWireBytesAndSplits(t *testing.T) {
 	// Set the limit to exact twoBatchSize: both env1 and env2 fit to the byte.
 	t.Cleanup(SetRelayPushBatchBodyBytesForTest(twoBatchSize))
 	gotEnvs, gotArts, err = nextRelayArtifactPushBatch(
+		0,
 		[]db.RelayEnvelope{env1, env2, env3},
 		[]embedding.EmbeddingArtifact{art1, art2, art3},
 	)
@@ -136,6 +138,7 @@ func TestNextRelayArtifactPushBatchMatchesWireBytesAndSplits(t *testing.T) {
 	oversizedEnv, oversizedArt := testRelayArtifactPair(2, 4096)
 	t.Cleanup(SetRelayPushBatchBodyBytesForTest(oneBatchSize))
 	gotEnvs, gotArts, err = nextRelayArtifactPushBatch(
+		0,
 		[]db.RelayEnvelope{env1, oversizedEnv},
 		[]embedding.EmbeddingArtifact{oversizedArt},
 	)
@@ -146,6 +149,7 @@ func TestNextRelayArtifactPushBatchMatchesWireBytesAndSplits(t *testing.T) {
 
 	// Once env2 is first in line, it goes alone even though it exceeds the limit.
 	gotEnvs, gotArts, err = nextRelayArtifactPushBatch(
+		0,
 		[]db.RelayEnvelope{oversizedEnv, env3},
 		[]embedding.EmbeddingArtifact{oversizedArt, art3},
 	)
