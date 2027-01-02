@@ -71,7 +71,8 @@ func FoldEventFromRemoteEvent(ev db.RemoteEvent) db.FoldEvent {
 //   - ExactEdges holds canonical non-parent edges (blocks/related) modified by
 //     explicit link events when neither endpoint is in FullScope.
 //   - EdgeQueryUIDs holds one lookup endpoint per edge in ExactEdges (preferring
-//     an endpoint in issueScope so linking to a popular issue never scans its
+//     the link event's own subject when it is an endpoint in issueScope, then
+//     an endpoint in issueScope, so linking to a popular issue never scans its
 //     link history).
 type ScopedLinkPlan struct {
 	FullScope      map[string]struct{}
@@ -136,7 +137,9 @@ func BuildScopedLinkPlan(
 					continue
 				}
 				p.ExactEdges[edge] = struct{}{}
-				if _, ok := scopeSet[edge.FromUID]; ok {
+				if _, ok := scopeSet[ev.IssueUID]; ok && (ev.IssueUID == edge.FromUID || ev.IssueUID == edge.ToUID) {
+					p.EdgeQueryUIDs[ev.IssueUID] = struct{}{}
+				} else if _, ok := scopeSet[edge.FromUID]; ok {
 					p.EdgeQueryUIDs[edge.FromUID] = struct{}{}
 				} else if _, ok := scopeSet[edge.ToUID]; ok {
 					p.EdgeQueryUIDs[edge.ToUID] = struct{}{}

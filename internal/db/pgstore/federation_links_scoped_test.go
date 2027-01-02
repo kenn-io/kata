@@ -1125,6 +1125,124 @@ func TestPGScopedLinkReplayEdgeCases(t *testing.T) {
 	})
 }
 
+func TestPGScopedLinkEventFetchPrefersLinkSubject(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	pgstore.ParallelTestSlot(t)
+	ctx := t.Context()
+	const existingBlocked = 15
+
+	for _, mode := range []string{"links_changed_with_new_task", "linked_existing_task"} {
+		t.Run(mode, func(t *testing.T) {
+			store, _ := openConformanceStore(t)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			p, err := store.CreateProject(ctx, "pg-link-subject-"+mode)
+			require.NoError(t, err)
+			_, err = store.EnableProjectFederation(ctx, p.ID, "tester")
+			require.NoError(t, err)
+
+			busyBlocker, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: p.ID, Title: "busy-blocker", Author: "tester",
+			})
+			require.NoError(t, err)
+			for i := range existingBlocked {
+				blocked, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: p.ID, Title: fmt.Sprintf("blocked-%d", i), Author: "tester",
+				})
+				require.NoError(t, err)
+				_, _, err = store.CreateLinkAndEvent(ctx,
+					db.CreateLinkParams{FromIssueID: busyBlocker.ID, ToIssueID: blocked.ID, Type: "blocks", Author: "tester"},
+					db.LinkEventParams{
+						EventType: "issue.linked", EventIssueID: busyBlocker.ID,
+						FromUID: busyBlocker.UID, FromShortID: busyBlocker.ShortID,
+						ToUID: blocked.UID, ToShortID: blocked.ShortID, Actor: "tester",
+					})
+				require.NoError(t, err)
+			}
+
+			origin, err := katauid.New()
+			require.NoError(t, err)
+			editBlocker := pgScopedRemoteEvent(t, p, origin, busyBlocker.UID, "issue.updated",
+				fmt.Sprintf(`{"uid":%q,"title":"blocker-edited","updated_at":"2026-05-23T12:00:00.000Z"}`, busyBlocker.UID),
+				9_000_000_000_100)
+
+			var (
+				taskUID string
+				batch   []db.RemoteEvent
+			)
+			if mode == "links_changed_with_new_task" {
+				taskUID, err = katauid.New()
+				require.NoError(t, err)
+				taskShort, err := shortid.Derive(taskUID, shortid.MinLength)
+				require.NoError(t, err)
+				createTask := pgScopedRemoteEvent(t, p, origin, taskUID, "issue.created",
+					fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"new-task","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z","links":[]}`, taskUID, taskShort),
+					9_000_000_000_101)
+				linkTask := pgScopedRemoteEvent(t, p, origin, taskUID, "issue.links_changed",
+					fmt.Sprintf(`{"blocked_by_added_uids":[%q]}`, busyBlocker.UID),
+					9_000_000_000_102)
+				batch = []db.RemoteEvent{editBlocker, createTask, linkTask}
+			} else {
+				existingTask, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: p.ID, Title: "existing-task", Author: "tester",
+				})
+				require.NoError(t, err)
+				taskUID = existingTask.UID
+				linkTask := pgScopedRemoteEvent(t, p, origin, taskUID, "issue.linked",
+					fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"blocks"}`, taskUID, busyBlocker.UID, taskUID),
+					9_000_000_000_101)
+				batch = []db.RemoteEvent{editBlocker, linkTask}
+			}
+
+			_, err = store.InsertRemoteEvents(ctx, p.ID, batch)
+			require.NoError(t, err)
+
+			pulled := make([]string, len(batch))
+			for i, ev := range batch {
+				pulled[i] = ev.EventUID
+			}
+
+			var (
+				fetchedEvents int
+				queriedUIDs   []string
+			)
+			obsCtx := pgstore.WithScopedLinkEventFetchObserverForTest(
+				db.WithFederationPulledEventUIDs(ctx, pulled),
+				func(uids []string, fetched int) {
+					queriedUIDs = append(queriedUIDs, uids...)
+					fetchedEvents += fetched
+				},
+			)
+			require.NoError(t, db.MaterializeFederatedEvents(obsCtx, store, p.ID, pulled))
+
+			require.Equal(t, 1, fetchedEvents, "editing busy blocker alongside one blocked task must fetch only the task's link event")
+			require.Equal(t, []string{taskUID}, queriedUIDs)
+
+			task, err := store.IssueByUID(ctx, taskUID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			linksScoped, err := store.LinksByIssue(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, linksScoped, 1)
+			require.Equal(t, busyBlocker.UID, linksScoped[0].FromIssueUID)
+			require.Equal(t, taskUID, linksScoped[0].ToIssueUID)
+			require.Equal(t, "blocks", linksScoped[0].Type)
+
+			blockerScoped, err := store.IssueByUID(ctx, busyBlocker.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, "blocker-edited", blockerScoped.Title)
+
+			require.NoError(t, store.MaterializeFederatedProject(db.WithFederationPulledEventUIDs(ctx, pulled), p.ID))
+			linksFull, err := store.LinksByIssue(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, linksFull, linksScoped)
+			blockerLinksFull, err := store.LinksByIssue(ctx, busyBlocker.ID)
+			require.NoError(t, err)
+			require.Len(t, blockerLinksFull, existingBlocked+1)
+		})
+	}
+}
+
 func seedPGScopedGroup(t testing.TB, store *pgstore.Store, totalIssues, popularChildren int) (p1, p2 db.Project, popularParent, child, altParent db.Issue) {
 	t.Helper()
 	ctx := t.Context()

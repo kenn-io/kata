@@ -49,6 +49,78 @@ func TestBuildScopedLinkPlanPopularParentAndDeletedSnapshot(t *testing.T) {
 		require.False(t, plan.CoversEdge(db.FoldLinkKey{FromUID: parent, ToUID: other, Type: "blocks"}))
 	})
 
+	t.Run("both endpoints in scope prefers link event subject across link event types", func(t *testing.T) {
+		const (
+			blocker = "01AAAAAAAAAAAAAAAAAAAAAAAA"
+			task    = "01ZZZZZZZZZZZZZZZZZZZZZZZZ"
+		)
+		cases := []struct {
+			name string
+			ev   db.FoldEvent
+			edge db.FoldLinkKey
+		}{
+			{
+				name: "links_changed blocked_by",
+				ev: db.FoldEvent{
+					IssueUID: task,
+					Type:     "issue.links_changed",
+					Payload:  jsontext.Value(`{"blocked_by_added_uids":["` + blocker + `"]}`),
+				},
+				edge: db.FoldLinkKey{FromUID: blocker, ToUID: task, Type: "blocks"},
+			},
+			{
+				name: "links_changed related with smaller peer",
+				ev: db.FoldEvent{
+					IssueUID: task,
+					Type:     "issue.links_changed",
+					Payload:  jsontext.Value(`{"related_added_uids":["` + blocker + `"]}`),
+				},
+				edge: db.FoldLinkKey{FromUID: blocker, ToUID: task, Type: "related"},
+			},
+			{
+				name: "issue.linked with to_uid as subject",
+				ev: db.FoldEvent{
+					IssueUID: task,
+					Type:     "issue.linked",
+					Payload:  jsontext.Value(`{"from_uid":"` + blocker + `","to_uid":"` + task + `","type":"blocks"}`),
+				},
+				edge: db.FoldLinkKey{FromUID: blocker, ToUID: task, Type: "blocks"},
+			},
+			{
+				name: "issue.unlinked with to_uid as subject",
+				ev: db.FoldEvent{
+					IssueUID: task,
+					Type:     "issue.unlinked",
+					Payload:  jsontext.Value(`{"from_uid":"` + blocker + `","to_uid":"` + task + `","link_from_uid":"` + blocker + `","link_to_uid":"` + task + `","type":"blocks"}`),
+				},
+				edge: db.FoldLinkKey{FromUID: blocker, ToUID: task, Type: "blocks"},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				plan := BuildScopedLinkPlan([]string{blocker, task}, nil, []db.FoldEvent{tc.ev}, true)
+				require.Empty(t, plan.FullScope)
+				require.Equal(t, []string{task}, plan.Round1QueryUIDs())
+				require.True(t, plan.CoversEdge(tc.edge))
+			})
+		}
+
+		// When ev.IssueUID is not in scopeSet or is not an edge endpoint, fall back to FromUID -> ToUID -> FromUID.
+		notInScope := BuildScopedLinkPlan([]string{blocker}, nil, []db.FoldEvent{{
+			IssueUID: task,
+			Type:     "issue.linked",
+			Payload:  jsontext.Value(`{"from_uid":"` + blocker + `","to_uid":"` + task + `","type":"blocks"}`),
+		}}, true)
+		require.Equal(t, []string{blocker}, notInScope.Round1QueryUIDs())
+
+		unrelatedSubject := BuildScopedLinkPlan([]string{blocker, task, other}, nil, []db.FoldEvent{{
+			IssueUID: other,
+			Type:     "issue.linked",
+			Payload:  jsontext.Value(`{"from_uid":"` + blocker + `","to_uid":"` + task + `","type":"blocks"}`),
+		}}, true)
+		require.Equal(t, []string{blocker}, unrelatedSubject.Round1QueryUIDs())
+	})
+
 	t.Run("deferred parent arrival expands discovered child into ParentChildren", func(t *testing.T) {
 		ev := db.FoldEvent{
 			IssueUID: parent,
