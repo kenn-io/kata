@@ -144,7 +144,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("ArtifactSignedResetManifests", run(RunArtifactSignedResetManifests)),
 	dbtest.Check("ArtifactStagingByteBudget", run(RunArtifactStagingByteBudget)),
 	dbtest.CheckWithBackend("ArtifactStagingExpiryRetry", runWithBackend(RunArtifactStagingExpiryRetry)),
-	dbtest.Check("CreateRelayResetAfterCompaction", run(RunCreateRelayResetAfterCompaction)),
+	dbtest.Check("CreateRelayResetAfterCompaction", run(RunCreateRelayResetAfterCompaction), "CreateRelayReset"),
 	dbtest.Check("DownstreamCannotForgeRootEmbeddingProducer", run(RunDownstreamCannotForgeRootEmbeddingProducer)),
 	dbtest.Check("EmbeddingArtifactPruning", run(RunEmbeddingArtifactPruning)),
 	dbtest.Check("EmbeddingArtifactStorage", run(dbtest.RunEmbeddingArtifactStorage)),
@@ -185,7 +185,18 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("RootKeyRotationReplicaAuthority", run(RunRootKeyRotationReplicaAuthority)),
 	dbtest.Check("RootNativeAttribution", run(RunRootNativeAttribution)),
 	dbtest.Check("RootSigningKeyUnavailable", run(RunRootSigningKeyUnavailable)),
-	dbtest.Check("SignedRelayResetCommitments", run(RunSignedRelayResetCommitments)),
+	dbtest.Check("RelayRecoveryStorage", run(RunRelayRecoveryStorage),
+		"RecordRelayCheckpointOmissions",
+		"RecordRelayPendingReplacementRootEpoch",
+		"RelayBindingCursorState",
+		"RelayCheckpointMetadata",
+		"RelayOutboxDigestAt",
+		"RelayPendingReplacementRootEpoch",
+		"RelayRootRollbackActive",
+		"RelayRootRollbackState",
+		"RewindRelayArtifactDeliveries",
+	),
+	dbtest.Check("SignedRelayResetCommitments", run(RunSignedRelayResetCommitments), "InstallRelayReset"),
 }
 
 // run adapts a check that reports its failures itself.

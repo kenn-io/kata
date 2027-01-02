@@ -1,7 +1,6 @@
 package relaytest
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -18,10 +17,6 @@ import (
 // R4/R5: a root-signed checkpoint and the live immediate-hop translation
 // replace state together. Source labels alone never confer verified creation.
 func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
-	installer, ok := store.(interface {
-		InstallRelayReset(context.Context, string, db.RootResetManifest, db.RootResetSnapshot, db.RelayResetTranslation) error
-	})
-	require.True(t, ok, "native atomic signed reset installation is required")
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "reset-replica")
 	require.NoError(t, err)
@@ -99,7 +94,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 		SnapshotUID: moveManifest.SnapshotUID, SnapshotDigest: moveManifest.SnapshotDigest,
 		HopBaselines: db.RelayStreamCursors{Events: 101, Receipts: 113, Artifacts: 117},
 	}
-	require.ErrorIs(t, installer.InstallRelayReset(ctx, bindingUID, moveManifest, moveSnapshot, moveTranslation), db.ErrFederationIngestValidation,
+	require.ErrorIs(t, store.InstallRelayReset(ctx, bindingUID, moveManifest, moveSnapshot, moveTranslation), db.ErrFederationIngestValidation,
 		"relay reset must reject cross-project issue moves")
 	snapshotUID, err := uid.New()
 	require.NoError(t, err)
@@ -121,7 +116,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 			case "hidden":
 				testCtx = db.WithAuthorizedProjects(ctx, []string{})
 			}
-			require.Error(t, installer.InstallRelayReset(testCtx, bindingUID, badManifest, badSnapshot, badTranslation))
+			require.Error(t, store.InstallRelayReset(testCtx, bindingUID, badManifest, badSnapshot, badTranslation))
 			retained, err := store.FederationBindingByProject(ctx, project.ID)
 			require.NoError(t, err)
 			require.Equal(t, int64(1), retained.RelayConfig.ResetEpoch)
@@ -134,7 +129,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	// An active downstream enrollment follows the relay into the new epoch
 	// instead of blocking the root reset.
-	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation))
+	require.NoError(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation))
 	childRequired, err := store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, child.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.True(t, childRequired, "the downstream grant is moved to the forwarded checkpoint")
@@ -152,7 +147,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(19), binding.RelayConfig.ResetEpoch)
-	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation), "lost commit response retries the exact retained checkpoint")
+	require.NoError(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation), "lost commit response retries the exact retained checkpoint")
 	cursors := map[string]int64{}
 	for record, err := range store.ExportRelayState(ctx) {
 		require.NoError(t, err)
@@ -173,7 +168,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 
 	retranslated := translation
 	retranslated.Authority.Epoch = 20
-	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "a new authenticated hop epoch may map the unchanged root checkpoint")
+	require.NoError(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "a new authenticated hop epoch may map the unchanged root checkpoint")
 	// A relay forwards the exact root checkpoint; it authenticates only the
 	// child hop translation. An unrelated local signing key grants no authority.
 	forwardChild, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000009", ProtocolVersion: db.RelayProtocolVersion, Token: "reset-forward-child-test-token"})
@@ -221,10 +216,10 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	conflictingHop.Authority.Epoch = 21
 	conflictingHop.SnapshotUID = conflicting.SnapshotUID
 	conflictingHop.SnapshotDigest = conflicting.SnapshotDigest
-	require.Error(t, installer.InstallRelayReset(ctx, bindingUID, conflicting, snapshot, conflictingHop), "equal root epoch cannot select a different checkpoint")
+	require.Error(t, store.InstallRelayReset(ctx, bindingUID, conflicting, snapshot, conflictingHop), "equal root epoch cannot select a different checkpoint")
 	stale := translation
 	stale.Authority.Epoch = 18
-	require.Error(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, stale))
+	require.Error(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, stale))
 	// A collision discovered after clearing the replica rolls back that clear,
 	// checkpoint replacement and all cursor changes together.
 	foreignProject, err := store.CreateProject(ctx, "reset-sibling")
@@ -250,7 +245,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	interruptedHop.Authority.Epoch = 21
 	interruptedHop.SnapshotUID = interruptedManifest.SnapshotUID
 	interruptedHop.SnapshotDigest = interruptedManifest.SnapshotDigest
-	require.Error(t, installer.InstallRelayReset(ctx, bindingUID, interruptedManifest, interruptedSnapshot, interruptedHop))
+	require.Error(t, store.InstallRelayReset(ctx, bindingUID, interruptedManifest, interruptedSnapshot, interruptedHop))
 	restored, err := store.IssueByUID(ctx, issueUID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 	require.Equal(t, "After snapshot", restored.Title)
@@ -261,7 +256,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	sibling, err := store.IssueByUID(ctx, foreignIssue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 	require.Equal(t, "Keep sibling", sibling.Title)
-	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "the retained checkpoint remains retryable after rollback")
+	require.NoError(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "the retained checkpoint remains retryable after rollback")
 	// Newly created offline intent must block the next destructive reset.
 	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Pending local intent", Author: "personal-member"})
 	require.NoError(t, err)
@@ -276,13 +271,13 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	nextTranslation.Authority.Epoch = 21
 	nextTranslation.SnapshotUID = nextUID
 	nextTranslation.SnapshotDigest = nextManifest.SnapshotDigest
-	require.ErrorIs(t, installer.InstallRelayReset(ctx, bindingUID, nextManifest, snapshot, nextTranslation), db.ErrFederationResetBlockedByPendingPush)
+	require.ErrorIs(t, store.InstallRelayReset(ctx, bindingUID, nextManifest, snapshot, nextTranslation), db.ErrFederationResetBlockedByPendingPush)
 	offered, err := store.PendingRelayDeliveries(ctx, bindingUID, db.RelayStreamEvent, 1024)
 	require.NoError(t, err)
 	require.NotEmpty(t, offered)
 	last := offered[len(offered)-1]
 	require.NoError(t, store.AckRelayDeliveries(ctx, bindingUID, last.Epoch, last.Stream, last.Sequence, last.Digest))
-	require.ErrorIs(t, installer.InstallRelayReset(ctx, bindingUID, nextManifest, snapshot, nextTranslation), db.ErrFederationResetBlockedByPendingPush, "a hop ACK cannot clear root-pending reset blockers")
+	require.ErrorIs(t, store.InstallRelayReset(ctx, bindingUID, nextManifest, snapshot, nextTranslation), db.ErrFederationResetBlockedByPendingPush, "a hop ACK cannot clear root-pending reset blockers")
 	binding, err = store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(20), binding.RelayConfig.ResetEpoch)
@@ -292,12 +287,12 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	transition, err := db.SignRootKeyTransition(pin, nextPin, private)
 	require.NoError(t, err)
 	require.NoError(t, store.RotateRootAuthority(ctx, transition))
-	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "pinned historical root signatures remain valid after signed rotation")
+	require.NoError(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "pinned historical root signatures remain valid after signed rotation")
 	currentPin, err := store.RootAuthority(ctx, project.UID)
 	require.NoError(t, err)
 	require.Equal(t, nextPin.KeyID, currentPin.KeyID, "historical checkpoint cannot replace the live root pin")
 	binding.Enabled = false
 	_, err = store.UpsertFederationBinding(ctx, binding)
 	require.NoError(t, err)
-	require.Error(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation), "exact retry still requires current transport authority")
+	require.Error(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation), "exact retry still requires current transport authority")
 }

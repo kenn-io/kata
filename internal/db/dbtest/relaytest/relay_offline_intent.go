@@ -1,7 +1,6 @@
 package relaytest
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json/v2"
 	"testing"
@@ -224,11 +223,7 @@ func RunRelayReconnectOfflineIntent(t *testing.T, store db.Storage) {
 				},
 				SnapshotUID: snapshotUID, SnapshotDigest: manifest.SnapshotDigest,
 			}
-			installer, ok := store.(interface {
-				InstallRelayReset(context.Context, string, db.RootResetManifest, db.RootResetSnapshot, db.RelayResetTranslation) error
-			})
-			require.True(t, ok, "native atomic signed reset installation is required")
-			require.ErrorIs(t, installer.InstallRelayReset(ctx, relay.BindingUID, manifest, snapshot, translation),
+			require.ErrorIs(t, store.InstallRelayReset(ctx, relay.BindingUID, manifest, snapshot, translation),
 				db.ErrFederationResetBlockedByPendingPush)
 			retained, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 			require.NoError(t, err)

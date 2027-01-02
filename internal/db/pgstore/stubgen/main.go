@@ -116,15 +116,26 @@ var alreadyImplemented = map[string]bool{
 	"SetCronAccessPolicy":      true, // cron_access.go
 	"CronActorAccess":          true, // cron_access.go
 
-	"AcceptRelayDeliveries":    true, // native relay storage
-	"AckRelayDeliveries":       true, // native relay storage
-	"CheckRelayProjectLinks":   true, // native relay storage
-	"CreateRelayEnrollment":    true, // native relay storage
-	"ExportRelayState":         true, // native relay storage
-	"PendingRelayDeliveries":   true, // native relay storage
-	"RelayAcknowledgedThrough": true, // native relay storage
-	"RewindRelayDeliveries":    true, // native relay storage
-	"SetRelayBindingConfig":    true, // native relay storage
+	"AcceptRelayDeliveries":                  true, // native relay storage
+	"AckRelayDeliveries":                     true, // native relay storage
+	"CheckRelayProjectLinks":                 true, // native relay storage
+	"CreateRelayEnrollment":                  true, // native relay storage
+	"CreateRelayReset":                       true, // native relay storage
+	"ExportRelayState":                       true, // native relay storage
+	"InstallRelayReset":                      true, // native relay storage
+	"PendingRelayDeliveries":                 true, // native relay storage
+	"RecordRelayCheckpointOmissions":         true, // native relay storage
+	"RecordRelayPendingReplacementRootEpoch": true, // native relay storage
+	"RelayAcknowledgedThrough":               true, // native relay storage
+	"RelayBindingCursorState":                true, // native relay storage
+	"RelayCheckpointMetadata":                true, // native relay storage
+	"RelayOutboxDigestAt":                    true, // native relay storage
+	"RelayPendingReplacementRootEpoch":       true, // native relay storage
+	"RelayRootRollbackActive":                true, // native relay storage
+	"RelayRootRollbackState":                 true, // native relay storage
+	"RewindRelayArtifactDeliveries":          true, // native relay storage
+	"RewindRelayDeliveries":                  true, // native relay storage
+	"SetRelayBindingConfig":                  true, // native relay storage
 	"RotateRootAuthority":      true, // federation_root_rotation.go
 	"RootKeyTransitions":       true, // federation_root_rotation.go
 	"PinRootAuthority":         true, // federation_provenance.go

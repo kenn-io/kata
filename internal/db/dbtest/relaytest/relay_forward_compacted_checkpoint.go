@@ -1,7 +1,6 @@
 package relaytest
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -65,10 +64,7 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 		SnapshotUID: snapshotUID, SnapshotDigest: manifest.SnapshotDigest,
 		HopBaselines: db.RelayStreamCursors{Events: 40, Receipts: 50},
 	}
-	installer := store.(interface {
-		InstallRelayReset(context.Context, string, db.RootResetManifest, db.RootResetSnapshot, db.RelayResetTranslation) error
-	})
-	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, upstreamTranslation))
+	require.NoError(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, upstreamTranslation))
 
 	postIssueUID, err := uid.New()
 	require.NoError(t, err)

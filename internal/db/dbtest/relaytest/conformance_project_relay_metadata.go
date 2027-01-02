@@ -197,11 +197,7 @@ func detachedResetProject(t *testing.T, store db.Storage) db.Project {
 		},
 		SnapshotUID: snapshotUID, SnapshotDigest: manifest.SnapshotDigest,
 	}
-	installer, ok := store.(interface {
-		InstallRelayReset(context.Context, string, db.RootResetManifest, db.RootResetSnapshot, db.RelayResetTranslation) error
-	})
-	require.True(t, ok)
-	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation))
+	require.NoError(t, store.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation))
 	_, err = store.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
 	nextPublic, _, err := ed25519.GenerateKey(nil)
