@@ -313,20 +313,23 @@ func RelayOutboxDigestAtTx(ctx context.Context, tx db.Transaction, bindingUID, s
 
 // RelayRootRollbackStateTx checks whether a spoke holds root-authored events,
 // displaced receipts, or same-sequence replacement collisions past a restored
-// root hub, without any sibling-relay events awaiting their author relay or
-// local blockers that would refuse InstallRelayReset.
+// root hub. HasAnyHubRollback reports any hub rollback evidence (even when
+// non-root edits or local blockers are also present), while HasRootOnlyRollback
+// requires that every rolled-back item is root-authored and no local blocker
+// would refuse InstallRelayReset.
 func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRollbackQuery, authorityUID string) (db.RelayRootRollbackInfo, error) {
 	var info db.RelayRootRollbackInfo
 	// Do not ask the hub to advance reset_epoch while earlier-epoch upstream
 	// rows, active non-superseded downstream deliveries, or open claim requests
-	// would block InstallRelayReset.
+	// would block InstallRelayReset, but still inspect hub rollback evidence
+	// for HasAnyHubRollback so an already-required reset drops rolled-back root
+	// history instead of retaining it past the fresh checkpoint high-water mark.
 	blocked, err := hasRelayResetRollbackBlockerTx(ctx, tx, q.ProjectID, q.ProjectUID, q.BindingUID, authorityUID, q.Epoch)
 	if err != nil {
 		return info, fmt.Errorf("check relay root rollback blockers: %w", err)
 	}
-	if blocked {
-		return info, nil
-	}
+	hasAny := false
+	hasNonRoot := false
 
 	// 1. Check alive displaced receipt witnesses via an indexed PK range scan
 	// on meta(key); ULIDs lie strictly within ['0', 'Z...Z'] in both BINARY/C
@@ -367,8 +370,10 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 		if !alive {
 			continue
 		}
+		hasAny = true
 		if w.Receipt.IngressInstanceUID != w.Receipt.AuthorityUID {
-			return db.RelayRootRollbackInfo{}, nil
+			hasNonRoot = true
+			continue
 		}
 		info.RootOnlyCount++
 	}
@@ -424,16 +429,17 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 		if !alive {
 			continue
 		}
+		hasAny = true
 		if w.OriginInstanceUID != authorityUID {
-			return db.RelayRootRollbackInfo{}, nil
+			hasNonRoot = true
+			continue
 		}
 		info.RootOnlyCount++
 	}
 
 	// 2. Check excess accepted inbox rows past the restored hub's outbox heads
 	// AND same-sequence replacement digests at the hub's current head.
-	checkStream := func(stream string, hubHead int64, hubDigest string) (bool, int, error) {
-		count := 0
+	checkStream := func(stream string, hubHead int64, hubDigest string) (streamAny, streamNonRoot bool, rootCount int, err error) {
 		if hubHead > 0 && hubDigest != "" {
 			var localDigest, raw string
 			err := tx.QueryRowContext(ctx,
@@ -442,32 +448,36 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 				q.BindingUID, stream, q.Epoch, hubHead,
 			).Scan(&localDigest, &raw)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return false, 0, err
+				return false, false, 0, err
 			}
 			if err == nil && localDigest != hubDigest {
+				streamAny = true
 				var env db.RelayEnvelope
 				if err := json.Unmarshal([]byte(raw), &env); err != nil {
-					return false, 0, err
+					return false, false, 0, err
 				}
 				switch stream {
 				case db.RelayStreamEvent:
 					source, err := db.DecodeRelaySourceEvent(env.Body)
 					if err != nil {
-						return false, 0, err
+						return false, false, 0, err
 					}
 					if source.OriginInstanceUID != authorityUID {
-						return false, 0, nil
+						streamNonRoot = true
+					} else {
+						rootCount++
 					}
 				case db.RelayStreamReceipt:
 					var receipt db.AttributionReceipt
 					if err := json.Unmarshal(env.Body, &receipt); err != nil {
-						return false, 0, err
+						return false, false, 0, err
 					}
 					if receipt.IngressInstanceUID != receipt.AuthorityUID {
-						return false, 0, nil
+						streamNonRoot = true
+					} else {
+						rootCount++
 					}
 				}
-				count++
 			}
 		}
 
@@ -478,69 +488,75 @@ func RelayRootRollbackStateTx(ctx context.Context, tx *sql.Tx, q db.RelayRootRol
 			q.BindingUID, stream, q.Epoch, hubHead,
 		)
 		if err != nil {
-			return false, 0, err
+			return false, false, 0, err
 		}
 		for rows.Next() {
 			var raw string
 			if err := rows.Scan(&raw); err != nil {
 				_ = rows.Close()
-				return false, 0, err
+				return false, false, 0, err
 			}
+			streamAny = true
 			var env db.RelayEnvelope
 			if err := json.Unmarshal([]byte(raw), &env); err != nil {
 				_ = rows.Close()
-				return false, 0, err
+				return false, false, 0, err
 			}
 			switch stream {
 			case db.RelayStreamEvent:
 				source, err := db.DecodeRelaySourceEvent(env.Body)
 				if err != nil {
 					_ = rows.Close()
-					return false, 0, err
+					return false, false, 0, err
 				}
 				if source.OriginInstanceUID != authorityUID {
-					_ = rows.Close()
-					return false, 0, nil
+					streamNonRoot = true
+				} else {
+					rootCount++
 				}
 			case db.RelayStreamReceipt:
 				var receipt db.AttributionReceipt
 				if err := json.Unmarshal(env.Body, &receipt); err != nil {
 					_ = rows.Close()
-					return false, 0, err
+					return false, false, 0, err
 				}
 				if receipt.IngressInstanceUID != receipt.AuthorityUID {
-					_ = rows.Close()
-					return false, 0, nil
+					streamNonRoot = true
+				} else {
+					rootCount++
 				}
 			}
-			count++
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
-			return false, 0, err
+			return false, false, 0, err
 		}
 		if err := rows.Close(); err != nil {
-			return false, 0, err
+			return false, false, 0, err
 		}
-		return true, count, nil
+		return streamAny, streamNonRoot, rootCount, nil
 	}
 
-	okEvents, excessEvents, err := checkStream(db.RelayStreamEvent, q.HubEventHead, q.HubEventDigest)
+	evAny, evNonRoot, excessEvents, err := checkStream(db.RelayStreamEvent, q.HubEventHead, q.HubEventDigest)
 	if err != nil {
 		return info, fmt.Errorf("inspect excess relay inbox events: %w", err)
 	}
-	if !okEvents {
-		return db.RelayRootRollbackInfo{}, nil
-	}
-	okReceipts, excessReceipts, err := checkStream(db.RelayStreamReceipt, q.HubReceiptHead, q.HubReceiptDigest)
+	hasAny = hasAny || evAny
+	hasNonRoot = hasNonRoot || evNonRoot
+	rcAny, rcNonRoot, excessReceipts, err := checkStream(db.RelayStreamReceipt, q.HubReceiptHead, q.HubReceiptDigest)
 	if err != nil {
 		return info, fmt.Errorf("inspect excess relay inbox receipts: %w", err)
 	}
-	if !okReceipts {
-		return db.RelayRootRollbackInfo{}, nil
-	}
+	hasAny = hasAny || rcAny
+	hasNonRoot = hasNonRoot || rcNonRoot
+
+	info.HasAnyHubRollback = hasAny
 	info.RootOnlyCount += excessEvents + excessReceipts
-	info.HasRootOnlyRollback = info.RootOnlyCount > 0
+	if !blocked && !hasNonRoot && info.RootOnlyCount > 0 {
+		info.HasRootOnlyRollback = true
+	} else {
+		info.RootOnlyCount = 0
+	}
 	return info, nil
 }
 

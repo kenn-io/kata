@@ -3,6 +3,7 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/feddb"
@@ -103,7 +104,7 @@ func (d *Store) RelayPendingReplacementRootEpoch(ctx context.Context, projectUID
 	return feddb.RelayPendingReplacementRootEpochTx(ctx, tx, projectUID)
 }
 
-func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectID int64, _ string, bindingUID string, epoch int64, originUID string) ([]db.RemoteEvent, bool, error) {
+func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectID int64, _ string, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]feddb.RelayPreservedEvent, bool, error) {
 	var otherStream bool
 	if err := b.tx.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM federation_relay_outbox WHERE binding_uid=? AND reset_epoch<=? AND acknowledged=0 AND stream<>?)`,
@@ -115,20 +116,24 @@ func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectI
 		return nil, true, nil
 	}
 	rows, err := b.tx.QueryContext(ctx,
-		`SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch<=? AND acknowledged=0 ORDER BY id ASC`,
+		`SELECT source_uid, envelope FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch<=? AND acknowledged=0 ORDER BY id ASC`,
 		bindingUID, db.RelayStreamEvent, epoch,
 	)
 	if err != nil {
 		return nil, false, err
 	}
-	var uids []string
+	type pendingRow struct {
+		uid      string
+		envelope string
+	}
+	var pending []pendingRow
 	for rows.Next() {
-		var uid string
-		if err := rows.Scan(&uid); err != nil {
+		var row pendingRow
+		if err := rows.Scan(&row.uid, &row.envelope); err != nil {
 			_ = rows.Close()
 			return nil, false, err
 		}
-		uids = append(uids, uid)
+		pending = append(pending, row)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -137,16 +142,26 @@ func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectI
 	if err := rows.Close(); err != nil {
 		return nil, false, err
 	}
-	localEvents := make([]db.RemoteEvent, 0, len(uids))
-	for _, evUID := range uids {
-		ev, err := scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.project_id=? AND e.uid=?`, projectID, evUID))
+	localEvents := make([]feddb.RelayPreservedEvent, 0, len(pending))
+	for _, row := range pending {
+		var env db.RelayEnvelope
+		if err := json.Unmarshal([]byte(row.envelope), &env); err != nil || len(env.Path) == 0 {
+			return nil, true, nil
+		}
+		ev, err := scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.project_id=? AND e.uid=?`, projectID, row.uid))
 		if err != nil {
 			return nil, true, nil
 		}
-		if ev.OriginInstanceUID != originUID {
+		if env.SourceUID != ev.UID || env.SourceHash != ev.ContentHash {
 			return nil, true, nil
 		}
-		localEvents = append(localEvents, db.RemoteEventFromStored(ev))
+		if !allowForwarded && ev.OriginInstanceUID != originUID {
+			return nil, true, nil
+		}
+		localEvents = append(localEvents, feddb.RelayPreservedEvent{
+			Event: db.RemoteEventFromStored(ev),
+			Path:  env.Path,
+		})
 	}
 	return localEvents, false, nil
 }
@@ -159,21 +174,24 @@ func (b relayResetBackend) RetireLocalRelayOutbox(ctx context.Context, bindingUI
 	return err
 }
 
-func (b relayResetBackend) RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, event db.RemoteEvent) error {
+func (b relayResetBackend) RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, preserved feddb.RelayPreservedEvent, upstreamGrant db.FederationEnrollment) error {
+	event := preserved.Event
 	if err := b.InsertRelayResetEvent(ctx, projectID, event); err != nil {
 		return err
 	}
 	// Restore pending creation attribution for local creations so they stay
 	// pending -> verified without regressing through legacy.
-	stored, err := scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.project_id=? AND e.uid=?`, projectID, event.EventUID))
-	if err == nil {
-		if err := b.d.retainPendingCreationTx(ctx, b.tx, stored); err != nil {
-			return err
+	if event.OriginInstanceUID == b.d.instanceUID {
+		stored, err := scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.project_id=? AND e.uid=?`, projectID, event.EventUID))
+		if err == nil {
+			if err := b.d.retainPendingCreationTx(ctx, b.tx, stored); err != nil {
+				return err
+			}
 		}
 	}
 	body, err := db.EncodeRelaySourceEvent(event)
 	if err != nil {
 		return err
 	}
-	return queueRelayBodyTx(ctx, b.tx, projectID, projectUID, db.RelayStreamEvent, event.EventUID, event.ContentHash, body, b.d.instanceUID)
+	return queueRelayBodyTx(feddb.WithRelayForwardPath(ctx, preserved.Path), b.tx, projectID, projectUID, db.RelayStreamEvent, event.EventUID, event.ContentHash, body, b.d.instanceUID, upstreamGrant)
 }

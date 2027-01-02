@@ -88,18 +88,27 @@ type relayResetInstall struct {
 	config         db.RelayBindingConfig
 	checkpoint     db.RelayResetCheckpoint
 	rawCheckpoint  string
-	preservedLocal []db.RemoteEvent
+	preservedLocal []RelayPreservedEvent
 	retireOldLocal bool
 	retireOldEpoch int64
 }
 
+// RelayPreservedEvent pairs an unaccepted upstream event preserved across a
+// spoke or intermediate-relay backup catch-up with its original relay routing
+// path so re-queuing into the new epoch never echoes back to the origin leaf.
+type RelayPreservedEvent struct {
+	Event db.RemoteEvent
+	Path  []string
+}
+
 // RelaySpokeRestoreLocalBackend is an optional RelayResetBackend capability
-// used when recovering a leaf spoke restored behind its upstream hub, allowing
-// post-restore local-origin edits to survive the catch-up checkpoint, enqueue
-// cleanly into the new epoch, and retire superseded old-epoch outbox rows.
+// used when recovering a leaf spoke or intermediate relay restored behind its
+// upstream hub, allowing unaccepted local or forwarded edits to survive the
+// catch-up checkpoint, enqueue cleanly into the new epoch, and retire
+// superseded old-epoch outbox rows.
 type RelaySpokeRestoreLocalBackend interface {
-	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string) ([]db.RemoteEvent, bool, error)
-	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, event db.RemoteEvent) error
+	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]RelayPreservedEvent, bool, error)
+	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedEvent, upstreamGrant db.FederationEnrollment) error
 	RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error
 }
 
@@ -195,58 +204,74 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	}
 	// Active downstream enrollments follow the relay into the new epoch
 	// instead of blocking it; only work the root never accepted refuses.
-	install.downstream, err = p.DownstreamGrants(ctx, install.projectID, rootAccepted)
-	if err != nil {
-		return err
-	}
-	if db.RelaySpokeRestorePreserveLocal(ctx) && len(install.downstream) == 0 {
+	if db.RelaySpokeRestorePreserveLocal(ctx) {
 		if localBackend, ok := p.Backend.(RelaySpokeRestoreLocalBackend); ok {
-			pendingLocal, hasOther, err := localBackend.RelayPendingLocalEvents(ctx, install.projectID, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID)
+			activeDownstream, err := p.Backend.RelayActiveDownstreamGrants(ctx, install.projectID)
 			if err != nil {
 				return err
 			}
-			if !hasOther {
-				// Also include every receipted event from the checkpoint's
-				// provenance (even if its issue was later purged on the root)
-				// so restoring an older spoke backup cannot resurrect a task
-				// the root already accepted and purged.
-				rootReceipted := make(map[string]string, len(install.provenance.Receipts))
-				for _, receipt := range install.provenance.Receipts {
-					if receipt.ProjectUID == install.projectUID && receipt.AuthorityUID == install.pin.AuthorityUID {
-						rootReceipted[receipt.EventUID] = receipt.ContentHash
-					}
-				}
-				preservedByUID := make(map[string]string, len(pendingLocal))
-				for _, ev := range pendingLocal {
-					if rootAccepted[ev.EventUID] == ev.ContentHash || rootReceipted[ev.EventUID] == ev.ContentHash {
-						continue
-					}
-					install.preservedLocal = append(install.preservedLocal, ev)
-					preservedByUID[ev.EventUID] = ev.ContentHash
-				}
-				acceptedOrPreserved := make(map[string]string, len(rootAccepted)+len(rootReceipted)+len(preservedByUID))
-				maps.Copy(acceptedOrPreserved, rootAccepted)
-				maps.Copy(acceptedOrPreserved, rootReceipted)
-				maps.Copy(acceptedOrPreserved, preservedByUID)
-				awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID)
+			// Leaf spokes can always preserve local edits; intermediate relays
+			// with active downstream enrollments preserve/retire unaccepted
+			// upstream edits whenever advancing to a strictly newer hop epoch
+			// (in-place same-epoch supersede still falls through to drain).
+			if len(activeDownstream) == 0 || translation.Authority.Epoch > binding.RelayConfig.ResetEpoch {
+				allowForwarded := translation.Authority.Epoch > binding.RelayConfig.ResetEpoch
+				pendingLocal, hasOther, err := localBackend.RelayPendingLocalEvents(ctx, install.projectID, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID, allowForwarded)
 				if err != nil {
 					return err
 				}
-				if err := RelayLocalWorkBlocksReset(awaiting, acceptedOrPreserved); err != nil {
-					return err
+				if !hasOther {
+					// Also include every receipted event from the checkpoint's
+					// provenance (even if its issue was later purged on the root)
+					// so restoring an older backup cannot resurrect a task the
+					// root already accepted and purged.
+					rootReceipted := make(map[string]string, len(install.provenance.Receipts))
+					for _, receipt := range install.provenance.Receipts {
+						if receipt.ProjectUID == install.projectUID && receipt.AuthorityUID == install.pin.AuthorityUID {
+							rootReceipted[receipt.EventUID] = receipt.ContentHash
+						}
+					}
+					preservedByUID := make(map[string]string, len(pendingLocal))
+					for _, item := range pendingLocal {
+						ev := item.Event
+						if rootAccepted[ev.EventUID] == ev.ContentHash || rootReceipted[ev.EventUID] == ev.ContentHash {
+							continue
+						}
+						install.preservedLocal = append(install.preservedLocal, item)
+						preservedByUID[ev.EventUID] = ev.ContentHash
+					}
+					acceptedOrPreserved := make(map[string]string, len(rootAccepted)+len(rootReceipted)+len(preservedByUID))
+					maps.Copy(acceptedOrPreserved, rootAccepted)
+					maps.Copy(acceptedOrPreserved, rootReceipted)
+					maps.Copy(acceptedOrPreserved, preservedByUID)
+					awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID)
+					if err != nil {
+						return err
+					}
+					if err := RelayLocalWorkBlocksReset(awaiting, acceptedOrPreserved); err != nil {
+						return err
+					}
+					open, err := p.Backend.PendingClaimRequestsOpen(ctx, install.projectID)
+					if err != nil {
+						return err
+					}
+					if open {
+						return db.ErrFederationResetBlockedByPendingPush
+					}
+					install.downstream, err = p.DownstreamGrants(ctx, install.projectID, acceptedOrPreserved)
+					if err != nil {
+						return err
+					}
+					install.retireOldLocal = true
+					install.retireOldEpoch = binding.RelayConfig.ResetEpoch
+					goto validatedUpstreamWork
 				}
-				open, err := p.Backend.PendingClaimRequestsOpen(ctx, install.projectID)
-				if err != nil {
-					return err
-				}
-				if open {
-					return db.ErrFederationResetBlockedByPendingPush
-				}
-				install.retireOldLocal = true
-				install.retireOldEpoch = binding.RelayConfig.ResetEpoch
-				goto validatedUpstreamWork
 			}
 		}
+	}
+	install.downstream, err = p.DownstreamGrants(ctx, install.projectID, rootAccepted)
+	if err != nil {
+		return err
 	}
 	if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, rootAccepted); err != nil {
 		return err
@@ -416,9 +441,38 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			}
 		}
 		if len(install.preservedLocal) > 0 {
-			for _, event := range install.preservedLocal {
-				if err := localBackend.RequeueLocalRelayEvent(ctx, install.projectID, install.projectUID, event); err != nil {
+			upstreamGrant := db.FederationEnrollment{
+				ProjectID:            &install.projectID,
+				RelayBindingUID:      install.config.BindingUID,
+				RelayProtocolVersion: install.config.ProtocolVersion,
+				RelayResetEpoch:      install.config.ResetEpoch,
+				SpokeInstanceUID:     install.config.UpstreamInstanceUID,
+			}
+			for _, preserved := range install.preservedLocal {
+				if err := localBackend.RequeueLocalRelayEvent(ctx, install.projectID, install.projectUID, preserved, upstreamGrant); err != nil {
 					return err
+				}
+				if len(install.downstream) > 0 {
+					body, err := db.EncodeRelaySourceEvent(preserved.Event)
+					if err != nil {
+						return err
+					}
+					fwdCtx := WithRelayForwardPath(ctx, preserved.Path)
+					for _, child := range install.downstream {
+						child.RelayResetEpoch++
+						queued := RelayQueuedBody{
+							ProjectID:  install.projectID,
+							ProjectUID: install.projectUID,
+							Stream:     db.RelayStreamEvent,
+							SourceUID:  preserved.Event.EventUID,
+							SourceHash: preserved.Event.ContentHash,
+							Body:       body,
+							Grant:      child,
+						}
+						if err := p.Backend.QueueRelayBody(fwdCtx, queued); err != nil {
+							return err
+						}
+					}
 				}
 			}
 			if err := p.Backend.MaterializeFederatedProject(ctx, install.projectID); err != nil {

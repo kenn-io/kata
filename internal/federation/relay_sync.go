@@ -270,7 +270,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 						HubEventDigest:   handshake.EventHeadDigest,
 						HubReceiptHead:   handshake.ReceiptHead,
 						HubReceiptDigest: handshake.ReceiptHeadDigest,
-					}); rbErr == nil && rb.HasRootOnlyRollback {
+					}); rbErr == nil && rb.HasAnyHubRollback {
 						rootRollbackOnReset = true
 					}
 				}

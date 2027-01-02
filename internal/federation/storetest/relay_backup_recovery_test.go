@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1482,5 +1483,181 @@ func TestRelaySameEpochHubRestoreWithPostRestorePurgeReplaysAcknowledgedEdit(t *
 				require.ErrorIs(t, purgeErr, db.ErrNotFound, "node %s must drop purged issue", node.Account)
 			}
 		})
+	}
+}
+
+func TestRelayRootRestoreWithPurgeAndLeafTaskDropsRolledBackRootTasks(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-purge-rb")
+			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-purge-rb")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-purge-rb-proj", true)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-purge-rb-proj", false)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			keep, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Keep across restore", Author: root.Account,
+			})
+			require.NoError(t, err)
+			toPurge, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "Unrelated purge target", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			hubBackup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			// Create a leaf-authored task after backup so the rolled-back root
+			// suffix contains both non-root and root-authored receipts.
+			leafTask, _, err := leaf.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: leaf.Project.ID, Title: "Leaf task survives root restore", Author: leaf.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			var rolledBack []db.Issue
+			for i := range 5 {
+				iss, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+					ProjectID: root.Project.ID, Title: fmt.Sprintf("Rolled back root %d", i+1), Author: root.Account,
+				})
+				require.NoError(t, err)
+				rolledBack = append(rolledBack, iss)
+			}
+			federationtest.SyncRelayMatrixNode(t, relay)
+			federationtest.SyncRelayMatrixNode(t, leaf)
+
+			// Restore the root from backup and purge an unrelated issue so
+			// ResetRequired is true on reconnect.
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, hubBackup, db.ImportOptions{}))
+			root.Store = restored
+			root.Serve(t)
+
+			p, err := root.Store.IssueByUID(ctx, toPurge.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.Store.PurgeIssue(ctx, p.ID, root.Account, new("unrelated purge after restore"))
+			require.NoError(t, err)
+
+			relayBinding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.Store, relayBinding, relay.Credential), "root hub lost")
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+			}
+			for _, node := range []*federationtest.RelayMatrixNode{root, relay, leaf} {
+				_, err := node.Store.IssueByUID(ctx, keep.UID, db.IncludeDeletedNo)
+				require.NoError(t, err, "node %s missing kept task", node.Account)
+				_, err = node.Store.IssueByUID(ctx, leafTask.UID, db.IncludeDeletedNo)
+				require.NoError(t, err, "node %s missing leaf task", node.Account)
+				_, purgeErr := node.Store.IssueByUID(ctx, toPurge.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, purgeErr, db.ErrNotFound, "node %s still has purged task", node.Account)
+				for _, rb := range rolledBack {
+					_, rbErr := node.Store.IssueByUID(ctx, rb.UID, db.IncludeDeletedYes)
+					require.ErrorIs(t, rbErr, db.ErrNotFound, "node %s still has %s", node.Account, rb.Title)
+				}
+			}
+		})
+	}
+}
+
+func TestRelayIntermediateRelayBackupRestoreAfterLeafAcceptConverges(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		for _, leafWritesBeforeRelaySync := range []bool{false, true} {
+			mode := "relay_syncs_first"
+			if leafWritesBeforeRelaySync {
+				mode = "leaf_writes_before_relay_sync"
+			}
+			t.Run(backend+"/"+mode, func(t *testing.T) {
+				ctx := t.Context()
+				root := federationtest.NewRecoveryRoot(t, backend)
+				relay := federationtest.NewRelayMatrixNode(t, backend, "relay-mid")
+				leaf1 := federationtest.NewRelayMatrixNode(t, backend, "leaf-one")
+				leaf2 := federationtest.NewRelayMatrixNode(t, backend, "leaf-two")
+				federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-mid-proj", true)
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.EnrollRelayMatrixReplica(t, relay, leaf1, "leaf-one-proj", false)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.EnrollRelayMatrixReplica(t, relay, leaf2, "leaf-two-proj", false)
+				federationtest.SyncRelayMatrixNode(t, leaf2)
+
+				// Leaf 1 creates L1 and syncs to Relay; back up Relay before it
+				// forwards L1 to Root.
+				leafTask1, _, err := leaf1.Store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: leaf1.Project.ID, Title: "Leaf L1 before relay backup", Author: leaf1.Account,
+				})
+				require.NoError(t, err)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+
+				relayBackup := collectPreparedRelayBackupRecords(t, relay.Store)
+
+				// Forward L1 to Root, add Root R1 and Leaf L2, and converge all nodes.
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.SyncRelayMatrixNode(t, leaf2)
+				rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+				rootTask1, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+					ProjectID: root.Project.ID, Title: "Root R1 after relay backup", Author: root.Account,
+				})
+				require.NoError(t, err)
+				leafTask2, _, err := leaf1.Store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: leaf1.Project.ID, Title: "Leaf L2 after relay backup", Author: leaf1.Account,
+				})
+				require.NoError(t, err)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf1)
+				federationtest.SyncRelayMatrixNode(t, leaf2)
+
+				// Restore Relay from the pre-forward backup.
+				restoredRelay := newRelayBackupRestoreStore(t, backend)
+				require.NoError(t, restoredRelay.ImportReplay(ctx, relayBackup, db.ImportOptions{}))
+				relay.Store = restoredRelay
+				relay.Serve(t)
+
+				expected := []db.Issue{leafTask1, leafTask2, rootTask1}
+				if leafWritesBeforeRelaySync {
+					// Leaf 1 creates a new unforwarded task L3 and pushes it to
+					// the restored Relay before Relay catches up with Root.
+					leafTask3, _, err := leaf1.Store.CreateIssue(ctx, db.CreateIssueParams{
+						ProjectID: leaf1.Project.ID, Title: "Leaf L3 after relay restore", Author: leaf1.Account,
+					})
+					require.NoError(t, err)
+					expected = append(expected, leafTask3)
+					leaf1Binding, err := leaf1.Store.FederationBindingByProject(ctx, leaf1.Project.ID)
+					require.NoError(t, err)
+					require.ErrorContains(t, federation.SyncFederationOnce(ctx, leaf1.Store, leaf1Binding, leaf1.Credential), "root hub lost")
+					federationtest.SyncRelayMatrixNode(t, leaf1)
+				}
+
+				federationtest.SyncRelayMatrixNode(t, relay)
+				if !leafWritesBeforeRelaySync {
+					leaf1Binding, err := leaf1.Store.FederationBindingByProject(ctx, leaf1.Project.ID)
+					require.NoError(t, err)
+					require.ErrorContains(t, federation.SyncFederationOnce(ctx, leaf1.Store, leaf1Binding, leaf1.Credential), "root hub lost")
+				}
+				for range 3 {
+					federationtest.SyncRelayMatrixNode(t, relay)
+					federationtest.SyncRelayMatrixNode(t, leaf1)
+					federationtest.SyncRelayMatrixNode(t, leaf2)
+				}
+
+				for _, node := range []*federationtest.RelayMatrixNode{root, relay, leaf1, leaf2} {
+					for _, iss := range expected {
+						got, gErr := node.Store.IssueByUID(ctx, iss.UID, db.IncludeDeletedNo)
+						require.NoError(t, gErr, "node %s missing %s", node.Account, iss.Title)
+						require.Equal(t, iss.Title, got.Title)
+					}
+				}
+			})
+		}
 	}
 }

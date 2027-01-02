@@ -82,11 +82,14 @@ type RelayRootRollbackQuery struct {
 	HubReceiptDigest string
 }
 
-// RelayRootRollbackInfo reports whether a spoke holds root-authored history
-// that a restored root hub rolled back past, without any sibling-relay edits
-// waiting for their author relay to resend.
+// RelayRootRollbackInfo reports whether a spoke holds history that a restored
+// upstream hub rolled back past. HasRootOnlyRollback is true only when every
+// rolled-back item is root-authored and no local reset blocker is active;
+// HasAnyHubRollback is true whenever any displaced witness or inbox divergence
+// exists past the hub's advertised heads, including mixed root + spoke history.
 type RelayRootRollbackInfo struct {
 	HasRootOnlyRollback bool
+	HasAnyHubRollback   bool
 	RootOnlyCount       int
 }
 
