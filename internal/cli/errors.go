@@ -335,7 +335,7 @@ func APIErrFromBody(status int, bs []byte) *Error {
 	}
 	return &Error{
 		HTTPStatus: status,
-		Hint:       env.Error.Hint,
+		Hint:       scopeDaemonHint(env.Error.Hint),
 		Message:    env.Error.Message,
 		Code:       env.Error.Code,
 		Kind:       kind,

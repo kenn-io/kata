@@ -89,17 +89,181 @@ func DaemonScopeFlags() string {
 	scope, flags := daemonScope(), ""
 	for _, name := range []string{"daemon", "workspace"} {
 		if value := scope[name]; value != "" {
-			quoted := ShellQuote(value)
-			if quoted != value && runtime.GOOS == "windows" {
-				// agenthook quotes an executable for PowerShell as it does an argument.
-				if command, err := agenthook.BuildCommand(value); err == nil {
-					quoted = strings.TrimPrefix(command.PowerShell, "& ")
-				}
-			}
-			flags += " --" + name + " " + quoted
+			flags += formatScopeFlag(name, value)
 		}
 	}
 	return flags
+}
+
+func formatScopeFlag(name, value string) string {
+	quoted := ShellQuote(value)
+	if quoted != value && runtime.GOOS == "windows" {
+		// agenthook quotes an executable for PowerShell as it does an argument.
+		if command, err := agenthook.BuildCommand(value); err == nil {
+			quoted = strings.TrimPrefix(command.PowerShell, "& ")
+		}
+	}
+	return " --" + name + " " + quoted
+}
+
+// daemonTargetFlags returns the --daemon or --workspace flag needed to reach
+// the daemon this command targeted, or "" when the default selection reaches it.
+func daemonTargetFlags() string {
+	if Flags.Daemon != "" {
+		return formatScopeFlag("daemon", Flags.Daemon)
+	}
+	target := UseTarget.Load()
+	if target == nil {
+		return ""
+	}
+	if target.Name != "" {
+		return formatScopeFlag("daemon", target.Name)
+	}
+	if target.Source == client.DaemonSourceLocalConfig {
+		if start, err := ResolveStartPath(Flags.Workspace); err == nil && start != "" {
+			return formatScopeFlag("workspace", start)
+		}
+	}
+	return ""
+}
+
+// scopeDaemonHint adds the active daemon selection flag to runnable `kata ...`
+// commands in a daemon-supplied error hint so copy-pasting the hint targets the
+// same daemon instead of falling back to the default local daemon.
+func scopeDaemonHint(hint string) string {
+	return scopeDaemonHintWithRoot(activeRootCmd.Load(), hint, daemonTargetFlags())
+}
+
+func scopeDaemonHintWithRoot(root *cobra.Command, hint, flags string) string {
+	if hint == "" || flags == "" || root == nil {
+		return hint
+	}
+	var out strings.Builder
+	changed := false
+	pos := 0
+	for {
+		rel := strings.Index(hint[pos:], "kata ")
+		if rel < 0 {
+			if !changed {
+				return hint
+			}
+			out.WriteString(hint[pos:])
+			return out.String()
+		}
+		start := pos + rel
+		if start > 0 && isHintWordByte(hint[start-1]) {
+			out.WriteString(hint[pos : start+len("kata ")])
+			pos = start + len("kata ")
+			continue
+		}
+		cur := root
+		scan := start + len("kata ")
+		insertAt := scan
+		var matched []string
+		for scan < len(hint) {
+			tokEnd := scan
+			for tokEnd < len(hint) && isHintSubcommandByte(hint[tokEnd]) {
+				tokEnd++
+			}
+			if tokEnd == scan {
+				break
+			}
+			if tokEnd < len(hint) && isHintWordByte(hint[tokEnd]) {
+				break
+			}
+			child := ChildCommandByName(cur, hint[scan:tokEnd])
+			if child == nil {
+				break
+			}
+			matched = append(matched, child.Name())
+			cur = child
+			insertAt = tokEnd
+			if tokEnd < len(hint) && hint[tokEnd] == ' ' {
+				scan = tokEnd + 1
+			} else {
+				break
+			}
+		}
+		cmdPath := strings.Join(matched, " ")
+		if len(matched) == 0 || !cur.Runnable() || daemonHintExcludedCommand(cmdPath) {
+			out.WriteString(hint[pos : start+len("kata ")])
+			pos = start + len("kata ")
+			continue
+		}
+		var quote byte
+		if start > 0 && (hint[start-1] == '`' || hint[start-1] == '"' || hint[start-1] == '\'') {
+			quote = hint[start-1]
+		}
+		if hintSpanHasDaemonFlag(hint[insertAt:], quote) {
+			out.WriteString(hint[pos:insertAt])
+			pos = insertAt
+			continue
+		}
+		out.WriteString(hint[pos:insertAt])
+		out.WriteString(flags)
+		changed = true
+		pos = insertAt
+	}
+}
+
+func daemonHintExcludedCommand(path string) bool {
+	if path == "daemon" || strings.HasPrefix(path, "daemon ") {
+		return true
+	}
+	switch path {
+	case "doctor", "docbank setup", "federation enable", "federation join":
+		return true
+	default:
+		return false
+	}
+}
+
+func isHintSubcommandByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+}
+
+func isHintWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == ':'
+}
+
+func hintSpanHasDaemonFlag(rest string, quote byte) bool {
+	span := rest
+	if quote != 0 {
+		span, _, _ = strings.Cut(rest, string(quote))
+	} else {
+		for i := 0; i < len(rest); i++ {
+			switch rest[i] {
+			case '\n', '\r', ',', ';', ')', '`', '"', '\'':
+				span = rest[:i]
+				i = len(rest)
+			case '.':
+				if i+1 == len(rest) || rest[i+1] == ' ' || rest[i+1] == '\n' || rest[i+1] == '\r' {
+					span = rest[:i]
+					i = len(rest)
+				}
+			}
+		}
+		span, _, _ = strings.Cut(span, " kata ")
+	}
+	return hasFlagToken(span, "--daemon") || hasFlagToken(span, "--workspace")
+}
+
+func hasFlagToken(span, flag string) bool {
+	for pos := 0; pos < len(span); {
+		rel := strings.Index(span[pos:], flag)
+		if rel < 0 {
+			return false
+		}
+		start := pos + rel
+		end := start + len(flag)
+		beforeOK := start == 0 || span[start-1] == ' ' || span[start-1] == '\t'
+		afterOK := end == len(span) || span[end] == ' ' || span[end] == '\t' || span[end] == '='
+		if beforeOK && afterOK {
+			return true
+		}
+		pos = end
+	}
+	return false
 }
 
 // RetryCommandWithScope pins resolved flags for commands run from another workspace.

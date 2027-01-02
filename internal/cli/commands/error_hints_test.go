@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,7 +17,9 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestErrorHintsArchivedProjectRestoreAndInit(t *testing.T) {
@@ -180,4 +184,177 @@ func TestErrorHintsNameCLIFlags(t *testing.T) {
 			assert.Contains(t, stderr, "\nHint: "+tc.hint+"\n")
 		})
 	}
+}
+
+func extractBacktickCommand(t *testing.T, hint string) []string {
+	t.Helper()
+	_, rest, ok := strings.Cut(hint, "`")
+	require.True(t, ok, "expected backtick-quoted command in hint %q", hint)
+	command, _, ok := strings.Cut(rest, "`")
+	require.True(t, ok, "expected closing backtick in hint %q", hint)
+	args, err := shlex.Split(command)
+	require.NoError(t, err, "split %q", command)
+	require.NotEmpty(t, args)
+	require.Equal(t, "kata", args[0])
+	return args[1:]
+}
+
+func TestDaemonErrorHintsTargetSameDaemon(t *testing.T) {
+	setupPair := func(t *testing.T) (localEnv, teamEnv *testenv.Env, localWorkID, teamOldLabID, localGardenID, teamAtticID int64) {
+		t.Helper()
+		localEnv = testenv.New(t)
+		teamEnv = testenv.New(t, testenv.WithAuthToken("fixture-token"))
+		t.Setenv("KATA_HOME", localEnv.Home)
+		t.Setenv("KATA_DB", "")
+		t.Setenv("KATA_DSN", "")
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		require.NoError(t, clitest.WriteRuntimeFor(localEnv.Home, strings.TrimPrefix(localEnv.URL, "http://")))
+		// Give both daemons projects with matching numeric IDs so an unscoped
+		// id:N hint would hit the wrong project on the local daemon.
+		localWork, err := localEnv.DB.CreateProject(t.Context(), "shared-work")
+		require.NoError(t, err)
+		localGarden, err := localEnv.DB.CreateProject(t.Context(), "garden")
+		require.NoError(t, err)
+		_, _, err = localEnv.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: localGarden.ID, Actor: "tester"})
+		require.NoError(t, err)
+
+		teamOldLab, err := teamEnv.DB.CreateProject(t.Context(), "old-lab")
+		require.NoError(t, err)
+		teamAttic, err := teamEnv.DB.CreateProject(t.Context(), "attic")
+		require.NoError(t, err)
+		_, _, err = teamEnv.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: teamAttic.ID, Actor: "tester"})
+		require.NoError(t, err)
+
+		require.Equal(t, localWork.ID, teamOldLab.ID)
+		require.Equal(t, localGarden.ID, teamAttic.ID)
+		return localEnv, teamEnv, localWork.ID, teamOldLab.ID, localGarden.ID, teamAttic.ID
+	}
+
+	writeTeamCatalog := func(t *testing.T, home, teamURL string, active bool) {
+		t.Helper()
+		catalog := fmt.Sprintf("[[daemon]]\nname = \"team\"\nurl = %q\ntoken = \"fixture-token\"\n", teamURL)
+		if active {
+			catalog = "active_daemon = \"team\"\n" + catalog
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(catalog), 0o600))
+	}
+
+	t.Run("explicit --daemon flag", func(t *testing.T) {
+		localEnv, teamEnv, localWorkID, teamOldLabID, localGardenID, teamAtticID := setupPair(t)
+		t.Setenv("KATA_HOME", localEnv.Home)
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		writeTeamCatalog(t, localEnv.Home, teamEnv.URL, false)
+		t.Chdir(t.TempDir())
+
+		for _, mode := range []string{"human", "agent", "json"} {
+			_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
+				"--daemon", "team", "projects", "purge", "old-lab", "--force", "--confirm", "PURGE old-lab", "--format", mode)
+			require.Error(t, err)
+			wantCmd := fmt.Sprintf("kata projects remove --daemon team id:%d", teamOldLabID)
+			switch mode {
+			case "human":
+				assert.Contains(t, stderr, "\nhint: run `"+wantCmd+"` first\n")
+			case "agent":
+				assert.Contains(t, stderr, "\nHint: run `"+wantCmd+"` first\n")
+			case "json":
+				env := clitest.ParseErrorEnvelope(t, []byte(stderr))
+				assert.Equal(t, "run `"+wantCmd+"` first", env.Error.Hint)
+			}
+		}
+
+		// Follow the purge hint and verify it archives team's old-lab, not local's shared-work.
+		_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
+			"--daemon", "team", "projects", "purge", "old-lab", "--force", "--confirm", "PURGE old-lab", "--json")
+		require.Error(t, err)
+		removeArgs := extractBacktickCommand(t, clitest.ParseErrorEnvelope(t, []byte(stderr)).Error.Hint)
+		_, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), removeArgs...)
+		require.NoError(t, err, stderr)
+
+		gotTeamOldLab, err := teamEnv.DB.ProjectByID(t.Context(), teamOldLabID)
+		require.NoError(t, err)
+		assert.NotNil(t, gotTeamOldLab.DeletedAt, "suggested remove command must archive old-lab on team")
+		gotLocalWork, err := localEnv.DB.ProjectByID(t.Context(), localWorkID)
+		require.NoError(t, err)
+		assert.Nil(t, gotLocalWork.DeletedAt, "suggested remove command must not archive shared-work on local")
+
+		// Follow the create-archived hint and verify it restores team's attic, not local's garden.
+		_, stderr, err = clitest.ExecuteRootCapture(t, t.Context(),
+			"--daemon", "team", "projects", "create", "attic", "--json")
+		require.Error(t, err)
+		createHint := clitest.ParseErrorEnvelope(t, []byte(stderr)).Error.Hint
+		assert.Equal(t, fmt.Sprintf("run `kata projects restore --daemon team id:%d` or pick a different name", teamAtticID), createHint)
+		restoreArgs := extractBacktickCommand(t, createHint)
+		_, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), restoreArgs...)
+		require.NoError(t, err, stderr)
+
+		gotTeamAttic, err := teamEnv.DB.ProjectByID(t.Context(), teamAtticID)
+		require.NoError(t, err)
+		assert.Nil(t, gotTeamAttic.DeletedAt, "suggested restore command must restore attic on team")
+		gotLocalGarden, err := localEnv.DB.ProjectByID(t.Context(), localGardenID)
+		require.NoError(t, err)
+		assert.NotNil(t, gotLocalGarden.DeletedAt, "suggested restore command must not restore garden on local")
+	})
+
+	t.Run("active_daemon in config", func(t *testing.T) {
+		localEnv, teamEnv, _, teamOldLabID, _, _ := setupPair(t)
+		t.Setenv("KATA_HOME", localEnv.Home)
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		writeTeamCatalog(t, localEnv.Home, teamEnv.URL, true)
+		t.Chdir(t.TempDir())
+
+		_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
+			"projects", "purge", "old-lab", "--force", "--confirm", "PURGE old-lab", "--json")
+		require.Error(t, err)
+		assert.Equal(t, fmt.Sprintf("run `kata projects remove --daemon team id:%d` first", teamOldLabID),
+			clitest.ParseErrorEnvelope(t, []byte(stderr)).Error.Hint)
+	})
+
+	t.Run("url-only workspace config runs from another folder", func(t *testing.T) {
+		localEnv, teamEnv, localWorkID, teamOldLabID, _, _ := setupPair(t)
+		t.Setenv("KATA_HOME", localEnv.Home)
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv("KATA_AUTH_TOKEN", "fixture-token")
+		ws := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(ws, ".kata.local.toml"),
+			[]byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", teamEnv.URL)), 0o600))
+		testfix.WriteKataToml(t, ws, "old-lab")
+		t.Chdir(ws)
+
+		_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
+			"projects", "purge", "old-lab", "--force", "--confirm", "PURGE old-lab", "--json")
+		require.Error(t, err)
+		hint := clitest.ParseErrorEnvelope(t, []byte(stderr)).Error.Hint
+		assert.Contains(t, hint, "--workspace ")
+		assert.NotContains(t, hint, teamEnv.URL)
+
+		// Running the suggested command from a different directory still reaches team.
+		t.Chdir(t.TempDir())
+		removeArgs := extractBacktickCommand(t, hint)
+		_, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), removeArgs...)
+		require.NoError(t, err, stderr)
+
+		gotTeamOldLab, err := teamEnv.DB.ProjectByID(t.Context(), teamOldLabID)
+		require.NoError(t, err)
+		assert.NotNil(t, gotTeamOldLab.DeletedAt)
+		gotLocalWork, err := localEnv.DB.ProjectByID(t.Context(), localWorkID)
+		require.NoError(t, err)
+		assert.Nil(t, gotLocalWork.DeletedAt)
+	})
+
+	t.Run("default local daemon adds no extra flag", func(t *testing.T) {
+		localEnv, _, localWorkID, _, _, _ := setupPair(t)
+		t.Setenv("KATA_HOME", localEnv.Home)
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		t.Chdir(t.TempDir())
+
+		_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
+			"projects", "purge", "shared-work", "--force", "--confirm", "PURGE shared-work", "--json")
+		require.Error(t, err)
+		assert.Equal(t, fmt.Sprintf("run `kata projects remove id:%d` first", localWorkID),
+			clitest.ParseErrorEnvelope(t, []byte(stderr)).Error.Hint)
+	})
 }
