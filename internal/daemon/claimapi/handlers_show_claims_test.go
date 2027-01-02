@@ -814,7 +814,7 @@ func newShowClaimTimeoutSpoke(
 	claimapi.SetShowClaimStatusRefreshTimeoutForTest(t, 100*time.Millisecond) //nolint:kennlint // deadlinetest: the hub withholds its response until cancellation; the test asserts cached claim state after refresh timeout
 	spoke := newShowClaimTimeoutEnv(t)
 	project, issue := daemontest.CreateShowClaimSpokeProject(t, spoke)
-	cachedAt := time.Date(2026, 5, 23, 14, 0, 0, 0, time.UTC)
+	cachedAt := time.Now().UTC()
 	require.NoError(t, spoke.DB.ApplyClaimStatus(ctx, project.ID, issue.UID, db.ClaimStatus{
 		Held: true,
 		Holder: db.ClaimPrincipal{

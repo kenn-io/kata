@@ -91,6 +91,7 @@ jobs:
               - 'scripts/install_ps1_test.ps1'
               - 'internal/db/dbtest/**'
               - 'internal/db/sqlitestore/**'
+              - 'internal/daemon/claimapi/handlers_show_claim*_test.go'
               - '.github/workflows/test.yml'
             release-commands:
               - 'README.md'
