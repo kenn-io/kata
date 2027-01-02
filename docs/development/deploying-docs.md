@@ -41,9 +41,11 @@ caches, test artifacts, and machine-local configuration.
 
 ## Updating screenshots
 
-Regenerate the local orphan `docs-assets` branch with:
+Regenerate the local orphan `docs-assets` branch with the commands below. mise
+asks you to trust the screenshot tools once per clone:
 
 ```sh
+mise trust docs/screenshots/mise.toml
 make docs-assets-branch
 ```
 
@@ -51,7 +53,7 @@ make docs-assets-branch
 reviewing the generated files, push the branch with:
 
 ```sh
-bash docs/screenshots/update-assets-branch.sh --push
+mise -C docs/screenshots run update-assets-branch -- --push
 ```
 
 `make docs-check` and `bash docs/screenshots/hydrate-assets.sh` hydrate ignored

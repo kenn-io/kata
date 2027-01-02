@@ -10,7 +10,7 @@ image=kata-docs-screenshots
 
 mkdir -p "$output"
 output="$(cd "$output" && pwd -P)"
-docker build -t "$image" "$script_dir"
+docker build -t "$image" -f "$script_dir/Dockerfile" "$repo_root"
 # Run as the caller so every generated file stays removable without root.
 # In a rootless Docker container, the caller is root.
 container_user="$(id -u):$(id -g)"

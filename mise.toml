@@ -1,3 +1,75 @@
+min_version = "2026.11.16"
+
+[settings]
+locked = true
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64", "windows-arm64"]
+
 [tools]
 go = "1.27.5"
 bun = "1.4.4"
+"go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen" = "3.76.5"
+# Each fastgcl release supports one golangci-lint version, which .custom-gcl.yml names.
+"go:go.kenn.io/fastgcl" = "0.0.6"
+"go:go.kenn.io/kit/cmd/huma-check" = "0.86.0"
+"go:go.kenn.io/kit/cmd/kennlint" = "0.86.0"
+
+# On Windows mise runs tasks in cmd, so tasks with shell syntax name bash.
+[tasks.api-generate]
+description = "Regenerate the committed OpenAPI schemas and the Go client"
+shell = "bash -o errexit -c"
+run = '''
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+go run ./cmd/kata openapi > "$tmp/api.yaml"
+go run ./cmd/kata openapi --version 3.0 --format yaml > "$tmp/client.yaml"
+cmp -s "$tmp/api.yaml" api/openapi.yaml || cp "$tmp/api.yaml" api/openapi.yaml
+cmp -s "$tmp/client.yaml" pkg/client/openapi.yaml || cp "$tmp/client.yaml" pkg/client/openapi.yaml
+cd pkg/client/generated
+find . -maxdepth 1 -type f -name '*.go' ! -name 'generate.go' -delete
+oapi-codegen -config config.yaml ../openapi.yaml
+'''
+
+[tasks.api-check]
+description = "Check that the committed OpenAPI schemas and the Go client are current"
+shell = "bash -o errexit -c"
+run = '''
+go test ./internal/daemon -run 'TestOpenAPI(ArtifactUpToDate|ClientSpecArtifactUpToDate)$'
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+cp -R pkg/client/generated "$tmp/generated"
+cp pkg/client/openapi.yaml "$tmp/openapi.yaml"
+find "$tmp/generated" -maxdepth 1 -type f -name '*.go' ! -name 'generate.go' -delete
+(cd "$tmp/generated" && GOWORK=off oapi-codegen -config config.yaml ../openapi.yaml)
+diff -r pkg/client/generated "$tmp/generated" || { echo 'pkg/client/generated is stale; run `make api-generate`' >&2; exit 1; }
+'''
+
+[tasks.todoist-client]
+description = "Regenerate the Todoist API client from Todoist's published schema"
+dir = "internal/todoistsync/todoistapi"
+shell = "bash -o errexit -c"
+tools = { "go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen" = "3.75.5" }
+run = '''
+find . -maxdepth 1 -type f -name '*.go' ! -name 'generate.go' -delete
+curl -fsSL https://developer.todoist.com/openapi.json | jq . > openapi.json
+oapi-codegen -config config.yaml openapi.json
+rm openapi.json
+'''
+
+[tasks.custom-gcl]
+description = "Build golangci-lint with the plugins in .custom-gcl.yml"
+run = "fastgcl -destination .cache/golangci-lint -name custom-gcl"
+
+[tasks.huma-check]
+description = "Check Huma API conventions"
+run = "huma-check ./..."
+
+[tasks.install-scripts]
+description = "Regenerate the release installers from scripts/install.yml"
+run = "kennlint install-scripts"
+
+[tasks.lint-install-scripts]
+description = "Check that the release installers are current"
+run = "kennlint install-scripts -check"
+
+[tasks.lint-workflow-retries]
+description = "Check that workflow downloads retry"
+run = "kennlint workflow-retries"

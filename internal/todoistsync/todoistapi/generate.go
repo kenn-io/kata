@@ -7,7 +7,4 @@
 // YAML parser rejects, as literal UTF-8.
 package todoistapi
 
-//go:generate sh -c "find . -maxdepth 1 -type f -name '*.go' ! -name 'generate.go' -delete"
-//go:generate sh -c "curl -fsSL https://developer.todoist.com/openapi.json | jq . > openapi.json"
-//go:generate go run github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.75.5 -config config.yaml openapi.json
-//go:generate rm openapi.json
+//go:generate mise run todoist-client

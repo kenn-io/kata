@@ -123,11 +123,19 @@
     },
     {
       "description": [
-        "Each fastgcl release, pinned in the Makefile, supports one golangci-lint version, pinned in .custom-gcl.yml."
+        "Each fastgcl release, pinned in mise.toml, supports one golangci-lint version, pinned in .custom-gcl.yml."
       ],
-      "matchPackageNames": ["github.com/golangci/golangci-lint/v2", "go.kenn.io/fastgcl"],
+      "matchDepNames": ["github.com/golangci/golangci-lint/v2", "go:go.kenn.io/fastgcl"],
       "groupName": "golangci-lint",
       "groupSlug": "golangci-lint"
+    },
+    {
+      "description": [
+        "An update of the OpenAPI client generator needs regenerated files, so it must not hold up other tools."
+      ],
+      "matchDepNames": ["go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen"],
+      "groupName": "OpenAPI client generator",
+      "groupSlug": "openapi-client-generator"
     }
   ],
   "customManagers": [
@@ -163,15 +171,6 @@
       "matchStrings": [
         "- module: (?<depName>\\S+)\\n\\s+import: \\S+\\n\\s+version: (?<currentValue>\\S+)"
       ],
-      "datasourceTemplate": "go"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^Makefile$/"],
-      "matchStrings": [
-        "FASTGCL_VERSION := (?<currentValue>v\\S+)"
-      ],
-      "depNameTemplate": "go.kenn.io/fastgcl",
       "datasourceTemplate": "go"
     }
   ]

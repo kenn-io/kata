@@ -1889,9 +1889,11 @@ instance across all of its project enrollments. The daemon validates names and
 shows any refusal without changing the current name.
 
 The screenshots in this section come from disposable simulated daemons, hosts,
-actors, and projects. To generate local preview assets, run:
+actors, and projects. mise asks you to trust the screenshot tools once per
+clone. To generate local preview assets, run:
 
 ```sh
+mise trust docs/screenshots/mise.toml
 make docs-screenshots
 ```
 

@@ -116,9 +116,11 @@ finding it:
 
 ## Local checks
 
-Install the pinned Go and lint tools, then run the checks:
+Install the pinned Go and lint tools, then run the checks. mise asks you to trust
+`mise.toml` once per clone:
 
 ```sh
+mise trust
 mise install
 make test
 make vet
@@ -126,12 +128,18 @@ make lint
 make nilaway
 ```
 
+`make lint`, `make api-check` and the commit hooks use `mise run`. It fails here
+if your global mise config lists a tool with no lockfile entry, even if the tool
+is installed. To exempt your own tools, run
+`mise settings set locked_scopes project` once. This changes your global mise
+settings, so it applies in every repository.
+
 `make lint` and `make nilaway` build a custom golangci-lint, `custom-gcl`, with
 [fastgcl](https://github.com/kenn-io/fastgcl) and the plugins listed in
 [.custom-gcl.yml](https://github.com/kenn-io/kata/blob/main/.custom-gcl.yml):
 Kit's analyzers and [NilAway](https://github.com/uber-go/nilaway). The binary
-lands in `.cache/golangci-lint/` and is rebuilt only when `.custom-gcl.yml` or
-`go.mod` is newer than it, or when the fastgcl version in the `Makefile` changes. `make nilaway` runs it with
+lands in `.cache/golangci-lint/` and is rebuilt only when `.custom-gcl.yml`,
+`go.mod` or `mise.toml`, which names the fastgcl version, is newer than it. `make nilaway` runs it with
 [.golangci.nilaway.yml](https://github.com/kenn-io/kata/blob/main/.golangci.nilaway.yml),
 which enables NilAway alone. Both targets cache each package's results in the
 same directory, so a later run analyzes only the packages your edits affect.
@@ -139,8 +147,8 @@ Delete `.cache/golangci-lint/` to start from scratch.
 
 `make lint` reports only issues on lines changed since `origin/main`, so it
 analyzes only the packages that contain those lines. A change to the linter
-configuration or to `go.mod` analyzes every package, and so does each push to
-`main`. Run `make lint LINT_PACKAGES=./...` to do the same locally.
+configuration, `go.mod` or `mise.toml` analyzes every package, and so does each
+push to `main`. Run `make lint LINT_PACKAGES=./...` to do the same locally.
 
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check except the API and schema history comparison, which needs a base commit.
 
