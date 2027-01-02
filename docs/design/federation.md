@@ -416,14 +416,16 @@ materialized inside one compatible federation group. Hub projects on one daemon 
 Spoke projects form a group when they are enabled and their stored hub URLs have the same
 scheme, lowercase hostname, and effective port.
 
-Link folding and reconciliation run across the complete group whenever any
-member project materializes. The event log therefore acts as durable pending
-state: whichever endpoint arrives second causes the edge to appear. An
-unfederated peer, a peer on a different hub origin, or a peer that never arrives
-stays absent without blocking later events. Clients must enroll both endpoint
-projects through the same hub to project the edge locally. Different DNS names
-and IP aliases are deliberately different spoke groups even if they route to
-the same daemon.
+Link folding and reconciliation evaluate the binding group's event log while
+keeping ordinary issue-scoped batches proportional to the touched issues and
+their directly affected links. The event log remains the sole durable pending
+state: whichever endpoint arrives second resolves its indexed link events and
+causes the edge to appear, while full project rebuilds and binding transitions
+still reconcile the complete group. An unfederated peer, a peer on a different
+hub origin, or a peer that never arrives stays absent without blocking later
+events. Clients must enroll both endpoint projects through the same hub to
+project the edge locally. Different DNS names and IP aliases are deliberately
+different spoke groups even if they route to the same daemon.
 
 ### Relay receipt recovery
 

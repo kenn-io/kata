@@ -232,8 +232,9 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 				return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)
 			}
 			return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
-				issueScope:     ack.IssueUIDs,
-				reconcileLinks: true,
+				issueScope:          ack.IssueUIDs,
+				extraParentChildren: ack.ParentChildUIDs,
+				reconcileLinks:      true,
 			})
 		})
 	})
