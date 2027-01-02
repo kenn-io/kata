@@ -141,8 +141,8 @@ Delete `.cache/golangci-lint/` to start from scratch.
 
 `make lint` reports only issues on lines changed since `origin/main`, so it
 analyzes only the packages that contain those lines. A change to the linter
-configuration or to `go.mod` analyzes every package, and so does each push to
-`main`. Run `make lint LINT_PACKAGES=./...` to do the same locally.
+configuration, `go.mod` or `mise.toml` analyzes every package, and so does each
+push to `main`. Run `make lint LINT_PACKAGES=./...` to do the same locally.
 
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check except the API and schema history comparison, which needs a base commit.
 
