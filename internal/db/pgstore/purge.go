@@ -49,24 +49,23 @@ func (s *Store) PurgeIssue(ctx context.Context, issueID int64, actor string, rea
 			return err
 		}
 
-		eventsWhere := `(e.issue_id = $1 OR e.issue_uid = $2 OR ((e.related_issue_id = $1 OR e.related_issue_uid = $2) AND e.type NOT IN ('issue.links_changed', 'issue.commented')))`
+		// Keep all four branches at the top level of the OR so the planner can
+		// combine the existing single-column event indexes via BitmapOr.
+		eventsWhere := `(e.issue_id = $1 OR e.issue_uid = $2 OR (e.related_issue_id = $1 AND e.type NOT IN ('issue.links_changed', 'issue.commented')) OR (e.related_issue_uid = $2 AND e.type NOT IN ('issue.links_changed', 'issue.commented')))`
+		var eventCount int64
 		var minEventID, maxEventID sql.NullInt64
-		if err := tx.QueryRowContext(ctx, `SELECT MIN(e.id), MAX(e.id) FROM events e WHERE `+eventsWhere, issue.ID, issue.UID).Scan(&minEventID, &maxEventID); err != nil {
+		//nolint:gosec // G202: eventsWhere uses a fixed dialect expression; values are bound.
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), MIN(e.id), MAX(e.id) FROM events e WHERE `+eventsWhere, issue.ID, issue.UID).Scan(&eventCount, &minEventID, &maxEventID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		counts := make([]int64, 4)
+		counts := make([]int64, 3)
 		queries := []string{
 			`SELECT COUNT(*) FROM comments WHERE issue_id = $1`,
 			`SELECT COUNT(*) FROM links WHERE from_issue_id = $1 OR to_issue_id = $1`,
 			`SELECT COUNT(*) FROM issue_labels WHERE issue_id = $1`,
-			`SELECT COUNT(*) FROM events e WHERE ` + eventsWhere,
 		}
 		for index, query := range queries {
-			args := []any{issue.ID}
-			if index == 3 {
-				args = append(args, issue.UID)
-			}
-			if err := tx.QueryRowContext(ctx, query, args...).Scan(&counts[index]); err != nil {
+			if err := tx.QueryRowContext(ctx, query, issue.ID).Scan(&counts[index]); err != nil {
 				return mapSQLError(err, nil)
 			}
 		}
@@ -79,8 +78,7 @@ func (s *Store) PurgeIssue(ctx context.Context, issueID int64, actor string, rea
 			return mapSQLError(err, nil)
 		}
 		//nolint:gosec // G202: eventsWhere uses a fixed dialect expression; values are bound.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id IN
-(SELECT e.id FROM events e WHERE `+eventsWhere+`)`, issue.ID, issue.UID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM events AS e WHERE `+eventsWhere, issue.ID, issue.UID); err != nil {
 			return mapSQLError(err, nil)
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE events SET related_issue_id = NULL
@@ -162,7 +160,7 @@ WHERE id = $1 AND last_materialized_uid = $4`,
         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
         RETURNING id`,
 			purgeUID, s.instanceUID, issue.ProjectID, issue.ID, issue.UID, issue.ProjectUID,
-			projectName, issue.ShortID, issue.Title, issue.Author, counts[0], counts[1], counts[2], counts[3],
+			projectName, issue.ShortID, issue.Title, issue.Author, counts[0], counts[1], counts[2], eventCount,
 			minEventID, maxEventID, resetCursor, actor, reason,
 		).Scan(&purgeID)
 		if err != nil {

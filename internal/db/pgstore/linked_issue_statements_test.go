@@ -15,3 +15,11 @@ func TestLinkedIssueStatements(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	testenv.CheckLinkedIssueStatements(t, store)
 }
+
+func TestShowIssueLinkStatements(t *testing.T) {
+	// Not parallel: the test swaps a package-wide statement counting hook.
+	t.Cleanup(pgstore.CountStatementsForTest())
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	testenv.CheckShowIssueLinkStatements(t, store)
+}

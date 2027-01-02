@@ -80,6 +80,111 @@ func BenchmarkSearchFTS_CommonWord(b *testing.B) {
 	}
 }
 
+func seedSearchFTSCommonWords(t testing.TB, issues int) (*sqlitestore.Store, db.Project) {
+	t.Helper()
+	d, path := openTestDBWithPath(t)
+	ctx := t.Context()
+	p, err := d.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	raw.SetMaxOpenConns(1)
+
+	words := []string{"auth", "session", "token", "retry", "timeout", "cache", "worker", "queue", "client", "server"}
+	tx, err := raw.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	insertIssue := prepareSeed(t, tx, `INSERT INTO issues(uid,project_id,short_id,title,body,author) VALUES(?,?,?,?,?,'tester')`)
+	insertComment := prepareSeed(t, tx, `INSERT INTO comments(uid,issue_id,author,body) VALUES(?,?,'tester',?)`)
+	insertClose := prepareSeed(t, tx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash) VALUES(?,?,?,?,?,?,'issue.closed','tester',?,?,0,?)`)
+
+	var titleBuf, bodyBuf strings.Builder
+	commentSeq, closeSeq := 0, 0
+	for n := 1; n <= issues; n++ {
+		titleBuf.Reset()
+		bodyBuf.Reset()
+		allTen := n%50 == 0
+		for j, w := range words {
+			h := (n*2654435761 + j*2246822519) & 0x7fffffff
+			if allTen || h%10 < 4 {
+				if j%2 == 0 {
+					if titleBuf.Len() > 0 {
+						titleBuf.WriteByte(' ')
+					}
+					titleBuf.WriteString(w)
+				} else {
+					if bodyBuf.Len() > 0 {
+						bodyBuf.WriteByte(' ')
+					}
+					bodyBuf.WriteString(w)
+				}
+			}
+		}
+		if titleBuf.Len() == 0 {
+			titleBuf.WriteString("task")
+		}
+		uid := fmt.Sprintf("01IS%022d", n)
+		_, err = insertIssue.ExecContext(ctx, uid, p.ID, fmt.Sprintf("%08d", n), titleBuf.String(), bodyBuf.String())
+		require.NoError(t, err)
+		if n%2 == 0 {
+			commentSeq++
+			var cb strings.Builder
+			for j, w := range words {
+				h := (n*1597334677 + j*3812015801) & 0x7fffffff
+				if h%10 < 3 {
+					if cb.Len() > 0 {
+						cb.WriteByte(' ')
+					}
+					cb.WriteString(w)
+				}
+			}
+			if cb.Len() == 0 {
+				cb.WriteString("note")
+			}
+			_, err = insertComment.ExecContext(ctx, fmt.Sprintf("01CM%022d", commentSeq), int64(n), cb.String())
+			require.NoError(t, err)
+		}
+		if n%5 == 0 {
+			closeSeq++
+			w1 := words[n%len(words)]
+			w2 := words[(n/5)%len(words)]
+			payload := fmt.Sprintf(`{"message":"resolved %s %s"}`, w1, w2)
+			_, err = insertClose.ExecContext(ctx,
+				fmt.Sprintf("01EV%022d", closeSeq), "01INST00000000000000000000",
+				p.ID, p.Name, int64(n), uid, payload, int64(closeSeq), fmt.Sprintf("%064d", closeSeq))
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, tx.Commit())
+	return &sqlitestore.Store{DB: raw}, p
+}
+
+func BenchmarkSearchFTS_CommonWords(b *testing.B) {
+	queries := []struct {
+		name, query string
+	}{
+		{"1_word", "auth"},
+		{"3_words", "auth session token"},
+		{"10_words", "auth session token retry timeout cache worker queue client server"},
+	}
+	for _, size := range []int{10_000, 50_000} {
+		b.Run(fmt.Sprintf("issues=%d", size), func(b *testing.B) {
+			store, p := seedSearchFTSCommonWords(b, size)
+			ctx := b.Context()
+			for _, tc := range queries {
+				b.Run(tc.name, func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: tc.query, Limit: 20})
+						require.NoError(b, err)
+						require.Len(b, hits, 20)
+					}
+				})
+			}
+		})
+	}
+}
+
 func seedSearchFTSPageBudget(t testing.TB, issues, comments int, sparse, otherProject, interleaved bool) (*sqlitestore.Store, *sql.DB, db.Project) {
 	t.Helper()
 	d, path := openTestDBWithPath(t)
