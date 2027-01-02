@@ -149,10 +149,10 @@ func TestImportEnrollmentChoiceAndOfflineRevokeAll(t *testing.T) {
 				RequireEnrollmentChoice: true,
 			})
 			require.ErrorIs(t, err, jsonl.ErrEnrollmentChoiceRequired)
-			require.ErrorContains(t, err, "--revoke-enrollments")
-			require.ErrorContains(t, err, "--keep-enrollments")
+			require.ErrorContains(t, err, "--revoke-connections")
+			require.ErrorContains(t, err, "--keep-connections")
 
-			// Real restore (--revoke-enrollments) revokes every enrollment and drops queued relay state atomically.
+			// Real restore (--revoke-connections) revokes every enrollment and drops queued relay state atomically.
 			revokedStore := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(backup), revokedStore, jsonl.ImportOptions{
 				RequireFreshTarget:      true,
@@ -169,7 +169,7 @@ func TestImportEnrollmentChoiceAndOfflineRevokeAll(t *testing.T) {
 			_, authErr := revokedStore.AuthorizeFederationToken(ctx, relay.Credential.Token, root.Project.ID, "pull")
 			require.ErrorIs(t, authErr, db.ErrNotFound)
 
-			// Hardware move (--keep-enrollments) preserves active enrollments.
+			// Hardware move (--keep-connections) preserves active enrollments.
 			keptStore := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(backup), keptStore, jsonl.ImportOptions{
 				RequireFreshTarget:      true,

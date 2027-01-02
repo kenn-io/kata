@@ -65,7 +65,7 @@ type ImportOptions struct {
 }
 
 var (
-	// ErrEnrollmentChoiceRequired reports missing --revoke-enrollments or --keep-enrollments.
+	// ErrEnrollmentChoiceRequired reports missing --revoke-connections or --keep-connections.
 	ErrEnrollmentChoiceRequired = errors.New("enrollment restore choice required")
 	// ErrEnrollmentOptionInvalid reports an invalid combination of enrollment restore flags.
 	ErrEnrollmentOptionInvalid = errors.New("invalid enrollment restore options")
@@ -83,10 +83,10 @@ func Import(ctx context.Context, r io.Reader, store db.Storage) error {
 // transaction state — the entire atomic insert lives in db.ImportReplay.
 func ImportWithOptions(ctx context.Context, r io.Reader, store db.Storage, opts ImportOptions) error {
 	if opts.RevokeActiveEnrollments && opts.KeepActiveEnrollments {
-		return fmt.Errorf("%w: --revoke-enrollments cannot be combined with --keep-enrollments", ErrEnrollmentOptionInvalid)
+		return fmt.Errorf("%w: --revoke-connections cannot be combined with --keep-connections", ErrEnrollmentOptionInvalid)
 	}
 	if (opts.RevokeActiveEnrollments || opts.KeepActiveEnrollments) && (opts.AsStandalone || opts.MergeProject) {
-		return fmt.Errorf("%w: --revoke-enrollments and --keep-enrollments apply only to ordinary restores", ErrEnrollmentOptionInvalid)
+		return fmt.Errorf("%w: --revoke-connections and --keep-connections apply only to ordinary restores", ErrEnrollmentOptionInvalid)
 	}
 	if opts.AsStandalone {
 		if opts.MergeProject || opts.PreserveIssueSyncBindingEnabled || opts.PreserveExternalRootBindingsEnabled {
@@ -403,9 +403,9 @@ func applyEnrollmentRestorePolicy(recs []db.ImportRecord, opts ImportOptions) ([
 	}
 	if opts.RequireEnrollmentChoice && !opts.RevokeActiveEnrollments && !opts.KeepActiveEnrollments {
 		return nil, fmt.Errorf(
-			"%w: export contains %d active federation enrollment(s); choose how to restore them:\n"+
-				"  --revoke-enrollments  this replaces a server that was lost or damaged (revokes every enrollment before the server answers anyone)\n"+
-				"  --keep-enrollments    moving this server to new hardware with no data loss (keeps active enrollments)",
+			"%w: export contains %d active peer connection(s); choose how to restore them:\n"+
+				"  --revoke-connections  this replaces a server that was lost or damaged (revokes every active peer connection before the server answers anyone)\n"+
+				"  --keep-connections    moving this server to new hardware with no data loss (keeps active peer connections)",
 			ErrEnrollmentChoiceRequired, len(active),
 		)
 	}

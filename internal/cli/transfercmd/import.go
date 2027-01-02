@@ -29,8 +29,8 @@ func NewImportCmd() *cobra.Command {
 	var newInstance bool
 	var asStandalone bool
 	var merge bool
-	var revokeEnrollments bool
-	var keepEnrollments bool
+	var revokeConnections bool
+	var keepConnections bool
 	var sourceFormat string
 	cmd := &cobra.Command{
 		Use:   "import",
@@ -42,7 +42,7 @@ func NewImportCmd() *cobra.Command {
 			}
 			switch strings.TrimSpace(format) {
 			case "", "kata":
-				return runKataJSONLImport(cmd, input, target, force, newInstance, merge, asStandalone, revokeEnrollments, keepEnrollments)
+				return runKataJSONLImport(cmd, input, target, force, newInstance, merge, asStandalone, revokeConnections, keepConnections)
 			case "beads":
 				if err := validateBeadsImportFlags(cmd); err != nil {
 					return err
@@ -67,10 +67,10 @@ func NewImportCmd() *cobra.Command {
 		"merge one project snapshot into an existing target database")
 	cmd.Flags().BoolVar(&asStandalone, "as-standalone", false,
 		"create an independent copy without source connections, credentials, or write leases. The copy keeps issue owners and their --ttl deadlines")
-	cmd.Flags().BoolVar(&revokeEnrollments, "revoke-enrollments", false,
-		"this replaces a server that was lost or damaged: revoke every active federation enrollment before the server answers anyone")
-	cmd.Flags().BoolVar(&keepEnrollments, "keep-enrollments", false,
-		"moving this server to new hardware with no data loss: keep active federation enrollments")
+	cmd.Flags().BoolVar(&revokeConnections, "revoke-connections", false,
+		"replace a lost or damaged server; revoke all active peer connections before starting")
+	cmd.Flags().BoolVar(&keepConnections, "keep-connections", false,
+		"move an undamaged server to new hardware; keep active peer connections")
 	return cmd
 }
 
@@ -110,7 +110,7 @@ func legacyImportSourceFormat() string {
 }
 
 func validateBeadsImportFlags(cmd *cobra.Command) error {
-	for _, name := range []string{"input", "target", "force", "new-instance", "merge", "as-standalone", "revoke-enrollments", "keep-enrollments"} {
+	for _, name := range []string{"input", "target", "force", "new-instance", "merge", "as-standalone", "revoke-connections", "keep-connections"} {
 		if cmd.Flags().Changed(name) {
 			return &cli.Error{
 				Message:  fmt.Sprintf("--%s is not supported with --source-format beads", name),

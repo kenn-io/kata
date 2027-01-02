@@ -58,7 +58,7 @@ func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 					}
 					args := []string{"import", "--input", input, "--target", target, mode}
 					if mode == "--new-instance" {
-						args = append(args, "--keep-enrollments")
+						args = append(args, "--keep-connections")
 					}
 					_, err := realdaemon.RunCmdOutput(t, nil, args...)
 					require.NoError(t, err)

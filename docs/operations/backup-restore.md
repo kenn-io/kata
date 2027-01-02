@@ -400,8 +400,8 @@ split-role upgrade and restore ordering, see
 
 When a JSONL backup contains active federation enrollments, `kata import` refuses until you choose how to handle them:
 
-- **`--revoke-enrollments`**: use when restoring a server that was lost or damaged. Every active enrollment is revoked and queued relay deliveries are dropped inside the restore transaction before the server answers any peer.
-- **`--keep-enrollments`**: use only when moving an undamaged server to new hardware with no data loss.
+- **`--revoke-connections`**: use when restoring a server that was lost or damaged. Every active enrollment is revoked and queued relay deliveries are dropped inside the restore transaction before the server answers any peer.
+- **`--keep-connections`**: use only when moving an undamaged server to new hardware with no data loss.
 
 If you restore by copying the database files directly (or restoring a Postgres snapshot) instead of `kata import`, stop the daemon and run `kata federation revoke-all` before starting the restored server.
 
