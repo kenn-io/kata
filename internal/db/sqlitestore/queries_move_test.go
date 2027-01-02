@@ -1,11 +1,14 @@
 package sqlitestore_test
 
 import (
+	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 func TestMoveIssueProject_HappyPath(t *testing.T) {
@@ -234,4 +237,65 @@ func TestMoveIssueProject_RejectsImportMappingCollisionsAtomically(t *testing.T)
 	sourceMapping, err := d.ImportMappingBySource(ctx, src.ID, "gh", "issue", "ext-99")
 	require.NoError(t, err)
 	assert.Equal(t, &issID, sourceMapping.IssueID)
+}
+
+// SQLite refuses an expression nested more than 1,000 deep, so a check that
+// adds a condition per issue fails on a large subtree.
+func TestIssueMoveTreeInputs_LargeSubtree(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	src, err := d.CreateProject(ctx, "src")
+	require.NoError(t, err)
+	tgt, err := d.CreateProject(ctx, "tgt")
+	require.NoError(t, err)
+	root := seedIssueInProject(t, d, src.ID, "parent", "tester")
+	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
+ INSERT INTO issues(uid, project_id, short_id, title, author)
+ SELECT printf('01BKK%016dC%04d', 0, i), ?, printf('c%04d', i), 'child', 'tester' FROM n`, src.ID)
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `INSERT INTO links(from_issue_id, to_issue_id, from_issue_uid, to_issue_uid, type, author)
+ SELECT id, ?, uid, ?, 'parent', 'tester' FROM issues WHERE title='child'`, root.ID, root.UID)
+	require.NoError(t, err)
+
+	tx, err := d.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	items, err := db.IssueMoveTreeInputs(ctx, tx, db.MoveIssueProjectIn{
+		IssueID: root.ID, FromProjectID: src.ID, ToProjectID: tgt.ID, IfMatchRev: root.Revision, Actor: "tester",
+	}, false)
+	require.NoError(t, err)
+	assert.Len(t, items, 1001)
+}
+
+// Moving a task must not cost more as the destination project's history grows.
+func BenchmarkMoveIssueProject(b *testing.B) {
+	for _, history := range []int{1_000, 50_000} {
+		b.Run(fmt.Sprintf("destination_events=%d", history), func(b *testing.B) {
+			ctx := b.Context()
+			d, err := sqlitestore.Open(ctx, filepath.Join(b.TempDir(), "kata.db"))
+			require.NoError(b, err)
+			b.Cleanup(func() { _ = d.Close() })
+			from, err := d.CreateProject(ctx, "src")
+			require.NoError(b, err)
+			to, err := d.CreateProject(ctx, "tgt")
+			require.NoError(b, err)
+			for _, project := range []db.Project{from, to} {
+				_, err = d.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+ INSERT INTO events(uid, origin_instance_uid, project_id, project_name, type, actor, payload, hlc_physical_ms, hlc_counter, content_hash)
+ SELECT printf('01BN%02d%020d', ?, i), ?, ?, ?, 'project.metadata_updated', 'tester', '{}', 1, 0, printf('%064d', i) FROM n`,
+					history, project.ID, d.InstanceUID(), project.ID, project.Name)
+				require.NoError(b, err)
+			}
+			issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: from.ID, Title: "task", Author: "tester"})
+			require.NoError(b, err)
+			for b.Loop() {
+				moved, err := d.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+					IssueID: issue.ID, FromProjectID: from.ID, ToProjectID: to.ID, IfMatchRev: issue.Revision, Actor: "tester",
+				})
+				require.NoError(b, err)
+				issue, from, to = moved.Issue, to, from
+			}
+		})
+	}
 }
