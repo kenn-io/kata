@@ -287,6 +287,8 @@ type SourceSnapshot struct {
 	Priority           *int64   `json:"priority,omitzero"`
 	Assignee           *string  `json:"assignee,omitzero"`
 	Labels             []string `json:"labels,omitzero"`
+	// Blocks lists the Beads issues this one blocks. Nil means not recorded.
+	Blocks []string `json:"blocks,omitzero"`
 	// BodyBehind marks a source version whose body an older Beads command left out.
 	BodyBehind bool `json:"body_behind,omitzero"`
 }
@@ -337,6 +339,7 @@ func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
 		Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state,
 		Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels),
 		ScheduledOn: item.ScheduledOn, DeadlineOn: item.DeadlineOn,
+		Blocks: beadsBlocks(params, item),
 	}
 }
 
@@ -417,6 +420,32 @@ func ImportChangedLabels(previous, incoming *SourceSnapshot, presentationLabels 
 	return changed
 }
 
+func beadsBlocks(params ImportBatchParams, item ImportItem) []string {
+	if params.Source != "beads" {
+		return nil
+	}
+	blocks := []string{}
+	for _, link := range item.Links {
+		if link.Type == "blocks" {
+			blocks = append(blocks, link.TargetExternalID)
+		}
+	}
+	slices.Sort(blocks)
+	return slices.Compact(blocks)
+}
+
+// AddsBlock reports whether a Beads import may add a missing blocks link between
+// two issues it imported before. Beads keeps updated_at when only a dependency
+// changes, so the links recorded for the blocker decide: a missing link that was
+// already recorded was removed in Kata. Without a record, only a newer blocker
+// adds its links.
+func (s *SourceSnapshot) AddsBlock(waitingID string, newer, current bool) bool {
+	if s == nil || s.Blocks == nil {
+		return newer
+	}
+	return (newer || current) && !slices.Contains(s.Blocks, waitingID)
+}
+
 // ImportPresentationTitle reports whether to refresh a title's prefix. A local
 // title keeps its own text.
 func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
@@ -447,10 +476,19 @@ func (s *SourceSnapshot) WithPresentationTitle(title string) *SourceSnapshot {
 }
 
 // ImportBaseline fills in fields missing from a pre-upgrade mapping without applying them.
+// It also records changed blocks links, which can change without a new source version.
 func ImportBaseline(mapping ImportMapping, item ImportItem, incoming *SourceSnapshot) *SourceSnapshot {
 	previous := mapping.SourceSnapshot
-	if incoming == nil || mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || (previous != nil && previous.Title != nil) {
+	if incoming == nil || mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) {
 		return nil
+	}
+	if previous != nil && previous.Title != nil {
+		if incoming.Blocks == nil || (previous.Blocks != nil && slices.Equal(previous.Blocks, incoming.Blocks)) {
+			return nil
+		}
+		next := *previous
+		next.Blocks = incoming.Blocks
+		return &next
 	}
 	baseline := *incoming
 	baseline.keepImportedDates(previous)
