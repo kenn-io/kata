@@ -15,6 +15,18 @@ func (d *Store) ValidateRelayLifecycle(ctx context.Context, projectID int64) err
 	return d.relayTx(ctx, func(tx *sql.Tx) error { return d.validateRelayLifecycleTx(ctx, tx, projectID, false) })
 }
 
+// ResetProjectForRejoin clears local federated state for projectID while
+// keeping the project row and its aliases intact. See db.FederationRejoinResetter.
+func (d *Store) ResetProjectForRejoin(ctx context.Context, projectID int64) error {
+	return d.relayTx(ctx, func(tx *sql.Tx) error {
+		project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=? AND deleted_at IS NULL`, projectID))
+		if err != nil {
+			return err
+		}
+		return feddb.ResetProjectForRejoinTx(ctx, tx, project.ID, project.UID, clearFederatedProjection, retireProjectFederationUIDStateTx)
+	})
+}
+
 // ValidateFederationLeave checks retained work before detaching a replica.
 func (d *Store) ValidateFederationLeave(ctx context.Context, projectID int64) error {
 	return d.relayTx(ctx, func(tx *sql.Tx) error { return d.validateRelayLifecycleTx(ctx, tx, projectID, true) })

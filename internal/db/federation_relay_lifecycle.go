@@ -30,3 +30,12 @@ type EndedFederationLeaveFenceStore interface {
 type RelayLocalDetacher interface {
 	DetachRelayReplicaLocally(context.Context, int64) (LeaveFederationResult, error)
 }
+
+// FederationRejoinResetter clears a federated project's local history,
+// projection, binding, provenance, and relay metadata so it can rejoin a
+// restored server cleanly while keeping the project row and its aliases. It
+// refuses while active downstream enrollments remain with
+// ErrFederationResetBlockedByDownstream.
+type FederationRejoinResetter interface {
+	ResetProjectForRejoin(context.Context, int64) error
+}

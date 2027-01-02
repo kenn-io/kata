@@ -237,7 +237,7 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 						writeAuthorizationInternalError(s.cfg.EffectiveLogger(), w, r, "authorize federation token", err)
 						return
 					}
-					api.WriteEnvelope(w, http.StatusForbidden, "auth_invalid", "federation enrollment revoked")
+					api.WriteAPIError(w, api.NewError(http.StatusForbidden, "auth_invalid", "federation enrollment revoked", FederationAccessWithdrawnHint, nil))
 					return
 				}
 			}
