@@ -72,8 +72,13 @@ func runCodexProgram(mode string) int {
 			}
 			result = map[string]any{"data": []map[string]any{server}}
 		case "hooks/list":
-			path := filepath.Join(os.Getenv("CODEX_HOME"), "hooks.json")
-			data, err := os.ReadFile(path) //nolint:gosec // Test fixture config path.
+			home, err := os.OpenRoot(os.Getenv("CODEX_HOME"))
+			if err != nil {
+				return 1
+			}
+			defer func() { _ = home.Close() }()
+			path := filepath.Join(home.Name(), "hooks.json")
+			data, err := home.ReadFile("hooks.json")
 			var config struct {
 				Hooks map[string][]struct {
 					Hooks []jsontext.Value `json:"hooks"`
@@ -100,7 +105,7 @@ func runCodexProgram(mode string) int {
 							}
 							hash := fmt.Sprintf("%x", sha256.Sum256([]byte(parsed.Command)))
 							hook["command"], hook["currentHash"] = parsed.Command, hash
-							if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "trust-written")); err == nil {
+							if _, err := home.Stat("trust-written"); err == nil {
 								hook["trustStatus"] = "trusted"
 							}
 						}
@@ -110,7 +115,12 @@ func runCodexProgram(mode string) int {
 			}
 			result = map[string]any{"data": []any{map[string]any{"hooks": hooks, "errors": []any{}}}}
 		case "config/batchWrite":
-			if err := os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "trust-written"), nil, 0600); err != nil {
+			home, err := os.OpenRoot(os.Getenv("CODEX_HOME"))
+			if err != nil {
+				return 1
+			}
+			defer func() { _ = home.Close() }()
+			if err := home.WriteFile("trust-written", nil, 0600); err != nil {
 				return 1
 			}
 		default:

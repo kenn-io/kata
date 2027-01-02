@@ -171,6 +171,74 @@ const right = (box: { x: number; width: number } | null) => box!.x + box!.width
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
 
+  test('Today shows the full scheduled date including the year', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    await kata.seedIssue(page, credentials, {
+      title: 'Review release notes',
+      metadata: { scheduled_on: '2020-11-28' },
+    })
+    await page.goto(kata.origin + '/kata?view=today')
+
+    const date = page.locator('.cell-date').filter({ hasText: "Scheduled Nov 28 '20" })
+    // How far the date spills past its cell's width or the margin inside its row.
+    const overflow = () =>
+      date.evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const text = range.getBoundingClientRect()
+        const row = el.closest('.row')!.getBoundingClientRect()
+        return Math.max(
+          el.scrollWidth - el.clientWidth,
+          row.top + 3 - text.top,
+          text.bottom - (row.bottom - 3),
+        )
+      })
+    // The number of lines "Nov 28 '20" takes.
+    const dayLines = () =>
+      date.evaluate((el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) {
+          const start = walker.currentNode.textContent!.indexOf('Nov')
+          if (start < 0) continue
+          const range = document.createRange()
+          range.setStart(walker.currentNode, start)
+          range.setEnd(walker.currentNode, start + "Nov 28 '20".length)
+          return range.getClientRects().length
+        }
+        return 0
+      })
+    // Upright, then turned sideways.
+    for (const viewport of [
+      { width: 390, height: 800 },
+      { width: 844, height: 390 },
+    ]) {
+      await page.setViewportSize(viewport)
+      await expect(date).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
+      expect(await overflow()).toBeLessThanOrEqual(0)
+      expect(await dayLines()).toBe(1)
+    }
+  })
+
+  test('the whole status circle taps Complete on a dated row', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    await kata.seedIssue(page, credentials, {
+      title: 'Review release notes',
+      metadata: { scheduled_on: '2020-11-28' },
+    })
+    await page.goto(kata.origin + '/kata?view=today')
+
+    const mark = page.locator('.status-mark')
+    await expect(mark).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const tapped = await mark.evaluate((el) => {
+      const circle = el.getBoundingClientRect()
+      const x = circle.left + circle.width / 2
+      return document.elementFromPoint(x, circle.bottom - 1.5)?.className
+    })
+    expect(tapped).toContain('status-action')
+  })
+
   for (const layout of ['list', 'board']) {
     test(`a long refusal leaves Dismiss and Complete reachable in the ${layout}`, async ({
       page,
@@ -561,6 +629,48 @@ test('the title fills space as columns and the list pane resize', async ({ page,
   await page.keyboard.press('ArrowLeft')
   await expect(handle).toHaveAttribute('aria-valuenow', String(displayedWidth - 8))
   expect(Math.round((await dueHeading.boundingBox())!.width)).toBe(displayedWidth - 8)
+})
+
+test('keyboard resize reports the width the Date column has', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  await kata.seedIssue(page, credentials, {
+    title: 'Review release notes',
+    metadata: { scheduled_on: '2020-11-28' },
+  })
+  await page.goto(kata.origin + '/kata?view=today')
+  const handle = page.getByRole('separator', { name: 'Resize Date column' })
+  const heading = page.locator('.table-header > div').filter({ has: handle })
+
+  await handle.focus()
+  for (let i = 0; i < 12; i++) await handle.press('ArrowLeft')
+
+  const width = Math.round((await heading.boundingBox())!.width)
+  await expect(handle).toHaveAttribute('aria-valuenow', String(width))
+  const saved = await page.evaluate(() => localStorage.getItem('kata:column-widths/v1'))
+  expect(JSON.parse(saved!)).toMatchObject({ date: width })
+
+  // The whole date stays readable in the narrowest column, also after a reload.
+  const date = page.locator('.cell-date').filter({ hasText: 'Scheduled' })
+  const clipped = () =>
+    date.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const text = range.getBoundingClientRect()
+      const cell = el.getBoundingClientRect()
+      const row = el.closest('.row')!.getBoundingClientRect()
+      return Math.max(
+        text.right - cell.right,
+        cell.top - text.top,
+        text.bottom - cell.bottom,
+        cell.bottom - row.bottom,
+      )
+    })
+  expect(await clipped()).toBeLessThanOrEqual(0.5)
+  await page.reload()
+  await expect(date).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  expect(Math.round((await heading.boundingBox())!.width)).toBe(width)
+  expect(await clipped()).toBeLessThanOrEqual(0.5)
 })
 
 test('task rows stay 36px tall at desktop and mobile widths, including hover', async ({

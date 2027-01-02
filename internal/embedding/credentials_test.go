@@ -156,7 +156,9 @@ func TestCredentialReloadFencesOldResponse(t *testing.T) {
 			<-entered
 			c.SetCredential(config.EmbeddingCredential{Source: "env:EXAMPLE_KEY", Reason: "no embedding API key"})
 			close(release)
-			<-done
+			if err := <-done; (err == nil) != (status == http.StatusOK) {
+				t.Fatalf("old request with HTTP %d returned %v", status, err)
+			}
 			h := c.CredentialHealth()
 			if h.Credential != "missing" || h.LastErrorAt != nil || h.LastSuccessAt != nil {
 				t.Fatalf("old response overwrote reload %+v", h)

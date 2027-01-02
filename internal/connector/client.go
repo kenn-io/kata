@@ -841,7 +841,7 @@ func awaitCommandOutcome(
 		timer := time.NewTimer(connectorProcessCleanupGrace)
 		defer timer.Stop()
 		select {
-		case <-waitResult:
+		case <-waitResult: //nolint:errcheck // kill caused this exit; contextCause is the reason to report, not the exit status
 			if terminationErr != nil {
 				return terminationErr, contextCause
 			}

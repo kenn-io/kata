@@ -129,7 +129,8 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			require.ErrorIs(t, err, context.Canceled)
 		case <-time.After(time.Second):
 			t.Error("reconciler did not stop")
 		}

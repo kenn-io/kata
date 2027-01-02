@@ -417,8 +417,8 @@ func TestClientDocumentLeavesResponseAdditionalPropertiesUnset(t *testing.T) {
 }
 
 func refName(ref string) string {
-	if i := strings.LastIndex(ref, "/"); i >= 0 {
-		return ref[i+1:]
+	if _, name, ok := strings.CutLast(ref, "/"); ok {
+		return name
 	}
 	return ref
 }

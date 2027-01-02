@@ -137,7 +137,8 @@ func TestEmbeddingProjectSingleProducerBackendMatrix(t *testing.T) {
 								once.Do(func() {
 									cancel()
 									select {
-									case <-done:
+									case err := <-done:
+										require.ErrorIs(t, err, context.Canceled)
 									case <-time.After(10 * time.Second):
 										t.Error("matrix worker did not stop")
 									}

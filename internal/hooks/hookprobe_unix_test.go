@@ -36,5 +36,5 @@ func spawnOrphanAndExit(d time.Duration, readyAddr string) {
 		os.Exit(1)
 	}
 	signal.Ignore(syscall.SIGTERM)
-	time.Sleep(d)
+	stayAlive(d)
 }

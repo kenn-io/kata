@@ -29,9 +29,10 @@ func TestReadyIndexMigrationUpgrades(t *testing.T) {
 			admin, err := sql.Open("pgx", dsn)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = admin.Close() })
-			if sourceVersion == 45 {
+			switch sourceVersion {
+			case 45:
 				dropLaterReadyAndEventIndexes(ctx, t, admin, schema)
-			} else if sourceVersion == 46 {
+			case 46:
 				_, err = admin.ExecContext(ctx, `DROP INDEX IF EXISTS ready_priority_upgrade.idx_issues_ready_updated; DROP INDEX ready_priority_upgrade.idx_events_moved_from_id`)
 				require.NoError(t, err)
 			}

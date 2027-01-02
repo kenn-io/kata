@@ -153,27 +153,26 @@ func TestResolveRemote_EnvWinsAndProbes(t *testing.T) {
 }
 
 func TestResolveRemote_HonorsHTTPTimeoutForSlowPing(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/ping" {
-			http.NotFound(w, r)
-			return
-		}
-		time.Sleep(1100 * time.Millisecond)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":      true,
-			"service": "kata",
-			"version": "test",
-		})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("KATA_SERVER", srv.URL)
-	t.Setenv("KATA_HTTP_TIMEOUT", "1500ms")
+	t.Setenv("KATA_HTTP_TIMEOUT", "50ms")
 
-	url, ok, err := resolveRemote(t.Context(), "")
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := resolveRemote(t.Context(), "")
+		result <- err
+	}()
 
-	require.NoError(t, err)
-	assert.True(t, ok)
-	assert.Equal(t, srv.URL, url)
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, ErrRemoteUnavailable)
+	// Under DefaultHTTPTimeout, so only the 50ms setting ends the ping in time.
+	case <-time.After(3 * time.Second):
+		t.Fatal("remote ping exceeded the configured request timeout")
+	}
 }
 
 func TestResolveRemote_EnvUnreachableErrors(t *testing.T) {

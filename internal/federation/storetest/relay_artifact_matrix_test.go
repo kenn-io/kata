@@ -114,7 +114,8 @@ func TestEmbeddingArtifactRelayReuseBackendMatrix(t *testing.T) {
 						require.Eventually(t, func() bool { return reconciler.Health().LastSuccessAt != nil }, 10*time.Second, 10*time.Millisecond)
 						cancel()
 						select {
-						case <-done:
+						case err := <-done:
+							require.ErrorIs(t, err, context.Canceled)
 						case <-time.After(10 * time.Second):
 							t.Fatal("embedding worker did not stop")
 						}

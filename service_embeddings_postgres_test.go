@@ -100,7 +100,7 @@ func TestServicePostgresEmbeddingSearch(t *testing.T) {
 	runCtx, cancel = context.WithCancel(ctx)
 	done = make(chan error, 1)
 	go func() { done <- service.Run(runCtx) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); require.NoError(t, <-done) }()
 	//nolint:kennlint // sleeptest: the worker needs time to perform its startup pass.
 	require.Eventually(t, func() bool {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/health", nil)

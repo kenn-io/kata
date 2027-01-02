@@ -76,6 +76,22 @@ var FederationFoldEventsQueryForTest = federationFoldEventsQuery
 // arguments for issueScope so cost tests can EXPLAIN it.
 var FederationFoldEventsScopedQueryForTest = federationFoldEventsQueryScoped
 
+// FederationScopedLinkEventsByUIDsQueryForTest exposes the scoped link-event
+// query so PostgreSQL plan tests can EXPLAIN it before and after ANALYZE.
+var FederationScopedLinkEventsByUIDsQueryForTest = federationScopedLinkEventsByUIDsQuery
+
+// FederationScopedLinkBaselineEventsQueryForTest exposes the scoped link
+// baseline query so PostgreSQL plan tests can EXPLAIN it before and after ANALYZE.
+var FederationScopedLinkBaselineEventsQueryForTest = federationScopedLinkBaselineEventsQuery
+
+// FederationGroupAuthorRewriteEventsQueryForTest exposes the project-event
+// author-rewrite lookup so plan tests verify idx_events_project_events usage.
+var FederationGroupAuthorRewriteEventsQueryForTest = federationGroupAuthorRewriteEventsQuery
+
+// RelayRootLinkPeersQueryForTest exposes the relay baseline link-peer expansion
+// query so plan tests verify it deduplicates matched events before unnesting.
+const RelayRootLinkPeersQueryForTest = relayRootLinkPeersQuery
+
 // CountStatementsForTest wraps the connections of stores opened after this
 // call, so they count statements run under a sqlcount.Counter context.
 func CountStatementsForTest() func() {

@@ -224,7 +224,7 @@ func TestDetachedStartRetryJoinsConcurrentCutoverOwner(t *testing.T) {
 	t.Cleanup(func() {
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
-			<-done
+			t.Logf("retry fixture exit after kill: %v", <-done)
 		}
 	})
 

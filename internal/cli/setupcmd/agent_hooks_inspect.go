@@ -254,7 +254,7 @@ func sameAgentHookFile(a, b string) bool {
 		return true
 	}
 	aInfo, aErr := os.Stat(a)
-	bInfo, bErr := os.Stat(b)
+	bInfo, bErr := os.Stat(b) //nolint:gosec // G703: only compares the identity of the user's own files; it opens and returns nothing
 	return aErr == nil && bErr == nil && os.SameFile(aInfo, bInfo)
 }
 

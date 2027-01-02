@@ -30,11 +30,12 @@ func TestMCPCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
 				scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
 				require.NoError(t, err)
 				h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
-				if feature == "reply" {
+				switch feature {
+				case "reply":
 					_, _, err = h.comment(t.Context(), nil, CommentInput{Ref: "example-project#aaaa", Body: "Answer", ReplyTo: "c:aaaaaa", Kind: "reply", IdempotencyKey: "reply-key"})
-				} else if feature == "thread" {
+				case "thread":
 					_, _, err = h.show(t.Context(), nil, ShowInput{Ref: "example-project#aaaa", Thread: "c:aaaaaa"})
-				} else {
+				default:
 					_, _, err = h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
 				}
 				require.ErrorContains(t, err, "upgrade the daemon")

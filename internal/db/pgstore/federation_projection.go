@@ -606,6 +606,7 @@ func (s *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 				default:
 					if err := s.materializeFederatedProjectScopedTx(applyCtx, tx, projectID, federatedMaterializeOptions{
 						issueScope:     issueScope,
+						batchEvents:    feddb.FoldEventsFromDBEvents(events),
 						reconcileLinks: linksAffected,
 						reconcileCron:  cronAffected,
 					}); err != nil {
@@ -805,16 +806,28 @@ func (m *federatedMaterialization) foldEvents(
 	return events, nil
 }
 
+type deferredScopedLinkDest struct {
+	projectID int64
+	m         *federatedMaterialization
+	issueIDs  map[string]int64
+	scope     []string
+}
+
 // federatedMaterializeOptions configures a single scoped or full-project
 // federated materialization pass.
 type federatedMaterializeOptions struct {
 	// issueScope limits reconciliation to the listed issue UIDs; empty runs a
 	// full project rebuild.
-	issueScope        []string
-	reconcileLinks    bool
-	reconcileCron     bool
-	acceptedEventUIDs []string
-	validator         *crondb.CronReplayValidator
+	issueScope          []string
+	extraLinkScope      []string
+	extraParentChildren []string
+	batchEvents         []db.FoldEvent
+	reconcileLinks      bool
+	reconcileCron       bool
+	acceptedEventUIDs   []string
+	validator           *crondb.CronReplayValidator
+	deferLinksTo        *[]deferredScopedLinkDest
+	bumpedRevisions     map[int64]struct{}
 }
 
 // materializeFederatedProjectTx rebuilds the project's projection from its
@@ -853,12 +866,17 @@ func (s *Store) materializeFederatedProjectScopedTx(
 	if err != nil {
 		return err
 	}
+	bumpedRevisions := opts.bumpedRevisions
+	if bumpedRevisions == nil {
+		bumpedRevisions = map[int64]struct{}{}
+	}
 	m := &federatedMaterialization{
-		projectID:   projectID,
-		binding:     binding,
-		issueScope:  opts.issueScope,
-		events:      map[int64][]db.FoldEvent{},
-		observeFold: s.federationFoldObserver,
+		projectID:       projectID,
+		binding:         binding,
+		issueScope:      opts.issueScope,
+		events:          map[int64][]db.FoldEvent{},
+		bumpedRevisions: bumpedRevisions,
+		observeFold:     s.federationFoldObserver,
 	}
 	var events []db.FoldEvent
 	if len(opts.issueScope) == 0 {
@@ -909,6 +927,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			return err
 		}
 	}
+	var deferredLinks []deferredScopedLinkDest
 	if decisionsNeedMoveApply(projectID, decisions, destinations) {
 		if pgHasSharedProjectAccessLock(ctx) {
 			return errNeedsExclusiveOwnershipLock
@@ -1003,15 +1022,18 @@ func (s *Store) materializeFederatedProjectScopedTx(
 				if len(destScope) == 0 {
 					continue
 				}
-				// Destination move passes always reconcile links for moved
-				// issues (matching full rebuild). Cron definitions and runs
-				// remain bound to their own project and never move with issues,
-				// so reconcileCron stays false on destination passes.
+				// Defer destination link reconciliation until after the source
+				// project materializes its rows so a single batch that both
+				// moves an issue and rotates parent edges validates the final
+				// post-batch graph rather than a transient pre-removal state.
 				if err := s.materializeFederatedProjectScopedTx(db.WithMovedProjectPass(ctx), tx, pid, federatedMaterializeOptions{
 					issueScope:        destScope,
+					extraLinkScope:    destScope,
 					reconcileLinks:    true,
 					acceptedEventUIDs: opts.acceptedEventUIDs,
 					validator:         opts.validator,
+					deferLinksTo:      &deferredLinks,
+					bumpedRevisions:   m.bumpedRevisions,
 				}); err != nil {
 					return err
 				}
@@ -1064,7 +1086,28 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			break
 		}
 	}
-	if opts.reconcileLinks || hasStale {
+	if opts.deferLinksTo != nil && len(opts.issueScope) > 0 {
+		scope := append([]string(nil), opts.issueScope...)
+		scope = append(scope, opts.extraLinkScope...)
+		for issueUID := range m.existingIssues {
+			if _, ok := issueIDs[issueUID]; !ok {
+				scope = append(scope, issueUID)
+			}
+		}
+		for _, decision := range decisions {
+			if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
+				scope = append(scope, decision.IssueUID)
+			}
+		}
+		*opts.deferLinksTo = append(*opts.deferLinksTo, deferredScopedLinkDest{
+			projectID: projectID,
+			m:         m,
+			issueIDs:  issueIDs,
+			scope:     scope,
+		})
+		return nil
+	}
+	if opts.reconcileLinks || hasStale || len(deferredLinks) > 0 {
 		// federationBindingGroupProjectIDs takes FOR UPDATE on the group's
 		// binding rows. Its position here — after this project's events are read
 		// — is the transaction's lock-acquisition order under concurrent
@@ -1074,7 +1117,56 @@ func (s *Store) materializeFederatedProjectScopedTx(
 		if err != nil {
 			return err
 		}
-		if err := reconcileFederatedLinkGroup(ctx, tx, m, issueIDs); err != nil {
+		if len(opts.issueScope) > 0 {
+			extraLinkScope := append([]string(nil), opts.extraLinkScope...)
+			for issueUID := range m.existingIssues {
+				if _, ok := issueIDs[issueUID]; !ok {
+					extraLinkScope = append(extraLinkScope, issueUID)
+				}
+			}
+			for _, decision := range decisions {
+				if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
+					extraLinkScope = append(extraLinkScope, decision.IssueUID)
+				}
+			}
+			var outOfGroupDests []deferredScopedLinkDest
+			for _, dl := range deferredLinks {
+				if slices.Contains(m.groupProjectIDs, dl.projectID) {
+					extraLinkScope = append(extraLinkScope, dl.scope...)
+				} else {
+					outOfGroupDests = append(outOfGroupDests, dl)
+				}
+			}
+			var plan *feddb.ScopedLinkPlan
+			if len(opts.batchEvents) > 0 {
+				plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, opts.batchEvents, true)
+			} else {
+				plan = feddb.BuildScopedLinkPlan(opts.issueScope, extraLinkScope, nil, false)
+			}
+			for _, uid := range opts.extraParentChildren {
+				if uid != "" {
+					plan.ParentChildren[uid] = struct{}{}
+				}
+			}
+			if err := reconcileFederatedLinkGroupScopedPlan(ctx, tx, m, issueIDs, plan); err != nil {
+				return err
+			}
+			for _, dl := range outOfGroupDests {
+				dl.m.groupProjectIDs, err = federationBindingGroupProjectIDs(ctx, tx, dl.m.binding)
+				if err != nil {
+					return err
+				}
+				destPlan := feddb.BuildScopedLinkPlan(dl.scope, nil, nil, false)
+				if err := reconcileFederatedLinkGroupScopedPlan(ctx, tx, dl.m, dl.issueIDs, destPlan); err != nil {
+					return err
+				}
+			}
+		} else if err := reconcileFederatedLinkGroup(ctx, tx, m, issueIDs); err != nil {
+			return err
+		}
+	}
+	for _, dl := range deferredLinks {
+		if err := pruneFederatedIssues(ctx, tx, dl.m, dl.issueIDs); err != nil {
 			return err
 		}
 	}
@@ -1091,6 +1183,10 @@ WHERE id=$2 AND metadata IS DISTINCT FROM $1`, string(metadata), projectID)
 	return nil
 }
 
+func decisionNeedsMoveApply(projectID int64, d db.FederatedMoveDecision) bool {
+	return !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.TargetID != projectID || d.Park || !d.Active
+}
+
 func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecision, destinations []int64) bool {
 	for _, pid := range destinations {
 		if pid != projectID {
@@ -1098,7 +1194,7 @@ func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecisio
 		}
 	}
 	for _, d := range decisions {
-		if !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.Park || !d.Active {
+		if decisionNeedsMoveApply(projectID, d) {
 			return true
 		}
 	}

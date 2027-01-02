@@ -601,7 +601,7 @@ type slowPreflightUndoAPI struct {
 
 func (s *slowPreflightUndoAPI) ReadIssue(ctx context.Context, projectID int64, ref string) (*tuiclient.IssueDetail, error) {
 	<-time.After(s.delay)
-	return s.undoTestAPI.GetIssueDetail(ctx, projectID, ref)
+	return s.GetIssueDetail(ctx, projectID, ref)
 }
 
 // When slow preflight reads leave too little of the attempt's deadline for the

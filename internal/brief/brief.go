@@ -113,7 +113,7 @@ func (c *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, 
 }
 
 // AddComment adds root comments without a typed response to the reading queue.
-func (b *Context) AddComment(uid string, reply *commentref.Link, backlinks []commentref.Link) {
+func (c *Context) AddComment(uid string, reply *commentref.Link, backlinks []commentref.Link) {
 	if reply != nil {
 		return
 	}
@@ -123,5 +123,5 @@ func (b *Context) AddComment(uid string, reply *commentref.Link, backlinks []com
 			return
 		}
 	}
-	b.Findings = append(b.Findings, uid)
+	c.Findings = append(c.Findings, uid)
 }

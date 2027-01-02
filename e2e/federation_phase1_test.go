@@ -85,19 +85,15 @@ func decodePOST(t *testing.T, client *http.Client, url string, body, out any) {
 
 func waitForFederatedIssue(t *testing.T, store *sqlitestore.Store, issueUID string, daemonStderr *safeBuffer) db.Issue {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	var issue db.Issue
 	var lastErr error
-	for time.Now().Before(deadline) {
-		issue, err := store.IssueByUID(t.Context(), issueUID, db.IncludeDeletedYes)
-		if err == nil {
-			return issue
-		}
-		lastErr = err
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("federated issue %s was not materialized: %v\ndaemon stderr: %s",
+	found := waitUntil(t, 10*time.Second, 50*time.Millisecond, func() bool {
+		issue, lastErr = store.IssueByUID(t.Context(), issueUID, db.IncludeDeletedYes)
+		return lastErr == nil
+	})
+	require.Truef(t, found, "federated issue %s was not materialized: %v\ndaemon stderr: %s",
 		issueUID, lastErr, daemonStderr.String())
-	return db.Issue{}
+	return issue
 }
 
 func assertFoldedProjectionMatch(t *testing.T, hub, spoke *sqlitestore.Store, hubProjectID, spokeProjectID, hubAfterID int64) {

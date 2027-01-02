@@ -122,6 +122,7 @@ func requireProcessClientHelperGone(t *testing.T, observed processClientHelperOb
 		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
 			return
 		}
+		//nolint:kennlint // sleeptest: the process under test is a grandchild; the test can only poll for it.
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("connector descendant %d survived cancellation", pid)

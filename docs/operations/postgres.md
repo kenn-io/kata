@@ -247,6 +247,8 @@ Schema 67 records owners assigned by other import sources. See the
 Schema 68 adds `kata_search_text(text)` and `kata_search_vector(text)` and rebuilds search data for all issues and comments. Comment search data moves to a new `tsv` column on `comments`, which rewrites that table. Plan for an
 [offline migration](../development/postgres-migrations.md#schema-68-file-name-search).
 If indexing path parts would exceed PostgreSQL’s search vector limit, Kata indexes that issue or comment as it did before schema 68. Search for the full path in those documents.
+Schema 77 replaces `kata_search_vector(text)` so that a text too long for that limit is saved with only its beginning indexed. See the
+[schema 77 migration requirements](../development/postgres-migrations.md#schema-77-search-data-size).
 Schema 69 adds the partial index `idx_events_close_message_search` for close
 message search; see the
 [schema 69 migration requirements](../development/postgres-migrations.md#schema-69-close-message-search).
@@ -256,7 +258,7 @@ before starting the matching binary. See the
 for locking, grants, SQLite upgrade, and rollback details.
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, 73, 75, and 76 add no new tables,
+before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, 73, and 75 through 77 add no new tables,
 sequences, or functions.
 
 Schema 72 adds four optional comment vector tables and a sequence. Apply the

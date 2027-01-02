@@ -53,30 +53,18 @@ func writeHookLog(t *testing.T, dir, filename string, entries ...map[string]any)
 	}
 }
 
-// appendHookLogAsync schedules a background goroutine that, after delay,
-// appends JSONL entries to path (creating the file if missing). Used by
-// --tail tests that simulate logs arriving while a command is executing.
-// Errors are silently ignored — the test will fail naturally if the data
-// never lands.
-func appendHookLogAsync(path string, delay time.Duration, entries ...map[string]any) {
-	go func() {
-		time.Sleep(delay)
-		var buf bytes.Buffer
-		for _, e := range entries {
-			b, err := json.Marshal(e)
-			if err != nil {
-				return
-			}
-			buf.Write(b)
-			buf.WriteByte('\n')
-		}
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600) //nolint:gosec // G304: test-controlled temp path
-		if err != nil {
-			return
-		}
-		_, _ = f.Write(buf.Bytes())
-		_ = f.Close()
-	}()
+// appendHookLog appends one JSONL entry to path, creating the file if missing.
+// It does not stop the test, so a goroutine can call it while a command runs.
+func appendHookLog(t *testing.T, path string, entry map[string]any) {
+	t.Helper()
+	line, err := json.Marshal(entry)
+	assert.NoError(t, err)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600) //nolint:gosec // G304: test-controlled temp path
+	if !assert.NoError(t, err) {
+		return
+	}
+	_, err = f.Write(append(line, '\n'))
+	assert.NoError(t, errors.Join(err, f.Close()))
 }
 
 // setupHooksDir initializes a temporary KATA_HOME with an empty kata.db,
@@ -237,8 +225,10 @@ func TestDaemonLogs_Hooks_Tail_RotatedOnlyWaitsForActive(t *testing.T) {
 		clitest.ResetFlags(t)
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		appendHookLogAsync(filepath.Join(dir, "runs.jsonl"), 300*time.Millisecond,
-			map[string]any{"event_id": 7, "result": "ok"})
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			appendHookLog(t, filepath.Join(dir, "runs.jsonl"), map[string]any{"event_id": 7, "result": "ok"})
+		}()
 
 		out, _, _ := clitest.ExecuteRootCapture(t, ctx, "daemon", "logs", "--hooks", "--tail")
 		if !strings.Contains(out, `"event_id":7`) {
@@ -402,8 +392,10 @@ func TestDaemonLogs_Hooks_Tail_PicksUpNewLines(t *testing.T) {
 		clitest.ResetFlags(t)
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		appendHookLogAsync(path, 200*time.Millisecond,
-			map[string]any{"event_id": 2, "result": "ok"})
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			appendHookLog(t, path, map[string]any{"event_id": 2, "result": "ok"})
+		}()
 
 		out, _, _ := clitest.ExecuteRootCapture(t, ctx, "daemon", "logs", "--hooks", "--tail")
 		if !strings.Contains(out, `"event_id":1`) || !strings.Contains(out, `"event_id":2`) {

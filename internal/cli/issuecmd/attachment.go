@@ -89,7 +89,9 @@ func NewAttachmentCmd(setup *cobra.Command) *cobra.Command {
 				return cli.ExternalCLIValidation("attachment_invalid")
 			}
 			if output == "" {
-				output = e.Name
+				if output, err = attachmentFileName(e.Name); err != nil {
+					return err
+				}
 			}
 			endpoint := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/attachments/%s/content", base, pid, url.PathEscape(ref.RefForAPI), url.PathEscape(id))
 			if err := downloadAttachmentCLI(ctx, hc, endpoint, e, output, force); err != nil {
@@ -291,4 +293,17 @@ func downloadAttachmentCLI(ctx context.Context, c *http.Client, endpoint string,
 		return atomicfile.Replace(temp.Name(), dest)
 	}
 	return atomicfile.PublishNoReplace(temp.Name(), dest)
+}
+
+// attachmentFileName returns the name to save an attachment under when the user
+// gives none. Hidden files can configure Kata and other tools in the current
+// folder, so the user has to choose those names.
+func attachmentFileName(name string) (string, error) {
+	if strings.HasPrefix(name, ".") || strings.Contains(name, ":") || filepath.Base(name) != name || !filepath.IsLocal(name) {
+		return "", &cli.Error{
+			Message: fmt.Sprintf("the attachment is named %q, which Kata does not use as a file name by itself", name),
+			Hint:    "pass -o <file> to choose where to save it", Kind: cli.KindValidation, ExitCode: cli.ExitValidation,
+		}
+	}
+	return name, nil
 }

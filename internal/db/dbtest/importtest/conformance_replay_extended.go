@@ -1462,6 +1462,7 @@ func checkSnapshotMergeExternalRoots(
 			state.MappingCreatedAt = deactivatedMapping.CreatedAt
 		}
 	}
+	//nolint:kennlint // sleeptest: stores keep milliseconds from the real clock; the next write needs a later one.
 	time.Sleep(2 * time.Millisecond)
 	deactivatedMapping, err = deactivatedTarget.UnmapExternalField(ctx, "connector-one", "scheduled_on")
 	if err != nil {

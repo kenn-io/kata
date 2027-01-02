@@ -215,7 +215,9 @@ func TestWriteQueueCancellationRacesHandoff(t *testing.T) {
 			// Both signals are ready before the waiter can resume.
 			cancel()
 			q.release()
-			<-result
+			if err := <-result; err != nil {
+				require.ErrorIs(t, err, context.Canceled)
+			}
 			require.NoError(t, q.acquire(t.Context()), "canceled waiter must pass the slot on")
 			q.release()
 		}
@@ -369,8 +371,8 @@ func TestOpenCapsAndRetainsSQLitePool(t *testing.T) {
 	}
 
 	stats := store.readPool.Stats()
-	assert.LessOrEqual(t, stats.OpenConnections, sqliteMaxOpenConns)
-	assert.Equal(t, sqliteMaxOpenConns, stats.MaxOpenConnections)
+	assert.LessOrEqual(t, stats.OpenConnections, sqliteMaxReadOpenConns)
+	assert.Equal(t, sqliteMaxReadOpenConns, stats.MaxOpenConnections)
 	assert.Zero(t, stats.MaxIdleClosed, "burst readers should reuse warm connections rather than closing excess handles")
 
 	// Readers must still run concurrently while an export snapshot holds a

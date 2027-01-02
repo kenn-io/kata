@@ -287,7 +287,8 @@ func TestEmbeddingArtifactReuseBeforeFill(t *testing.T) {
 			}, 10*time.Second, 10*time.Millisecond, "received artifact must finish semantic backfill")
 			cancel()
 			select {
-			case <-done:
+			case err := <-done:
+				require.ErrorIs(t, err, context.Canceled)
 			case <-time.After(time.Second):
 				require.FailNow(t, "reconciler did not stop")
 			}

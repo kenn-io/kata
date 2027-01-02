@@ -1293,6 +1293,8 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
+PostgreSQL stores at most 1 MB of search data for one text. Kata saves a title and body, or a comment, that needs more, and indexes the single words in its first 100,000 characters. A list of about 10,000 links can reach that limit. Search for words near the start of such a text. A whole link or path is found there only until one of its words has occurred 256 times.
+
 <a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
 words, and words with full-width digits, inside unspaced text: `kata search 登录`
@@ -4362,7 +4364,9 @@ read. Without `--reuse-existing`, each add or link creates a reference.
 
 `<attachment>` accepts a full ID or a unique suffix, and uploads are limited to
 256 MiB per file. `get` checks the stored byte count before publishing and
-requires `--force` to replace a destination. `rm` clears only that file's
+requires `--force` to replace a destination. Without `-o`, it saves the file
+under its own name in the current folder, unless that name starts with a dot or
+contains a colon. `rm` clears only that file's
 metadata key. All commands support the usual output modes.
 
 To point the daemon for the current `KATA_HOME` at a Docbank, run

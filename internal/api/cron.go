@@ -301,6 +301,7 @@ type ListCronWorkflowsResponse struct {
 		HeldWorkflowUIDs []string `json:"held_workflow_uids,omitempty"`
 	}
 }
+
 // CronDispatchDecision is a sanitized observation of a dispatch attempt.
 type CronDispatchDecision struct {
 	At                 time.Time           `json:"at"`

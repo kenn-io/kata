@@ -3,7 +3,6 @@ package kata
 import (
 	"context"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,27 +13,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 )
-
-type recordingWorkerSink struct {
-	mu     sync.Mutex
-	events []db.Event
-}
-
-func (s *recordingWorkerSink) Enqueue(evt db.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, evt)
-}
-
-func (s *recordingWorkerSink) ids() []int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]int64, 0, len(s.events))
-	for _, evt := range s.events {
-		out = append(out, evt.ID)
-	}
-	return out
-}
 
 type workerEventFetcher struct {
 	issues []githubsync.Issue
@@ -157,7 +135,7 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
-	sink := &recordingWorkerSink{}
+	sink := &recordingHookSink{events: make(chan db.Event, 64)}
 	service.publish = httpd.NewEventPublisher(service.broadcaster, sink)
 	sub := service.broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
@@ -192,11 +170,12 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 		require.FailNow(t, "worker import event was never broadcast")
 	}
 
-	require.Eventually(t, func() bool {
-		return len(sink.ids()) > 0
-	}, 5*time.Second, 10*time.Millisecond, "worker import event never reached the hook sink")
-	assert.Contains(t, sink.ids(), broadcastID,
-		"the broadcast event id must also appear on the hook sink")
+	select {
+	case evt := <-sink.events:
+		assert.Equal(t, broadcastID, evt.ID, "the broadcast event id must also appear on the hook sink")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "worker import event never reached the hook sink")
+	}
 
 	cancelRun()
 	select {

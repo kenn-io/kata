@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -13,13 +14,18 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestIssueScopedTokenTransactionFenceRejectsExpiryBeforeFirstWrite(t *testing.T) { //nolint:paralleltest // token expires 75ms after creation in real time
+func TestIssueScopedTokenTransactionFenceRejectsExpiryBeforeFirstWrite(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, testIssueScopedTokenTransactionFenceRejectsExpiryBeforeFirstWrite)
+}
+
+func testIssueScopedTokenTransactionFenceRejectsExpiryBeforeFirstWrite(t *testing.T) {
 	d, ctx, project, _ := setupSoftDeletedIssue(t)
 	root, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Delegated work", Author: "coordinator",
 	})
 	require.NoError(t, err)
-	expiresAt := time.Now().UTC().Add(75 * time.Millisecond)
+	expiresAt := time.Now().UTC().Add(time.Hour)
 	token, _, err := d.CreateAPIToken(ctx, db.CreateAPITokenParams{
 		PlaintextToken: "scoped-worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
 		Scope: &db.APITokenScope{
@@ -29,7 +35,7 @@ func TestIssueScopedTokenTransactionFenceRejectsExpiryBeforeFirstWrite(t *testin
 	})
 	require.NoError(t, err)
 
-	time.Sleep(time.Until(expiresAt) + 20*time.Millisecond)
+	time.Sleep(time.Hour + time.Second)
 	fenced := db.WithTransactionFence(ctx, d.IssueScopedTokenTransactionFence(token))
 	_, _, err = d.CreateIssue(fenced, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Too late", Author: token.Actor,
