@@ -50,7 +50,7 @@ func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, b
 			first = min(sequence, envelope.Sequence)
 		}
 	}
-	if len(batch.Envelopes) > 0 && lastSeq > batch.After && (batch.After > 0 || db.RelayBatchAfterAuthoritative(ctx)) {
+	if len(batch.Envelopes) > 0 && lastSeq > batch.After && (batch.After > 0 || batch.AfterAuthoritative) {
 		rows, err := tx.QueryContext(ctx,
 			`SELECT sequence, envelope_digest FROM federation_relay_inbox
 			 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>$4 AND sequence<=$5
@@ -91,7 +91,7 @@ func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, b
 // flagging valid already-acknowledged events rewound only because an earlier
 // author event moved to a higher sequence.
 func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64, batch db.RelayBatch) (int64, error) {
-	if stream == db.RelayStreamEvent && (batch.After > 0 || db.RelayBatchAfterAuthoritative(ctx)) {
+	if stream == db.RelayStreamEvent && (batch.After > 0 || batch.AfterAuthoritative) {
 		inBatch := make(map[string]struct{}, len(batch.Envelopes))
 		for _, env := range batch.Envelopes {
 			inBatch[env.SourceUID] = struct{}{}
@@ -343,10 +343,12 @@ type RelayRetainedReceiptRow struct {
 }
 
 // RelayPostCheckpointCandidate is a retained root receipt newer than the
-// checkpoint being installed and the stored event it attests.
+// checkpoint being installed (or a replayable sibling receipt preserved across
+// an explicit root-rollback reconciliation) and the stored event it attests.
 type RelayPostCheckpointCandidate struct {
-	EventID int64
-	Receipt db.AttributionReceipt
+	EventID                  int64
+	Receipt                  db.AttributionReceipt
+	RollbackPreservedSibling bool
 }
 
 // RelayPostCheckpointHighWater returns the greatest receipt position in a
@@ -373,13 +375,18 @@ func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID st
 }
 
 // RelayPostCheckpointCandidatesWithRollback is RelayPostCheckpointCandidates
-// with an explicit flag indicating a root-only backup rollback reconciliation.
+// with an explicit flag indicating a root backup rollback reconciliation.
 // Omitted root-authored receipts at or below the checkpoint high-water mark
 // (epoch, sequence) were already sealed or purged by the root and are dropped;
 // omitted root-authored receipts strictly past (epoch, sequence) are retained
 // on ordinary forwarded checkpoints so legitimate post-capture root edits are
 // never discarded, and dropped only during an explicit root-rollback install.
-func RelayPostCheckpointCandidatesWithRollback(rows []RelayRetainedReceiptRow, projectUID string, known map[string]struct{}, epoch, sequence int64, dropOmittedRoot bool) ([]RelayPostCheckpointCandidate, error) {
+// Omitted sibling-authored receipts at or below (epoch, sequence) whose source
+// event row is still locally intact are preserved during an explicit
+// root-rollback install (with their displaced witness kept until the sibling
+// author reconnects) so an offline sibling cannot halt recovery across a
+// restored pre-purge backup; missing source rows still block installation.
+func RelayPostCheckpointCandidatesWithRollback(rows []RelayRetainedReceiptRow, projectUID string, known map[string]struct{}, epoch, sequence int64, rootRollback bool) ([]RelayPostCheckpointCandidate, error) {
 	var candidates []RelayPostCheckpointCandidate
 	omitted := 0
 	for _, row := range rows {
@@ -393,14 +400,26 @@ func RelayPostCheckpointCandidatesWithRollback(rows []RelayRetainedReceiptRow, p
 		if _, exists := known[receipt.EventUID]; exists {
 			continue
 		}
-		if receipt.IngressInstanceUID == receipt.AuthorityUID && (dropOmittedRoot || row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence)) {
+		if receipt.IngressInstanceUID == receipt.AuthorityUID && (rootRollback || row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence)) {
 			// Root-authored events omitted from a root checkpoint whose
 			// high-water mark already passed them (or during an explicit
-			// root-only rollback reconciliation) have no author relay to resend
+			// root rollback reconciliation) have no author relay to resend
 			// them.
 			continue
 		}
-		if row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
+		if row.EventID == 0 {
+			omitted++
+			continue
+		}
+		if receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
+			if rootRollback {
+				candidates = append(candidates, RelayPostCheckpointCandidate{
+					EventID:                  row.EventID,
+					Receipt:                  receipt,
+					RollbackPreservedSibling: true,
+				})
+				continue
+			}
 			omitted++
 			continue
 		}
@@ -413,18 +432,27 @@ func RelayPostCheckpointCandidatesWithRollback(rows []RelayRetainedReceiptRow, p
 }
 
 // RetainPostCheckpointEvents keeps root-accepted events that arrived after
-// the signed checkpoint was captured. They are replayed after its exact
-// snapshot so installing an older forwarded checkpoint cannot erase accepted
-// local intent. The events, receipts, keys and creation references they need
-// are appended to events and provenance.
-func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, projectID int64, projectUID string, checkpointPin db.RootKeyPin, events []db.RemoteEvent, provenance *db.RootResetProvenance) ([]db.RemoteEvent, error) {
+// the signed checkpoint was captured, as well as replayable sibling-authored
+// edits preserved across an explicit root-rollback install. They are replayed
+// after its exact snapshot so installing an older forwarded checkpoint cannot
+// erase accepted local intent and an offline sibling cannot halt pre-purge
+// restore recovery. The events, receipts, keys and creation references they
+// need are appended to events and provenance; displaced witnesses that must
+// remain persisted until the sibling author reconnects are returned.
+func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, projectID int64, projectUID string, checkpointPin db.RootKeyPin, events []db.RemoteEvent, provenance *db.RootResetProvenance, rootRollback bool) ([]db.RemoteEvent, []db.DisplacedRelayReceipt, error) {
 	knownEvents := make(map[string]struct{}, len(events))
+	knownIssues := make(map[string]struct{}, len(events))
 	for _, event := range events {
 		knownEvents[event.EventUID] = struct{}{}
+		if issueUID, err := db.RemoteEventIssueUID(event); err == nil && issueUID != "" {
+			knownIssues[issueUID] = struct{}{}
+		}
 	}
 	knownReceipts := make(map[string]struct{}, len(provenance.Receipts))
+	knownPositions := make(map[[2]int64]struct{}, len(provenance.Receipts))
 	for _, receipt := range provenance.Receipts {
 		knownReceipts[receipt.EventUID] = struct{}{}
+		knownPositions[[2]int64{receipt.ResetEpoch, receipt.Sequence}] = struct{}{}
 	}
 	knownKeys := make(map[string]struct{}, len(provenance.Keys))
 	for _, key := range provenance.Keys {
@@ -437,37 +465,37 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 	checkpointEpoch, checkpointSequence := RelayPostCheckpointHighWater(provenance.Receipts)
 	rows, err := p.Backend.RelayPostCheckpointReceipts(ctx, projectID, projectUID, checkpointEpoch, checkpointSequence)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	candidates, err := RelayPostCheckpointCandidatesWithRollback(rows, projectUID, knownReceipts, checkpointEpoch, checkpointSequence, db.RelayRootRollbackInstall(ctx))
+	candidates, err := RelayPostCheckpointCandidatesWithRollback(rows, projectUID, knownReceipts, checkpointEpoch, checkpointSequence, rootRollback)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, candidate := range candidates {
 		knownReceipts[candidate.Receipt.EventUID] = struct{}{}
 	}
 	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, db.DisplacedRelayReceiptPrefix+projectUID+".")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, raw := range witnesses {
 		var witness db.DisplacedRelayReceipt
 		if err := json.Unmarshal([]byte(raw), &witness, json.RejectUnknownMembers(true)); err != nil {
-			return nil, fmt.Errorf("invalid displaced receipt: %w", err)
+			return nil, nil, fmt.Errorf("invalid displaced receipt: %w", err)
 		}
 		receipt := witness.Receipt
 		if receipt.ProjectUID != projectUID {
-			return nil, fmt.Errorf("%w: displaced receipt changes project", db.ErrFederationIngestValidation)
+			return nil, nil, fmt.Errorf("%w: displaced receipt changes project", db.ErrFederationIngestValidation)
 		}
 		key, err := p.Backend.RootPin(ctx, projectUID, receipt.KeyID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if key.AuthorityUID != checkpointPin.AuthorityUID {
-			return nil, errors.New("displaced receipt changes checkpoint authority")
+			return nil, nil, errors.New("displaced receipt changes checkpoint authority")
 		}
 		if err := db.VerifyRootReceipt(key, receipt); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, covered := knownReceipts[receipt.EventUID]; covered {
 			continue
@@ -478,63 +506,104 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 		if receipt.IngressInstanceUID == receipt.AuthorityUID {
 			continue
 		}
+		if rootRollback {
+			stored, found, err := p.Backend.StoredEventByUID(ctx, projectID, receipt.EventUID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if found {
+				candidates = append(candidates, RelayPostCheckpointCandidate{
+					EventID:                  stored.ID,
+					Receipt:                  receipt,
+					RollbackPreservedSibling: true,
+				})
+				knownReceipts[receipt.EventUID] = struct{}{}
+				continue
+			}
+		}
 		alive, err := p.Backend.DisplacedRelayReceiptAlive(ctx, witness)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if alive {
-			return nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history; recovery waits until the author relay syncs its next new edit; then retry with a fresh root checkpoint", db.ErrFederationResetBlockedByPendingPush)
+			return nil, nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history; recovery waits until the author relay syncs its next new edit; then retry with a fresh root checkpoint", db.ErrFederationResetBlockedByPendingPush)
 		}
 	}
+	var retainedWitnesses []db.DisplacedRelayReceipt
 	for _, candidate := range candidates {
 		receipt := candidate.Receipt
 		rootKey, err := p.Backend.RootPin(ctx, projectUID, receipt.KeyID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if rootKey.AuthorityUID != checkpointPin.AuthorityUID {
-			return nil, errors.New("retained root receipt changes checkpoint authority")
+			return nil, nil, errors.New("retained root receipt changes checkpoint authority")
 		}
 		if err := db.VerifyRootReceipt(rootKey, receipt); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		stored, err := p.Backend.StoredEvent(ctx, candidate.EventID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		source := db.RemoteEventFromStored(stored)
 		if source.ProjectUID != projectUID || source.EventUID != receipt.EventUID || source.ContentHash != receipt.ContentHash || source.Actor != receipt.SourceActor {
-			return nil, db.ErrRemoteEventHashMismatch
+			return nil, nil, db.ErrRemoteEventHashMismatch
 		}
 		if _, err := db.EncodeRelaySourceEvent(source); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		handle, refs, err := db.EventCreationProvenance(source)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if handle != receipt.Teammate {
-			return nil, db.ErrRemoteEventHashMismatch
+			return nil, nil, db.ErrRemoteEventHashMismatch
+		}
+		issueUID, issueErr := db.RemoteEventIssueUID(source)
+		if candidate.RollbackPreservedSibling && issueErr == nil && issueUID != "" &&
+			source.Type != "issue.created" && source.Type != "issue.snapshot" {
+			if _, ok := knownIssues[issueUID]; !ok {
+				// Subject issue was a rolled-back root-authored issue dropped
+				// by the restore; do not replay an orphan mutation onto a
+				// projection that no longer has that issue.
+				continue
+			}
+		}
+		if issueErr == nil && issueUID != "" && (source.Type == "issue.created" || source.Type == "issue.snapshot") {
+			knownIssues[issueUID] = struct{}{}
 		}
 		if _, exists := knownEvents[source.EventUID]; !exists {
 			events = append(events, source)
 			knownEvents[source.EventUID] = struct{}{}
 		}
-		provenance.Receipts = append(provenance.Receipts, receipt)
-		knownReceipts[receipt.EventUID] = struct{}{}
 		if _, exists := knownKeys[rootKey.KeyID]; !exists {
 			rootKey.Retired = true
 			provenance.Keys = append(provenance.Keys, rootKey)
 			knownKeys[rootKey.KeyID] = struct{}{}
 		}
-		for _, ref := range refs {
-			identity := ref.Kind + "/" + ref.EntityUID
-			if _, exists := knownEntities[identity]; exists {
-				continue
+		pos := [2]int64{receipt.ResetEpoch, receipt.Sequence}
+		if _, collision := knownPositions[pos]; !collision || !candidate.RollbackPreservedSibling {
+			provenance.Receipts = append(provenance.Receipts, receipt)
+			knownReceipts[receipt.EventUID] = struct{}{}
+			knownPositions[pos] = struct{}{}
+			for _, ref := range refs {
+				identity := ref.Kind + "/" + ref.EntityUID
+				if _, exists := knownEntities[identity]; exists {
+					continue
+				}
+				provenance.Entities = append(provenance.Entities, ref)
+				knownEntities[identity] = struct{}{}
 			}
-			provenance.Entities = append(provenance.Entities, ref)
-			knownEntities[identity] = struct{}{}
+		}
+		if candidate.RollbackPreservedSibling {
+			witness := db.DisplacedRelayReceipt{Receipt: receipt}
+			if len(refs) > 0 {
+				witness.Kind = refs[0].Kind
+				witness.EntityUID = refs[0].EntityUID
+			}
+			retainedWitnesses = append(retainedWitnesses, witness)
 		}
 	}
-	return events, nil
+	return events, retainedWitnesses, nil
 }

@@ -13,9 +13,13 @@ import (
 
 // InstallRelayReset installs a forwarded root checkpoint under the relay
 // transaction; feddb.RelayResetProtocol decides what it replaces and keeps.
-func (d *Store) InstallRelayReset(ctx context.Context, bindingUID string, manifest db.RootResetManifest, snapshot db.RootResetSnapshot, translation db.RelayResetTranslation) error {
+func (d *Store) InstallRelayReset(ctx context.Context, bindingUID string, manifest db.RootResetManifest, snapshot db.RootResetSnapshot, translation db.RelayResetTranslation, opts ...db.RelayResetInstallOptions) error {
+	var installOpts db.RelayResetInstallOptions
+	if len(opts) > 0 {
+		installOpts = opts[0]
+	}
 	return d.relayTx(ctx, func(tx *sql.Tx) error {
-		return d.relayReset(tx).InstallReset(ctx, bindingUID, manifest, snapshot, translation)
+		return d.relayReset(tx).InstallReset(ctx, bindingUID, manifest, snapshot, translation, installOpts)
 	})
 }
 
@@ -139,7 +143,7 @@ func (b relayResetBackend) UpdateRelayBindingConfig(ctx context.Context, project
 }
 
 func (b relayResetBackend) InsertRelayCursor(ctx context.Context, seed feddb.RelayCursorSeed) error {
-	if db.RelayUnactivatedEpochSupersede(ctx) {
+	if seed.Replace {
 		_, err := b.tx.ExecContext(ctx, `INSERT INTO federation_relay_cursors(project_uid,binding_uid,stream,reset_epoch,offered_through,accepted_through) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(binding_uid,stream,reset_epoch) DO UPDATE SET offered_through=EXCLUDED.offered_through,accepted_through=EXCLUDED.accepted_through`, seed.ProjectUID, seed.BindingUID, seed.Stream, seed.Epoch, seed.Baseline, seed.Baseline)
 		return err
 	}

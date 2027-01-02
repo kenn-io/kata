@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"context"
+	"errors"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/feddb"
@@ -32,6 +33,14 @@ ORDER BY p.reset_epoch,p.sequence,p.event_uid`, projectUID, projectID)
 
 func (b relayResetBackend) StoredEvent(ctx context.Context, eventID int64) (db.Event, error) {
 	return scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.id=$1`, eventID))
+}
+
+func (b relayResetBackend) StoredEventByUID(ctx context.Context, projectID int64, eventUID string) (db.Event, bool, error) {
+	ev, err := scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.project_id=$1 AND e.uid=$2`, projectID, eventUID))
+	if errors.Is(err, db.ErrNotFound) {
+		return db.Event{}, false, nil
+	}
+	return ev, err == nil, err
 }
 
 func (b relayResetBackend) DisplacedRelayReceiptAlive(ctx context.Context, witness db.DisplacedRelayReceipt) (bool, error) {

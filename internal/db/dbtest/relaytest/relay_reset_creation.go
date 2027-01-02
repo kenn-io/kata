@@ -1,7 +1,6 @@
 package relaytest
 
 import (
-	"context"
 	"crypto/ed25519"
 	"testing"
 
@@ -13,10 +12,7 @@ import (
 // R4/R5: compacted roots supply signed current state and original creation
 // proofs. Lost responses retry one durable checkpoint, not new snapshot IDs.
 func RunCreateRelayResetAfterCompaction(t *testing.T, store db.Storage) {
-	creator, ok := store.(interface {
-		CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-	})
-	require.True(t, ok, "native root checkpoint generation is required")
+	creator := store
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "reset-root-project")
 	require.NoError(t, err)

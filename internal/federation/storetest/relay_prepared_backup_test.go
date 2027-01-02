@@ -45,10 +45,7 @@ func TestRelayPreparedArtifactBackupRoundTrip(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, personal)
 			binding, err := personal.Store.FederationBindingByProject(t.Context(), personal.Project.ID)
 			require.NoError(t, err)
-			creator := root.Store.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			_, err = creator.CreateRelayReset(t.Context(), binding.RelayConfig.BindingUID, root.Signer)
+			_, err = root.Store.CreateRelayReset(t.Context(), binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			executor := root.Store.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -79,10 +76,7 @@ func TestRelayPreparedArtifactBackupRoundTrip(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, leaf)
 			leafBinding, err := leaf.Store.FederationBindingByProject(t.Context(), leaf.Project.ID)
 			require.NoError(t, err)
-			forwarder := personal.Store.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			forwarded, err := forwarder.CreateRelayReset(t.Context(), leafBinding.RelayConfig.BindingUID, db.RootAttributionSigner{})
+			forwarded, err := personal.Store.CreateRelayReset(t.Context(), leafBinding.RelayConfig.BindingUID, db.RootAttributionSigner{})
 			require.NoError(t, err)
 			preparedEpoch := forwarded.Translation.Authority.Epoch
 			var checkpointArtifacts []embedding.ArtifactManifest

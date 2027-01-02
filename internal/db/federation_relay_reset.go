@@ -135,8 +135,8 @@ func ValidateRelayResetTranslation(authority RelayHopAuthority, manifest RootRes
 // RelayResetStore is the native atomic checkpoint capability used by the
 // existing federation transport and runner.
 type RelayResetStore interface {
-	CreateRelayReset(context.Context, string, RootAttributionSigner) (RelayResetCheckpoint, error)
-	InstallRelayReset(context.Context, string, RootResetManifest, RootResetSnapshot, RelayResetTranslation) error
+	CreateRelayReset(context.Context, string, RootAttributionSigner, ...RelayResetCreateOptions) (RelayResetCheckpoint, error)
+	InstallRelayReset(context.Context, string, RootResetManifest, RootResetSnapshot, RelayResetTranslation, ...RelayResetInstallOptions) error
 }
 
 // RelayResetBootstrapStore detects history that requires a signed snapshot.

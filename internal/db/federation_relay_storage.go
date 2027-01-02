@@ -24,10 +24,11 @@ type CreateRelayEnrollmentParams struct {
 // RelayBatch starts at the sender's last acknowledged prefix. A lost response
 // can replay that prefix; it can never advance past receiver acceptance.
 type RelayBatch struct {
-	Stream    string                        `json:"stream"`
-	After     int64                         `json:"after"`
-	Envelopes []RelayEnvelope               `json:"envelopes"`
-	Artifacts []embedding.EmbeddingArtifact `json:"artifacts,omitempty"`
+	Stream             string                        `json:"stream"`
+	After              int64                         `json:"after"`
+	AfterAuthoritative bool                          `json:"-"`
+	Envelopes          []RelayEnvelope               `json:"envelopes"`
+	Artifacts          []embedding.EmbeddingArtifact `json:"artifacts,omitempty"`
 }
 
 // RelayAcceptance reports the accepted prefix, missing artifact digests, and

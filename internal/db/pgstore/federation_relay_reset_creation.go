@@ -11,12 +11,16 @@ import (
 // CreateRelayReset builds or forwards a signed checkpoint for one downstream
 // enrollment under the relay transaction; feddb.RelayResetProtocol decides what
 // the checkpoint carries and when a retained one is disclosed again.
-func (d *Store) CreateRelayReset(ctx context.Context, bindingUID string, signer db.RootAttributionSigner) (db.RelayResetCheckpoint, error) {
+func (d *Store) CreateRelayReset(ctx context.Context, bindingUID string, signer db.RootAttributionSigner, opts ...db.RelayResetCreateOptions) (db.RelayResetCheckpoint, error) {
+	var createOpts db.RelayResetCreateOptions
+	if len(opts) > 0 {
+		createOpts = opts[0]
+	}
 	var result db.RelayResetCheckpoint
 	err := d.relayTxFilled(ctx, func(tx *sql.Tx, scan bool) error {
 		var err error
 		protocol := feddb.RelayResetProtocol{Backend: relayResetBackend{d: d, tx: tx, scanRelayHistory: scan}, InstanceUID: d.instanceUID}
-		result, err = protocol.CreateReset(ctx, bindingUID, signer)
+		result, err = protocol.CreateReset(ctx, bindingUID, signer, createOpts)
 		return err
 	})
 	if err != nil {

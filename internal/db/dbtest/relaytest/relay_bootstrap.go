@@ -1,7 +1,6 @@
 package relaytest
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json/v2"
 	"strings"
@@ -112,10 +111,7 @@ func RunRelayEnrollmentBootstrapCompactedArtifacts(t *testing.T, store db.Storag
 	required, err := bootstrap.RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.True(t, required, "compacted source history requires a signed snapshot")
-	resetter := store.(interface {
-		CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-	})
-	checkpoint, err := resetter.CreateRelayReset(ctx, grant.Enrollment.RelayBindingUID, signer)
+	checkpoint, err := store.CreateRelayReset(ctx, grant.Enrollment.RelayBindingUID, signer)
 	require.NoError(t, err, "old-epoch manifests cannot block creation of the checkpoint needed to install them")
 	require.NoError(t, db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot))
 	var snapshotManifests []embedding.ArtifactManifest

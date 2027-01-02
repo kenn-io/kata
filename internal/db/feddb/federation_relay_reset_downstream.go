@@ -73,13 +73,13 @@ func RelayDownstreamOwesRootWork(grant db.FederationEnrollment, deliveries []Rel
 // deliveries the root has not accepted cannot be transitioned: no checkpoint
 // stands in for that work, so installation is refused until the downstream
 // synchronizes or is revoked.
-func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int64, rootAccepted map[string]string) ([]db.FederationEnrollment, error) {
+func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int64, rootAccepted map[string]string, rootRollback bool) ([]db.FederationEnrollment, error) {
 	projectUID, err := p.Backend.ProjectUID(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
 	var rollbackAuthorityUID string
-	if db.RelayRootRollbackInstall(ctx) {
+	if rootRollback {
 		pin, err := p.Backend.RootPin(ctx, projectUID, "")
 		if err != nil {
 			return nil, err
@@ -130,7 +130,7 @@ func (p RelayResetProtocol) ForwardToDownstream(ctx context.Context, grant db.Fe
 	if err := p.Backend.DeleteUnemittedRelayOutbox(ctx, grant.RelayBindingUID, grant.RelayResetEpoch+1); err != nil {
 		return fmt.Errorf("discard superseded forward seed: %w", err)
 	}
-	checkpoint, err := p.PrepareForwardedCheckpoint(ctx, grant, pin)
+	checkpoint, err := p.PrepareForwardedCheckpoint(ctx, grant, pin, 0)
 	if err != nil {
 		return err
 	}

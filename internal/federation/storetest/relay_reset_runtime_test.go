@@ -43,10 +43,7 @@ func TestRelaySignedResetRuntime(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, personal)
 			binding, err := personal.Store.FederationBindingByProject(t.Context(), personal.Project.ID)
 			require.NoError(t, err)
-			creator := root.Store.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			checkpoint, err := creator.CreateRelayReset(t.Context(), binding.RelayConfig.BindingUID, root.Signer)
+			checkpoint, err := root.Store.CreateRelayReset(t.Context(), binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			executor := root.Store.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -68,10 +65,7 @@ func TestRelaySignedResetRuntime(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, leaf)
 			leafBinding, err := leaf.Store.FederationBindingByProject(t.Context(), leaf.Project.ID)
 			require.NoError(t, err)
-			forwarder := personal.Store.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			forwarded, err := forwarder.CreateRelayReset(t.Context(), leafBinding.RelayConfig.BindingUID, db.RootAttributionSigner{})
+			forwarded, err := personal.Store.CreateRelayReset(t.Context(), leafBinding.RelayConfig.BindingUID, db.RootAttributionSigner{})
 			require.NoError(t, err)
 			require.Equal(t, checkpoint.Manifest, forwarded.Manifest)
 			require.Equal(t, checkpoint.Snapshot, forwarded.Snapshot)

@@ -155,6 +155,45 @@ func RelayPendingReplacementRootEpochTx(ctx context.Context, tx db.Transaction, 
 	return parsed, nil
 }
 
+// RelayRootRollbackActiveTx reports whether projectUID's currently installed
+// root checkpoint carries an active root-rollback marker. It checks the small
+// rollback marker row first so ordinary metadata polls never read or decode the
+// full checkpoint snapshot.
+func RelayRootRollbackActiveTx(ctx context.Context, tx db.Transaction, projectUID string) (bool, error) {
+	if projectUID == "" {
+		return false, nil
+	}
+	var rawRollback string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayRootRollbackKey(projectUID)).Scan(&rawRollback)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	rollbackEpoch, parseErr := strconv.ParseInt(rawRollback, 10, 64)
+	if parseErr != nil || rollbackEpoch <= 0 {
+		return false, nil
+	}
+	var rawCheckpoint string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.RelayResetMetadataPrefix+projectUID).Scan(&rawCheckpoint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var header struct {
+		Manifest struct {
+			ResetEpoch int64 `json:"reset_epoch"`
+		} `json:"manifest"`
+	}
+	if err := json.Unmarshal([]byte(rawCheckpoint), &header); err != nil {
+		return false, nil
+	}
+	return header.Manifest.ResetEpoch == rollbackEpoch, nil
+}
+
 // RelayCheckpointMetadataTx reads the root manifest epoch and entity set of
 // the installed checkpoint and any recorded root-rollback epoch using exact PK
 // lookups.

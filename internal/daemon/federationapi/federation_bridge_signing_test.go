@@ -242,6 +242,12 @@ func TestFederationBridgeUpstreamCheckpointFetchChecksCredentialOrigin(t *testin
 			name:   "leave pending",
 			mutate: func(c *config.FederationCredential) { c.LeavePending = true },
 		},
+		{
+			name: "provider authorization pending",
+			mutate: func(c *config.FederationCredential) {
+				c.Provider = &config.FederationProviderCredential{Status: "pending"}
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

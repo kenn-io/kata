@@ -200,10 +200,7 @@ func TestRelayRootRestorePreparedCheckpoint(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, relay)
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			creator := root.Store.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			_, err = creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			_, err = root.Store.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			records := collectPreparedRelayBackupRecords(t, root.Store)
 			federationtest.SyncRelayMatrixNode(t, relay)
@@ -953,10 +950,7 @@ func TestRelayRestoreCheckpointWaitsForOmittedReceipt(t *testing.T) {
 			require.NoError(t, err)
 			binding, err := sibling.Store.FederationBindingByProject(ctx, sibling.Project.ID)
 			require.NoError(t, err)
-			creator := restored.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			checkpoint, err := creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			checkpoint, err := restored.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			installer := sibling.Store.(db.RelayResetStore)
 			err = installer.InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
@@ -972,7 +966,7 @@ func TestRelayRestoreCheckpointWaitsForOmittedReceipt(t *testing.T) {
 			require.NoError(t, err)
 			require.ErrorContains(t, federation.SyncFederationOnce(ctx, author.Store, authorBinding, author.Credential), "root hub lost")
 			federationtest.SyncRelayMatrixNode(t, author)
-			refreshed, err := creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			refreshed, err := restored.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			require.Greater(t, refreshed.Manifest.HistoryEventID, checkpoint.Manifest.HistoryEventID)
 			require.NoError(t, installer.InstallRelayReset(ctx, binding.RelayConfig.BindingUID, refreshed.Manifest, refreshed.Snapshot, refreshed.Translation))
@@ -1006,10 +1000,7 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 			root.Serve(t)
 			binding, err := sibling.Store.FederationBindingByProject(ctx, sibling.Project.ID)
 			require.NoError(t, err)
-			creator := restored.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			older, err := creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			older, err := restored.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			// Keep the older signed checkpoint while restoring the live root to
 			// its backup, so the sibling can pull a reused position first.
@@ -1017,9 +1008,7 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			creator = restored.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
+			creator := restored
 			second, _, err := restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
 			require.NoError(t, err)
 			_, err = sibling.Store.(interface {
@@ -1073,7 +1062,7 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 			proof, err := sibling.Store.EntityAttribution(ctx, root.Project.UID, "issue", first.UID)
 			require.NoError(t, err)
 			require.Equal(t, event.Actor, proof.SourceActor)
-			refreshed, err := creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			refreshed, err := restored.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			require.NoError(t, install(sibling.Store, refreshed))
 			for _, issue := range []db.Issue{first, second} {
@@ -1557,7 +1546,7 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				_, _, err = relay.Store.CreateComment(ctx, db.CreateCommentParams{IssueID: first.ID, Author: relay.Account, Body: "Dependent comment"})
 				require.NoError(t, err)
 			}
-			interrupted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage), RelayResetStore: relay.Store.(db.RelayResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
+			interrupted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage), epoch: initialEpoch + 2, enabled: scenario.interrupt}
 			for range 8 {
 				binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 				require.NoError(t, err)
@@ -1698,7 +1687,7 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				grantBefore, err := restored.AuthorizeFederationToken(ctx, relay.Credential.Token, root.Project.ID, "pull")
 				require.NoError(t, err)
 				corrupt.Store(true)
-				counted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage), RelayResetStore: relay.Store.(db.RelayResetStore)}
+				counted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage)}
 				syncErr := federation.SyncFederationOnce(ctx, counted, binding, relay.Credential)
 				if field == "authority" {
 					require.ErrorContains(t, syncErr, "root reset does not match pinned authority")
@@ -1747,7 +1736,6 @@ var errInterruptedRewind = errors.New("interrupted rewind")
 type failRelayRewind struct {
 	db.Storage
 	db.RelayArtifactStorage
-	db.RelayResetStore
 	epoch   int64
 	enabled bool
 	failed  bool
@@ -1808,6 +1796,51 @@ func TestRelayCheckpointRestoresParentLinks(t *testing.T) {
 				require.NoError(t, err, "checkpoint must restore the link for child %s", uid)
 				require.Equal(t, parent.UID, link.ToIssueUID)
 			}
+		})
+	}
+}
+
+func TestRelayRootRollbackActive(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			projectUID := root.Project.UID
+			exec := root.Store.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			upsertMeta := func(key, value string) {
+				t.Helper()
+				query := `INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+				if backend == "postgres" {
+					query = `INSERT INTO meta(key, value) VALUES($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+				}
+				_, err := exec.ExecContext(ctx, query, key, value)
+				require.NoError(t, err)
+			}
+
+			// Empty meta -> false.
+			active, err := root.Store.RelayRootRollbackActive(ctx, projectUID)
+			require.NoError(t, err)
+			require.False(t, active)
+
+			// Checkpoint present, no rollback marker -> false (does not decode checkpoint).
+			upsertMeta(db.RelayResetMetadataPrefix+projectUID, `{"manifest":{"reset_epoch":4}}`)
+			active, err = root.Store.RelayRootRollbackActive(ctx, projectUID)
+			require.NoError(t, err)
+			require.False(t, active)
+
+			// Rollback marker for an earlier epoch -> false.
+			upsertMeta(db.RelayRootRollbackKey(projectUID), "3")
+			active, err = root.Store.RelayRootRollbackActive(ctx, projectUID)
+			require.NoError(t, err)
+			require.False(t, active)
+
+			// Rollback marker matching installed checkpoint epoch -> true.
+			upsertMeta(db.RelayRootRollbackKey(projectUID), "4")
+			active, err = root.Store.RelayRootRollbackActive(ctx, projectUID)
+			require.NoError(t, err)
+			require.True(t, active)
 		})
 	}
 }

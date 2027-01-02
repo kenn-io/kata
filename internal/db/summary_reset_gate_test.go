@@ -34,7 +34,7 @@ func (b *summaryResetProbe) RootPin(context.Context, string, string) (db.RootKey
 func TestSummaryResetChecksFeaturesInSharedProtocol(t *testing.T) {
 	b := &summaryResetProbe{}
 	p := feddb.RelayResetProtocol{Backend: b}
-	_, err := p.CreateReset(t.Context(), "fixture-binding", db.RootAttributionSigner{})
+	_, err := p.CreateReset(t.Context(), "fixture-binding", db.RootAttributionSigner{}, db.RelayResetCreateOptions{})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Equal(t, 1, b.grants)
 	require.Equal(t, 1, b.projects)

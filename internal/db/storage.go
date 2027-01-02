@@ -604,6 +604,19 @@ type Storage interface {
 	ReplaceFederationBoundActorWhenSettled(ctx context.Context, projectID int64, originInstanceUID, fromActor, toActor string) (FederationBinding, error)
 	ResetFederatedProjectIfNoPendingPush(ctx context.Context, projectID, replayHorizonEventID, pullCursorEventID int64, originInstanceUID string, pushCursorEventID int64) error
 	IngestFederationEvents(ctx context.Context, p FederationIngestParams) (FederationIngestResult, error)
+
+	// federation: relay reset & backup recovery
+	CreateRelayReset(ctx context.Context, bindingUID string, signer RootAttributionSigner, opts ...RelayResetCreateOptions) (RelayResetCheckpoint, error)
+	InstallRelayReset(ctx context.Context, bindingUID string, manifest RootResetManifest, snapshot RootResetSnapshot, translation RelayResetTranslation, opts ...RelayResetInstallOptions) error
+	RelayBindingCursorState(ctx context.Context, bindingUID string, epoch int64) (RelayCursorState, error)
+	RelayOutboxDigestAt(ctx context.Context, bindingUID, stream string, epoch, sequence int64) (string, bool, error)
+	RelayRootRollbackState(ctx context.Context, q RelayRootRollbackQuery) (RelayRootRollbackInfo, error)
+	RelayRootRollbackActive(ctx context.Context, projectUID string) (bool, error)
+	RewindRelayArtifactDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error)
+	RelayCheckpointMetadata(ctx context.Context, projectUID string) (RelayCheckpointMeta, error)
+	RecordRelayCheckpointOmissions(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, checkpointReceiptUIDs map[string]struct{}) (bool, error)
+	RecordRelayPendingReplacementRootEpoch(ctx context.Context, projectUID string, minRootEpoch int64) error
+	RelayPendingReplacementRootEpoch(ctx context.Context, projectUID string) (int64, error)
 }
 
 // ParentLinkReplacementStorage is implemented by native stores that can swap

@@ -118,7 +118,7 @@ type relayResetCreate struct {
 // disclose the retained checkpoint only while the requesting enrollment
 // remains live. A relay that is not the root forwards its installed
 // checkpoint instead.
-func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, signer db.RootAttributionSigner) (db.RelayResetCheckpoint, error) {
+func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, signer db.RootAttributionSigner, opts db.RelayResetCreateOptions) (db.RelayResetCheckpoint, error) {
 	requestedEpoch := RelayRequestedEpoch(ctx)
 	// A reset prepares the requested epoch; grant lookup must not activate it.
 	ctx = db.WithRelayRequestedEpoch(ctx, 0)
@@ -156,7 +156,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		if err != nil {
 			return db.RelayResetCheckpoint{}, err
 		}
-		minRoot := db.RelayMinRootEpoch(ctx)
+		minRoot := opts.MinRootEpoch
 		needsHigherRoot := minRoot > 0 && result.Manifest.ResetEpoch < minRoot && (requestedEpoch == grant.RelayResetEpoch+1 || result.Translation.Authority.Epoch == grant.RelayResetEpoch+1)
 		if !refresh && !needsHigherRoot && (requestedEpoch != grant.RelayResetEpoch+1 || result.Translation.Authority.Epoch != grant.RelayResetEpoch) {
 			return p.AuthorizeCheckpointDownload(ctx, bindingUID, result)
@@ -165,7 +165,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 	if pin.AuthorityUID == p.InstanceUID {
 		// An authoritative root can snapshot its current state and carry
 		// every retained delivery into the activated checkpoint epoch.
-		return p.captureRootCheckpoint(ctx, create, signer, requestedEpoch)
+		return p.captureRootCheckpoint(ctx, create, signer, requestedEpoch, opts.MinRootEpoch)
 	}
 	// When a child explicitly requests a fresh next-epoch checkpoint and this
 	// intermediate relay does not already have a prepared next-epoch forward,
@@ -189,7 +189,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		return db.RelayResetCheckpoint{}, err
 	}
 	var rollbackAuthorityUID string
-	if db.RelayRootRollbackInstall(ctx) {
+	if opts.RootRollback {
 		rollbackAuthorityUID = pin.AuthorityUID
 	} else if _, active, err := p.Backend.Meta(ctx, db.RelayRootRollbackKey(project.UID)); err != nil {
 		return db.RelayResetCheckpoint{}, err
@@ -200,7 +200,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 	if err := RelayDownstreamOwesRootWork(grant, deliveries, nil); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	prepared, err := p.PrepareForwardedCheckpoint(ctx, grant, pin)
+	prepared, err := p.PrepareForwardedCheckpoint(ctx, grant, pin, opts.MinRootEpoch)
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
@@ -256,7 +256,7 @@ func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relay
 
 // captureRootCheckpoint writes the current-state records, serializes the
 // project's portable history and signs the checkpoint for the enrollment.
-func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create relayResetCreate, signer db.RootAttributionSigner, requestedEpoch int64) (db.RelayResetCheckpoint, error) {
+func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create relayResetCreate, signer db.RootAttributionSigner, requestedEpoch, minRootEpoch int64) (db.RelayResetCheckpoint, error) {
 	grant, project, pin := create.grant, create.project, create.pin
 	// Captured records take the clock where their retained history starts
 	// (see RelayCaptureIssueClock), so resent relay edits still order by clock.
@@ -301,8 +301,8 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	if minRoot := db.RelayMinRootEpoch(ctx); minRoot > rootEpoch {
-		rootEpoch = minRoot
+	if minRootEpoch > rootEpoch {
+		rootEpoch = minRootEpoch
 	}
 	snapshotUID, err := uid.New()
 	if err != nil {

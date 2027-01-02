@@ -29,6 +29,7 @@ type RelayCursorSeed struct {
 	Stream     string
 	Epoch      int64
 	Baseline   int64
+	Replace    bool
 }
 
 // RelayResetAcceptedEvents returns the events a checkpoint proves the root
@@ -84,6 +85,7 @@ type relayResetInstall struct {
 	events             []db.RemoteEvent
 	provenance         db.RootResetProvenance
 	retained           RelayRetainedPostCheckpoint
+	retainedWitnesses  []db.DisplacedRelayReceipt
 	downstream         []db.FederationEnrollment
 	config             db.RelayBindingConfig
 	checkpoint         db.RelayResetCheckpoint
@@ -92,6 +94,7 @@ type relayResetInstall struct {
 	preservedArtifacts []RelayPreservedArtifact
 	retireOldLocal     bool
 	retireOldEpoch     int64
+	opts               db.RelayResetInstallOptions
 }
 
 // RelayPreservedEvent pairs an unaccepted upstream event preserved across a
@@ -112,25 +115,12 @@ type RelayPreservedArtifact struct {
 	Path     []string
 }
 
-// RelaySpokeRestoreLocalBackend is an optional RelayResetBackend capability
-// used when recovering a leaf spoke or intermediate relay restored behind its
-// upstream hub, allowing unaccepted local or forwarded edits and pending
-// embedding artifacts to survive the catch-up checkpoint, enqueue cleanly into
-// the new epoch, and retire superseded old-epoch outbox rows.
-type RelaySpokeRestoreLocalBackend interface {
-	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]RelayPreservedEvent, []RelayPreservedArtifact, bool, error)
-	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedEvent, upstreamGrant db.FederationEnrollment) error
-	RequeueLocalRelayArtifact(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedArtifact, grants ...db.FederationEnrollment) error
-	RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error
-	DeleteUnacknowledgedRelayOutbox(ctx context.Context, bindingUID string, epoch int64) error
-}
-
 // InstallReset verifies the pinned root and current upstream authority inside
 // the same transaction that replaces the projection and stream baselines.
 // Work the root has not accepted blocks replacement before any mutation;
 // active downstream enrollments are moved to a forwarded checkpoint epoch
 // instead.
-func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string, manifest db.RootResetManifest, snapshot db.RootResetSnapshot, translation db.RelayResetTranslation) error {
+func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string, manifest db.RootResetManifest, snapshot db.RootResetSnapshot, translation db.RelayResetTranslation, opts db.RelayResetInstallOptions) error {
 	if db.RootResetSnapshotBytes(snapshot) > db.MaxRelayEnvelopeBytes {
 		return fmt.Errorf("%w: reset exceeds byte limit", db.ErrFederationIngestValidation)
 	}
@@ -141,7 +131,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	if grant.ID != 0 {
 		return errors.New("reset installation requires the configured upstream hop")
 	}
-	install := relayResetInstall{bindingUID: bindingUID, projectID: *grant.ProjectID}
+	install := relayResetInstall{bindingUID: bindingUID, projectID: *grant.ProjectID, opts: opts}
 	install.projectUID, err = p.Backend.ProjectUID(ctx, install.projectID)
 	if err != nil {
 		return err
@@ -172,7 +162,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		return err
 	}
 	snapshotEvents, snapshotReceipts := len(install.events), len(install.provenance.Receipts)
-	install.events, err = p.RetainPostCheckpointEvents(ctx, install.projectID, install.projectUID, historical, install.events, &install.provenance)
+	install.events, install.retainedWitnesses, err = p.RetainPostCheckpointEvents(ctx, install.projectID, install.projectUID, historical, install.events, &install.provenance, opts.RootRollback)
 	if err != nil {
 		return err
 	}
@@ -204,7 +194,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		}
 	}
 	if translation.Authority.Epoch <= grant.RelayResetEpoch {
-		if !db.RelayUnactivatedEpochSupersede(ctx) || !found || translation.Authority.Epoch != grant.RelayResetEpoch {
+		if !opts.UnactivatedEpochSupersede || !found || translation.Authority.Epoch != grant.RelayResetEpoch {
 			return errors.New("stale immediate-hop reset epoch")
 		}
 	}
@@ -234,87 +224,19 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	// Pending artifact offers on a new-epoch checkpoint install are retired and
 	// re-queued for still-live issues so an artifact for a purged issue cannot
 	// block purge convergence while live embeddings survive catch-up.
-	if localBackend, ok := p.Backend.(RelaySpokeRestoreLocalBackend); ok {
-		canPreserveLocal := db.RelaySpokeRestorePreserveLocal(ctx)
-		if canPreserveLocal {
-			activeDownstream, err := p.Backend.RelayActiveDownstreamGrants(ctx, install.projectID)
-			if err != nil {
-				return err
-			}
-			// Leaf spokes can always preserve local edits; intermediate relays
-			// with active downstream enrollments preserve/retire unaccepted
-			// upstream edits whenever advancing to a strictly newer hop epoch
-			// (in-place same-epoch supersede still falls through to drain).
-			canPreserveLocal = len(activeDownstream) == 0 || translation.Authority.Epoch > binding.RelayConfig.ResetEpoch
-		}
-		canRetireArtifactsOnly := !canPreserveLocal && translation.Authority.Epoch > binding.RelayConfig.ResetEpoch
-		if canPreserveLocal || canRetireArtifactsOnly {
-			allowForwarded := canPreserveLocal && translation.Authority.Epoch > binding.RelayConfig.ResetEpoch
-			pendingLocal, pendingArtifacts, hasOther, err := localBackend.RelayPendingLocalEvents(ctx, install.projectID, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID, allowForwarded)
-			if err != nil {
-				return err
-			}
-			if !hasOther && (canPreserveLocal || len(pendingLocal) == 0) {
-				preservedByUID := make(map[string]string, len(pendingLocal))
-				for _, item := range pendingLocal {
-					ev := item.Event
-					if rootAccepted[ev.EventUID] == ev.ContentHash || rootReceipted[ev.EventUID] == ev.ContentHash {
-						continue
-					}
-					install.preservedLocal = append(install.preservedLocal, item)
-					preservedByUID[ev.EventUID] = ev.ContentHash
-				}
-				if len(pendingArtifacts) > 0 {
-					var checkpointArtifacts []embedding.ArtifactManifest
-					if err := json.Unmarshal(install.checkpoint.Snapshot.Artifacts, &checkpointArtifacts, json.RejectUnknownMembers(true)); err != nil {
-						return err
-					}
-					rootArtifactDigests := make(map[string]struct{}, len(checkpointArtifacts))
-					for _, manifest := range checkpointArtifacts {
-						rootArtifactDigests[manifest.Digest] = struct{}{}
-					}
-					for _, art := range pendingArtifacts {
-						if _, ok := rootArtifactDigests[art.Digest]; ok {
-							continue
-						}
-						install.preservedArtifacts = append(install.preservedArtifacts, art)
-					}
-				}
-				acceptedOrPreserved := make(map[string]string, len(acceptedOrReceipted)+len(preservedByUID))
-				maps.Copy(acceptedOrPreserved, acceptedOrReceipted)
-				maps.Copy(acceptedOrPreserved, preservedByUID)
-				awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch, p.InstanceUID)
-				if err != nil {
-					return err
-				}
-				if err := RelayLocalWorkBlocksReset(awaiting, acceptedOrPreserved); err != nil {
-					return err
-				}
-				open, err := p.Backend.PendingClaimRequestsOpen(ctx, install.projectID)
-				if err != nil {
-					return err
-				}
-				if open {
-					return db.ErrFederationResetBlockedByPendingPush
-				}
-				install.downstream, err = p.DownstreamGrants(ctx, install.projectID, acceptedOrPreserved)
-				if err != nil {
-					return err
-				}
-				install.retireOldLocal = true
-				install.retireOldEpoch = binding.RelayConfig.ResetEpoch
-				goto validatedUpstreamWork
-			}
-		}
-	}
-	install.downstream, err = p.DownstreamGrants(ctx, install.projectID, acceptedOrReceipted)
+	preserved, err := p.preparePreservedLocalInstall(ctx, &install, binding.RelayConfig, translation.Authority.Epoch, rootAccepted, rootReceipted, acceptedOrReceipted)
 	if err != nil {
 		return err
 	}
-	if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, acceptedOrReceipted); err != nil {
-		return err
+	if !preserved {
+		install.downstream, err = p.DownstreamGrants(ctx, install.projectID, acceptedOrReceipted, opts.RootRollback)
+		if err != nil {
+			return err
+		}
+		if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, acceptedOrReceipted); err != nil {
+			return err
+		}
 	}
-validatedUpstreamWork:
 	if err := p.installBlockers(ctx, install.projectID, install.projectUID); err != nil {
 		return err
 	}
@@ -327,6 +249,94 @@ validatedUpstreamWork:
 	install.config = *binding.RelayConfig
 	install.config.ResetEpoch = translation.Authority.Epoch
 	return p.applyReset(ctx, install)
+}
+
+// preparePreservedLocalInstall checks whether unaccepted local/forwarded edits
+// and pending artifact offers can be preserved across this checkpoint install
+// (populating install.preservedLocal, install.preservedArtifacts,
+// install.downstream, and install.retireOldLocal) so upstream work validation
+// is already satisfied. Returns (false, nil) when ordinary upstream validation
+// should run instead.
+func (p RelayResetProtocol) preparePreservedLocalInstall(
+	ctx context.Context,
+	install *relayResetInstall,
+	relayCfg *db.RelayBindingConfig,
+	nextEpoch int64,
+	rootAccepted, rootReceipted, acceptedOrReceipted map[string]string,
+) (bool, error) {
+	canPreserveLocal := install.opts.PreserveLocal
+	if canPreserveLocal {
+		activeDownstream, err := p.Backend.RelayActiveDownstreamGrants(ctx, install.projectID)
+		if err != nil {
+			return false, err
+		}
+		// Leaf spokes can always preserve local edits; intermediate relays
+		// with active downstream enrollments preserve/retire unaccepted
+		// upstream edits whenever advancing to a strictly newer hop epoch
+		// (in-place same-epoch supersede still falls through to drain).
+		canPreserveLocal = len(activeDownstream) == 0 || nextEpoch > relayCfg.ResetEpoch
+	}
+	canRetireArtifactsOnly := !canPreserveLocal && nextEpoch > relayCfg.ResetEpoch
+	if !canPreserveLocal && !canRetireArtifactsOnly {
+		return false, nil
+	}
+	allowForwarded := canPreserveLocal && nextEpoch > relayCfg.ResetEpoch
+	pendingLocal, pendingArtifacts, hasOther, err := p.Backend.RelayPendingLocalEvents(ctx, install.projectID, install.projectUID, relayCfg.BindingUID, relayCfg.ResetEpoch, p.InstanceUID, allowForwarded)
+	if err != nil {
+		return false, err
+	}
+	if hasOther || (!canPreserveLocal && len(pendingLocal) > 0) {
+		return false, nil
+	}
+	preservedByUID := make(map[string]string, len(pendingLocal))
+	for _, item := range pendingLocal {
+		ev := item.Event
+		if rootAccepted[ev.EventUID] == ev.ContentHash || rootReceipted[ev.EventUID] == ev.ContentHash {
+			continue
+		}
+		install.preservedLocal = append(install.preservedLocal, item)
+		preservedByUID[ev.EventUID] = ev.ContentHash
+	}
+	if len(pendingArtifacts) > 0 {
+		var checkpointArtifacts []embedding.ArtifactManifest
+		if err := json.Unmarshal(install.checkpoint.Snapshot.Artifacts, &checkpointArtifacts, json.RejectUnknownMembers(true)); err != nil {
+			return false, err
+		}
+		rootArtifactDigests := make(map[string]struct{}, len(checkpointArtifacts))
+		for _, manifest := range checkpointArtifacts {
+			rootArtifactDigests[manifest.Digest] = struct{}{}
+		}
+		for _, art := range pendingArtifacts {
+			if _, ok := rootArtifactDigests[art.Digest]; ok {
+				continue
+			}
+			install.preservedArtifacts = append(install.preservedArtifacts, art)
+		}
+	}
+	acceptedOrPreserved := make(map[string]string, len(acceptedOrReceipted)+len(preservedByUID))
+	maps.Copy(acceptedOrPreserved, acceptedOrReceipted)
+	maps.Copy(acceptedOrPreserved, preservedByUID)
+	awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, relayCfg.BindingUID, relayCfg.ResetEpoch, p.InstanceUID)
+	if err != nil {
+		return false, err
+	}
+	if err := RelayLocalWorkBlocksReset(awaiting, acceptedOrPreserved); err != nil {
+		return false, err
+	}
+	open, err := p.Backend.PendingClaimRequestsOpen(ctx, install.projectID)
+	if err != nil {
+		return false, err
+	}
+	if open {
+		return false, db.ErrFederationResetBlockedByPendingPush
+	}
+	install.downstream, err = p.DownstreamGrants(ctx, install.projectID, acceptedOrPreserved, install.opts.RootRollback)
+	if err != nil {
+		return false, err
+	}
+	install.retireOldLocal = true
+	install.retireOldEpoch = relayCfg.ResetEpoch
+	return true, nil
 }
 
 // installBlockers refuses an installation while the project holds
@@ -437,6 +447,15 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			return err
 		}
 	}
+	for _, witness := range install.retainedWitnesses {
+		raw, err := json.Marshal(witness)
+		if err != nil {
+			return err
+		}
+		if err := p.Backend.PutMeta(ctx, db.DisplacedRelayReceiptKey(install.projectUID, witness.Receipt.EventUID), string(raw)); err != nil {
+			return err
+		}
+	}
 	displacedEvents, err := p.Backend.MetaValuesWithPrefix(ctx, db.RelayDisplacedEventMetadataPrefix+install.projectUID+".")
 	if err != nil {
 		return err
@@ -453,7 +472,7 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 	if err := p.installEpoch(ctx, install); err != nil {
 		return err
 	}
-	if db.RelayRootRollbackInstall(ctx) {
+	if install.opts.RootRollback {
 		if err := p.Backend.PutMeta(ctx, db.RelayRootRollbackKey(install.projectUID), strconv.FormatInt(install.checkpoint.Manifest.ResetEpoch, 10)); err != nil {
 			return err
 		}
@@ -473,21 +492,17 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 		}
 	}
 	if install.retireOldLocal {
-		localBackend, ok := p.Backend.(RelaySpokeRestoreLocalBackend)
-		if !ok {
-			return db.ErrFederationResetBlockedByPendingPush
-		}
 		if install.retireOldEpoch != install.config.ResetEpoch {
-			if err := localBackend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch); err != nil {
+			if err := p.Backend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch); err != nil {
 				return err
 			}
 		} else {
 			if install.retireOldEpoch > 1 {
-				if err := localBackend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch-1); err != nil {
+				if err := p.Backend.RetireLocalRelayOutbox(ctx, install.bindingUID, install.retireOldEpoch-1); err != nil {
 					return err
 				}
 			}
-			if err := localBackend.DeleteUnacknowledgedRelayOutbox(ctx, install.bindingUID, install.config.ResetEpoch); err != nil {
+			if err := p.Backend.DeleteUnacknowledgedRelayOutbox(ctx, install.bindingUID, install.config.ResetEpoch); err != nil {
 				return err
 			}
 		}
@@ -500,7 +515,7 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 				SpokeInstanceUID:     install.config.UpstreamInstanceUID,
 			}
 			for _, preserved := range install.preservedLocal {
-				if err := localBackend.RequeueLocalRelayEvent(ctx, install.projectID, install.projectUID, preserved, upstreamGrant); err != nil {
+				if err := p.Backend.RequeueLocalRelayEvent(ctx, install.projectID, install.projectUID, preserved, upstreamGrant); err != nil {
 					return err
 				}
 				if len(install.downstream) > 0 {
@@ -542,7 +557,7 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 					artifactGrants = append(artifactGrants, child)
 				}
 				for _, preserved := range install.preservedArtifacts {
-					if err := localBackend.RequeueLocalRelayArtifact(ctx, install.projectID, install.projectUID, preserved, artifactGrants...); err != nil {
+					if err := p.Backend.RequeueLocalRelayArtifact(ctx, install.projectID, install.projectUID, preserved, artifactGrants...); err != nil {
 						return err
 					}
 				}
@@ -564,7 +579,7 @@ func (p RelayResetProtocol) installEpoch(ctx context.Context, install relayReset
 	}
 	baselines := install.checkpoint.Translation.HopBaselines
 	for stream, baseline := range map[string]int64{db.RelayStreamEvent: baselines.Events, db.RelayStreamReceipt: baselines.Receipts, db.RelayStreamArtifact: baselines.Artifacts} {
-		seed := RelayCursorSeed{ProjectUID: install.projectUID, BindingUID: install.bindingUID, Stream: stream, Epoch: install.config.ResetEpoch, Baseline: baseline}
+		seed := RelayCursorSeed{ProjectUID: install.projectUID, BindingUID: install.bindingUID, Stream: stream, Epoch: install.config.ResetEpoch, Baseline: baseline, Replace: install.opts.UnactivatedEpochSupersede}
 		if err := p.Backend.InsertRelayCursor(ctx, seed); err != nil {
 			return err
 		}

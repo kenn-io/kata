@@ -17,18 +17,18 @@ const relayArtifactBatchLimit = 32
 
 // Artifact exchange follows both directions of ordinary content delivery.
 // Staging can leave this independent stream pending until a later content sync.
-func syncRelayArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
-	if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
+func syncRelayArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, hasCursors bool, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+	if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, hasCursors, validateLease, turn); err != nil {
 		return err
 	}
-	return syncRelayPullArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn)
+	return syncRelayPullArtifacts(ctx, store, binding, remoteProjectID, client, hasCursors, validateLease, turn)
 }
 
-func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
-	return syncRelayPushArtifactsForEpoch(ctx, store, binding, remoteProjectID, client, binding.RelayConfig.ResetEpoch, validateLease, turn)
+func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, hasCursors bool, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+	return syncRelayPushArtifactsForEpoch(ctx, store, binding, remoteProjectID, client, binding.RelayConfig.ResetEpoch, hasCursors, validateLease, turn)
 }
 
-func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, hasCursors bool, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	downloader, ok := store.(db.RelayArtifactStorage)
 	if !ok {
 		return db.ErrTransactionFinalizationFailed
@@ -62,10 +62,10 @@ func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, bindi
 		batch := db.RelayBatch{Stream: db.RelayStreamArtifact, After: after, Envelopes: pending}
 		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 		if err != nil {
-			if currentEpoch && !db.RelayBatchAfterAuthoritative(ctx) {
+			if currentEpoch && !hasCursors {
 				if status, ok := errors.AsType[*HubStatusError](err); ok && status.StatusCode == http.StatusBadRequest {
 					if _, body, parsed := api.ParsePrefixedErrorEnvelope(status.Body); parsed && body.Code == "relay_invalid" {
-						if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
+						if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, db.RelayResetInstallOptions{PreserveLocal: true}, validateLease); recErr != nil {
 							return recErr
 						}
 						return errRelayRecoveredNewEpoch
@@ -99,21 +99,25 @@ func syncRelayPushArtifactsForEpoch(ctx context.Context, store db.Storage, bindi
 		if accepted.Through > 0 && accepted.Digest != "" {
 			if err := store.AckRelayDeliveries(ctx, c.BindingUID, epoch, db.RelayStreamArtifact, accepted.Through, accepted.Digest); err != nil {
 				if currentEpoch {
-					if cursorStore, ok := store.(db.RelayCursorStore); ok {
-						if local, cErr := cursorStore.RelayBindingCursorState(ctx, c.BindingUID, epoch); cErr == nil {
-							behind := accepted.Through > local.ArtifactEmitted
-							if !behind && accepted.Digest != "" {
-								if localDigest, found, dErr := cursorStore.RelayOutboxDigestAt(ctx, c.BindingUID, db.RelayStreamArtifact, epoch, accepted.Through); dErr == nil && (!found || localDigest != accepted.Digest) {
-									behind = true
-								}
-							}
-							if behind {
-								if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, validateLease); recErr != nil {
-									return recErr
-								}
-								return errRelayRecoveredNewEpoch
-							}
+					local, cErr := store.RelayBindingCursorState(ctx, c.BindingUID, epoch)
+					if cErr != nil {
+						return cErr
+					}
+					behind := accepted.Through > local.ArtifactEmitted
+					if !behind && accepted.Digest != "" {
+						localDigest, found, dErr := store.RelayOutboxDigestAt(ctx, c.BindingUID, db.RelayStreamArtifact, epoch, accepted.Through)
+						if dErr != nil {
+							return dErr
 						}
+						if !found || localDigest != accepted.Digest {
+							behind = true
+						}
+					}
+					if behind {
+						if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, db.RelayResetInstallOptions{PreserveLocal: true}, validateLease); recErr != nil {
+							return recErr
+						}
+						return errRelayRecoveredNewEpoch
 					}
 				}
 				return err
@@ -216,7 +220,7 @@ func relayWireArtifactSize(artifact embedding.EmbeddingArtifact) (int, error) {
 // Sixteen digests keep a typical download URL below 2,048 bytes.
 const relayArtifactPullLimit = 16
 
-func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, hasCursors bool, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	if _, ok := store.(db.RelayArtifactStorage); !ok {
 		return db.ErrTransactionFinalizationFailed
 	}
@@ -236,6 +240,7 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			clearPendingArtifactWait(c.BindingUID)
 			break
 		}
+		batch.AfterAuthoritative = hasCursors
 		accepted, err := store.AcceptRelayDeliveries(ctx, c.BindingUID, batch)
 		if err != nil {
 			return err

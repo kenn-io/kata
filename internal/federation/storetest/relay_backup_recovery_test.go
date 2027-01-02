@@ -732,9 +732,7 @@ func TestRelayInterruptedLeafActivationAcrossRepeatedRootRollbacks(t *testing.T)
 			require.NoError(t, err)
 			cp1, err := leafFedClient.RelayReset(ctx, leafBinding.HubProjectID, 0)
 			require.NoError(t, err)
-			installer, ok := leaf.Store.(db.RelayResetStore)
-			require.True(t, ok)
-			require.NoError(t, installer.InstallRelayReset(db.WithRelayRootRollbackInstall(ctx), leafBinding.RelayConfig.BindingUID, cp1.Manifest, cp1.Snapshot, cp1.Translation))
+			require.NoError(t, leaf.Store.InstallRelayReset(ctx, leafBinding.RelayConfig.BindingUID, cp1.Manifest, cp1.Snapshot, cp1.Translation, db.RelayResetInstallOptions{RootRollback: true}))
 			leafBinding, err = leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
 			require.NoError(t, err)
 			require.Equal(t, int64(2), leafBinding.RelayConfig.ResetEpoch)
@@ -857,9 +855,7 @@ func TestRelayInterruptedLeafActivationAfterFailedFirstPush(t *testing.T) {
 			require.Equal(t, int64(2), leafBinding.RelayConfig.ResetEpoch)
 			require.Error(t, federation.SyncFederationOnce(ctx, leaf.Store, leafBinding, proxyCred))
 
-			cursorStore, ok := leaf.Store.(db.RelayCursorStore)
-			require.True(t, ok)
-			state, err := cursorStore.RelayBindingCursorState(ctx, leafBinding.RelayConfig.BindingUID, leafBinding.RelayConfig.ResetEpoch)
+			state, err := leaf.Store.RelayBindingCursorState(ctx, leafBinding.RelayConfig.BindingUID, leafBinding.RelayConfig.ResetEpoch)
 			require.NoError(t, err)
 			require.Greater(t, state.EventEmitted, int64(0), "failed first push must have marked EventEmitted > 0")
 			require.Zero(t, state.EventAcknowledged)
@@ -907,7 +903,7 @@ func TestRelayInterruptedLeafActivationAfterFailedFirstPush(t *testing.T) {
 			require.NoError(t, err, "leaf must immediately install manifest 3 on its first reconnect after a failed first push")
 			require.Equal(t, "Retained after failed-push rollback", got.Title)
 
-			cpMeta, err := cursorStore.RelayCheckpointMetadata(ctx, leaf.Project.UID)
+			cpMeta, err := leaf.Store.RelayCheckpointMetadata(ctx, leaf.Project.UID)
 			require.NoError(t, err)
 			require.Equal(t, int64(3), cpMeta.InstalledRootEpoch, "leaf must install root manifest 3 on its very first reconnect")
 
@@ -1406,7 +1402,7 @@ func TestRelayHubRestoreReusedEpochDifferentSnapshotReplacesSpokeAndLeaveCleansP
 				federationtest.EnrollRelayMatrixReplica(t, root, spoke, "spoke-leave-project", false)
 				federationtest.SyncRelayMatrixNode(t, spoke)
 
-				cursorStore := spoke.Store.(db.RelayCursorStore)
+				cursorStore := spoke.Store
 				require.NoError(t, cursorStore.RecordRelayPendingReplacementRootEpoch(ctx, spoke.Project.UID, 3))
 				pending, err := cursorStore.RelayPendingReplacementRootEpoch(ctx, spoke.Project.UID)
 				require.NoError(t, err)
@@ -2132,7 +2128,7 @@ func TestRelayRestoredHubRewindsAcknowledgedArtifacts(t *testing.T) {
 							if !captured {
 								if _, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest); errors.Is(err, db.ErrNotFound) {
 									// Manifest staged, vector not yet stored.
-									cur, cErr := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+									cur, cErr := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 									if cErr == nil && cur.ArtifactOffered > 0 && cur.ArtifactAccepted == 0 {
 										hubBackup = collectPreparedRelayBackupRecords(t, root.Store)
 										captured = true
@@ -2311,7 +2307,7 @@ func TestRelayInterruptedManifestUploadDetectedOnSpokeRestore(t *testing.T) {
 				cred.HubURL = proxy.URL
 				require.Error(t, federation.SyncFederationOnce(ctx, spoke.Store, binding, cred))
 
-				cur, err := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
+				cur, err := root.Store.RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
 				require.NoError(t, err)
 				require.Equal(t, int64(0), cur.ArtifactAccepted, "hub accepted cursor must still be 0")
 				require.Greater(t, cur.ArtifactOffered, int64(0), "hub must have staged A's manifest")
@@ -2411,7 +2407,7 @@ func TestRelayRestoredHubSkipsPrunedArtifactAndConvergesPurge(t *testing.T) {
 							mu.Lock()
 							if !captured {
 								if _, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest); errors.Is(err, db.ErrNotFound) {
-									cur, cErr := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+									cur, cErr := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 									if cErr == nil && cur.ArtifactOffered > 0 && cur.ArtifactAccepted == 0 {
 										hubBackup = collectPreparedRelayBackupRecords(t, root.Store)
 										captured = true
@@ -2591,7 +2587,7 @@ func TestRelayRestoredHubSkippedStagedManifestDoesNotBlockDownloads(t *testing.T
 			cred.HubURL = proxy.URL
 			require.Error(t, federation.SyncFederationOnce(ctx, spoke.Store, binding, cred))
 
-			cur, err := spoke.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
+			cur, err := spoke.Store.RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
 			require.NoError(t, err)
 			require.Equal(t, int64(0), cur.ArtifactAccepted, "accepted cursor must still be 0")
 			require.Greater(t, cur.ArtifactOffered, int64(0), "spoke must have staged A's manifest")
@@ -2623,7 +2619,7 @@ func TestRelayRestoredHubSkippedStagedManifestDoesNotBlockDownloads(t *testing.T
 			require.NoError(t, err, "spoke must download B after discarding skipped staged A")
 			require.Equal(t, artB.Digest, gotB.Digest)
 
-			cur, err = spoke.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
+			cur, err = spoke.Store.RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
 			require.NoError(t, err)
 			require.Greater(t, cur.ArtifactAccepted, int64(0), "spoke accepted cursor must advance to B")
 
@@ -2705,7 +2701,7 @@ func TestRelayRestoredHubRewindDoesNotAdvancePastUnresolvedManifest(t *testing.T
 			cred.HubURL = proxy.URL
 			require.Error(t, federation.SyncFederationOnce(ctx, spoke.Store, binding, cred))
 
-			cur, err := spoke.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
+			cur, err := spoke.Store.RelayBindingCursorState(ctx, binding.RelayConfig.BindingUID, 1)
 			require.NoError(t, err)
 			require.Equal(t, int64(0), cur.ArtifactAccepted, "accepted cursor must stay 0 while A is unresolved")
 			require.Greater(t, cur.ArtifactOffered, int64(0))
@@ -2943,7 +2939,7 @@ func TestRelayRestoredMidUploadHubSettlesRevertedIssueArtifact(t *testing.T) {
 					mu.Lock()
 					if !captured {
 						if _, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest); errors.Is(err, db.ErrNotFound) {
-							cur, cErr := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+							cur, cErr := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 							if cErr == nil && cur.ArtifactOffered > 0 && cur.ArtifactAccepted == 0 {
 								hubBackup = collectPreparedRelayBackupRecords(t, root.Store)
 								captured = true
@@ -3015,7 +3011,7 @@ func TestRelayRestoredMidUploadHubSettlesRevertedIssueArtifact(t *testing.T) {
 			require.NoError(t, err, "hub must hold unrelated artifact C")
 			require.Equal(t, artC.Digest, gotC.Digest)
 
-			cur, err := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+			cur, err := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 			require.NoError(t, err)
 			require.Equal(t, cur.ArtifactOffered, cur.ArtifactAccepted, "hub must accept through the latest offered artifact")
 
@@ -3202,7 +3198,7 @@ func TestRelayRegeneratedArtifactBeyondFirstBatchAndProducerChangeConverge(t *te
 						mu.Lock()
 						if !captured {
 							if _, err := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artA.Digest); errors.Is(err, db.ErrNotFound) {
-								cur, cErr := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+								cur, cErr := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 								if cErr == nil && cur.ArtifactOffered > 0 && cur.ArtifactAccepted == 0 {
 									hubBackup = collectPreparedRelayBackupRecords(t, root.Store)
 									captured = true
@@ -3290,7 +3286,7 @@ func TestRelayRegeneratedArtifactBeyondFirstBatchAndProducerChangeConverge(t *te
 				require.NoError(t, err, "hub must hold unrelated artifact C")
 				require.Equal(t, artC.Digest, gotC.Digest)
 
-				cur, err := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+				cur, err := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 				require.NoError(t, err)
 				require.Equal(t, cur.ArtifactOffered, cur.ArtifactAccepted, "hub must accept through the latest offered artifact")
 
@@ -3455,7 +3451,7 @@ func TestRelayHubRestoreBetweenHandshakeAndArtifactUploadRecoversBothArtifacts(t
 					mu.Lock()
 					if !captured {
 						if _, sErr := root.Store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.Project.UID, artX.Digest); errors.Is(sErr, db.ErrNotFound) {
-							cur, cErr := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+							cur, cErr := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 							if cErr == nil && cur.ArtifactOffered > 0 && cur.ArtifactAccepted == 0 {
 								hubBackup = collectPreparedRelayBackupRecords(t, root.Store)
 								captured = true
@@ -3535,13 +3531,153 @@ func TestRelayHubRestoreBetweenHandshakeAndArtifactUploadRecoversBothArtifacts(t
 			require.NoError(t, err, "hub must hold artifact Y")
 			require.Equal(t, artY.Digest, gotY.Digest)
 
-			cur, err := root.Store.(db.RelayCursorStore).RelayBindingCursorState(ctx, bindingUID, 1)
+			cur, err := root.Store.RelayBindingCursorState(ctx, bindingUID, 1)
 			require.NoError(t, err)
 			require.Equal(t, cur.ArtifactOffered, cur.ArtifactAccepted, "hub must accept through the latest offered artifact")
 
 			pending, err := spoke.Store.PendingRelayDeliveries(ctx, bindingUID, db.RelayStreamArtifact, 10)
 			require.NoError(t, err)
 			require.Empty(t, pending, "spoke must have zero pending artifact offers")
+		})
+	}
+}
+
+// TestRelayRootRestoreBeforePurgeWithOfflineSibling verifies that when a root
+// hub restores a pre-purge backup that also drops a sibling spoke's edit, a
+// higher-epoch spoke syncing while the sibling stays offline still recovers the
+// resurrected task, preserves the offline sibling's edit, survives subsequent
+// hub edits and a second purge without pull quarantine, and fully converges
+// once the sibling reconnects.
+func TestRelayRootRestoreBeforePurgeWithOfflineSibling(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			a := federationtest.NewRelayMatrixNode(t, backend, "spoke-author")
+			b := federationtest.NewRelayMatrixNode(t, backend, "spoke-observer")
+			federationtest.EnrollRelayMatrixReplica(t, root, a, "spoke-project", false)
+			federationtest.EnrollRelayMatrixReplica(t, root, b, "spoke-project", false)
+			federationtest.SyncRelayMatrixNode(t, a)
+			federationtest.SyncRelayMatrixNode(t, b)
+
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			purged, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "purged then restored", Author: root.Account,
+			})
+			require.NoError(t, err)
+			secondPurge, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+				ProjectID: root.Project.ID, Title: "purged later while sibling offline", Author: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, a)
+			federationtest.SyncRelayMatrixNode(t, b)
+
+			backup := collectPreparedRelayBackupRecords(t, root.Store)
+
+			_, err = root.Store.PurgeIssue(rootCtx, purged.ID, root.Account, new("purge before restore"))
+			require.NoError(t, err)
+			// Sync a first (installedRootEpoch=2) then b (installedRootEpoch=3).
+			federationtest.SyncRelayMatrixNode(t, a)
+			federationtest.SyncRelayMatrixNode(t, b)
+			metaA, err := a.Store.RelayCheckpointMetadata(ctx, root.Project.UID)
+			require.NoError(t, err)
+			metaB, err := b.Store.RelayCheckpointMetadata(ctx, root.Project.UID)
+			require.NoError(t, err)
+			require.Greater(t, metaB.InstalledRootEpoch, metaA.InstalledRootEpoch)
+
+			siblingEdit, siblingEvent, err := a.Store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: a.Project.ID, Title: "sibling edit after backup", Author: a.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, a)
+			federationtest.SyncRelayMatrixNode(t, b)
+
+			// Restore root to pre-purge backup; keep a offline while b syncs.
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, backup, db.ImportOptions{}))
+			root.Store = restored
+			root.Serve(t)
+
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, b)
+			}
+
+			// b must recover the resurrected task and preserve offline a's edit.
+			gotPurged, err := b.Store.IssueByUID(ctx, purged.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "higher-epoch spoke must recover resurrected purged task")
+			require.Equal(t, "purged then restored", gotPurged.Title)
+			gotSibling, err := b.Store.IssueByUID(ctx, siblingEdit.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "higher-epoch spoke must preserve offline sibling edit")
+			require.Equal(t, "sibling edit after backup", gotSibling.Title)
+			witnessKey := db.DisplacedRelayReceiptKey(root.Project.UID, siblingEvent.UID)
+			require.NotEmpty(t, relayRestoreMeta(t, b.Store, witnessKey), "displaced witness must remain until sibling reconnects")
+
+			// A second purge on the hub while a is still offline (before any new
+			// hub writes queue into a's outbox) must also succeed without
+			// blocking on b's preserved displaced sibling edit.
+			rootSecond, err := root.Store.IssueByUID(ctx, secondPurge.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = root.Store.PurgeIssue(rootCtx, rootSecond.ID, root.Account, new("second purge while offline"))
+			require.NoError(t, err)
+			for range 2 {
+				federationtest.SyncRelayMatrixNode(t, b)
+			}
+			_, err = b.Store.IssueByUID(ctx, secondPurge.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound, "second purge must take effect on b")
+			gotSibling, err = b.Store.IssueByUID(ctx, siblingEdit.UID, db.IncludeDeletedNo)
+			require.NoError(t, err, "offline sibling edit must still survive second purge reset")
+			require.Equal(t, "sibling edit after backup", gotSibling.Title)
+			qs, err := b.Store.ActiveFederationQuarantinesByProject(ctx, b.Project.ID)
+			require.NoError(t, err)
+			require.Empty(t, qs)
+
+			// Editing the resurrected task on the hub must pull cleanly without quarantine.
+			rootPurged, err := root.Store.IssueByUID(ctx, purged.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			editedTitle := "edited after restore"
+			_, _, _, err = root.Store.EditIssue(rootCtx, db.EditIssueParams{
+				IssueID: rootPurged.ID, Title: &editedTitle, Actor: root.Account,
+			})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, b)
+
+			gotPurged, err = b.Store.IssueByUID(ctx, purged.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, editedTitle, gotPurged.Title)
+			qs, err = b.Store.ActiveFederationQuarantinesByProject(ctx, b.Project.ID)
+			require.NoError(t, err)
+			require.Empty(t, qs)
+
+			// Once a reconnects, root, a, and b must fully converge and clear the witness.
+			aBinding, err := a.Store.FederationBindingByProject(ctx, a.Project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, a.Store, aBinding, a.Credential), "root hub lost")
+			for range 3 {
+				federationtest.SyncRelayMatrixNode(t, a)
+				federationtest.SyncRelayMatrixNode(t, b)
+			}
+
+			for name, node := range map[string]*federationtest.RelayMatrixNode{"root": root, "a": a, "b": b} {
+				got, err := node.Store.IssueByUID(ctx, purged.UID, db.IncludeDeletedNo)
+				require.NoError(t, err, "%s missing restored issue", name)
+				require.Equal(t, editedTitle, got.Title, "%s stale restored issue title", name)
+
+				gotSib, err := node.Store.IssueByUID(ctx, siblingEdit.UID, db.IncludeDeletedNo)
+				require.NoError(t, err, "%s missing sibling issue", name)
+				require.Equal(t, "sibling edit after backup", gotSib.Title)
+
+				_, err = node.Store.IssueByUID(ctx, secondPurge.UID, db.IncludeDeletedYes)
+				require.ErrorIs(t, err, db.ErrNotFound, "%s still has second purged issue", name)
+
+				proof, err := node.Store.EntityAttribution(ctx, root.Project.UID, "issue", siblingEdit.UID)
+				require.NoError(t, err, "%s missing sibling attribution", name)
+				require.Equal(t, a.Account, proof.SourceActor)
+
+				qs, err := node.Store.ActiveFederationQuarantinesByProject(ctx, node.Project.ID)
+				require.NoError(t, err)
+				require.Empty(t, qs, "%s has active quarantine", name)
+			}
+			require.Empty(t, relayRestoreMeta(t, b.Store, witnessKey), "displaced witness must clear once sibling syncs")
 		})
 	}
 }

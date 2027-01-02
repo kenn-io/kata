@@ -176,13 +176,9 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "a new authenticated hop epoch may map the unchanged root checkpoint")
 	// A relay forwards the exact root checkpoint; it authenticates only the
 	// child hop translation. An unrelated local signing key grants no authority.
-	forwarder, ok := store.(interface {
-		CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-	})
-	require.True(t, ok)
 	forwardChild, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000009", ProtocolVersion: db.RelayProtocolVersion, Token: "reset-forward-child-test-token"})
 	require.NoError(t, err)
-	_, err = forwarder.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
+	_, err = store.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush, "initial emitted child intent must be resolved first")
 	for _, stream := range []string{db.RelayStreamEvent, db.RelayStreamReceipt} {
 		items, err := store.PendingRelayDeliveries(ctx, forwardChild.Enrollment.RelayBindingUID, stream, 100)
@@ -192,29 +188,29 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 			require.NoError(t, store.AckRelayDeliveries(ctx, forwardChild.Enrollment.RelayBindingUID, 1, stream, last.Sequence, last.Digest))
 		}
 	}
-	forwarded, err := forwarder.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
+	forwarded, err := store.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.NoError(t, err, "relay must forward its retained signed checkpoint without a root private key")
 	require.Equal(t, manifest, forwarded.Manifest)
 	require.Equal(t, snapshot, forwarded.Snapshot)
 	require.Equal(t, db.RelayHopAuthority{BindingUID: forwardChild.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: store.InstanceUID(), ReceiverInstanceUID: forwardChild.Enrollment.SpokeInstanceUID, Epoch: 2}, forwarded.Translation.Authority)
 	require.Equal(t, db.RelayStreamCursors{}, forwarded.Translation.HopBaselines)
-	retryForward, err := forwarder.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
+	retryForward, err := store.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.NoError(t, err)
 	require.Equal(t, forwarded, retryForward, "lost response retries the same child mapping")
-	_, err = forwarder.CreateRelayReset(db.WithAuthorizedProjects(ctx, []string{}), forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
+	_, err = store.CreateRelayReset(db.WithAuthorizedProjects(ctx, []string{}), forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.Error(t, err, "cached checkpoint cannot bypass project visibility")
 	revokedUpstream := config
 	revokedUpstream.ResetEpoch = retranslated.Authority.Epoch
 	revokedUpstream.UpstreamRevoked = true
 	_, err = store.SetRelayBindingConfig(ctx, project.ID, revokedUpstream)
 	require.NoError(t, err)
-	_, err = forwarder.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
+	_, err = store.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.Error(t, err, "observed upstream revocation blocks cached downstream checkpoint")
 	revokedUpstream.UpstreamRevoked = false
 	_, err = store.SetRelayBindingConfig(ctx, project.ID, revokedUpstream)
 	require.NoError(t, err)
 	require.NoError(t, store.RevokeFederationEnrollment(ctx, forwardChild.Enrollment.ID))
-	_, err = forwarder.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
+	_, err = store.CreateRelayReset(ctx, forwardChild.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.Error(t, err, "revoked child cannot download cached checkpoint")
 	conflicting := manifest
 	conflicting.SnapshotUID, err = uid.New()

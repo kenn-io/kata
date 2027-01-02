@@ -84,6 +84,8 @@ type RelayResetBackend interface {
 	DisplacedRelayReceiptAlive(ctx context.Context, witness db.DisplacedRelayReceipt) (bool, error)
 	// StoredEvent loads one event row by ID.
 	StoredEvent(ctx context.Context, eventID int64) (db.Event, error)
+	// StoredEventByUID loads one event row by project and event UID, or false if absent.
+	StoredEventByUID(ctx context.Context, projectID int64, eventUID string) (db.Event, bool, error)
 
 	// RelayServingBinding loads the binding under which the project serves
 	// current-protocol downstream relays, or ErrNotFound.
@@ -189,6 +191,13 @@ type RelayResetBackend interface {
 	// RelayOutboxMaxID returns the project's greatest outbox row ID for the
 	// stream across every binding, or zero.
 	RelayOutboxMaxID(ctx context.Context, projectUID, stream string) (int64, error)
+
+	// Backup catch-up preservation of unaccepted local or forwarded work.
+	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]RelayPreservedEvent, []RelayPreservedArtifact, bool, error)
+	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedEvent, upstreamGrant db.FederationEnrollment) error
+	RequeueLocalRelayArtifact(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedArtifact, grants ...db.FederationEnrollment) error
+	RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error
+	DeleteUnacknowledgedRelayOutbox(ctx context.Context, bindingUID string, epoch int64) error
 }
 
 // RelayEventRef identifies one outbox event delivery by its source identity.

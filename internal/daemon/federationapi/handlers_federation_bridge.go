@@ -98,29 +98,29 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		store, ok := cfg.DB.(db.RelayResetStore)
-		if !ok {
-			return nil, relayTransportError(db.ErrTransactionFinalizationFailed)
-		}
 		var signer db.RootAttributionSigner
 		if cfg.RootSigning != nil {
 			signer = cfg.RootSigning.Signer()
 		}
 		ctx = db.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
 		ctx = db.WithRelayRequestedEpoch(ctx, in.Epoch)
-		ctx = db.WithRelayMinRootEpoch(ctx, in.MinRootEpoch)
-		checkpoint, err := store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
+		createOpts := db.RelayResetCreateOptions{MinRootEpoch: in.MinRootEpoch}
+		checkpoint, err := cfg.DB.CreateRelayReset(ctx, principal.RelayBindingUID, signer, createOpts)
 		if errors.Is(err, db.ErrRelayResetNeedsUpstream) {
 			fetchMinRoot := in.MinRootEpoch
-			if cursorStore, ok := cfg.DB.(db.RelayCursorStore); ok {
-				if project, pErr := cfg.DB.ProjectByID(ctx, in.ProjectID); pErr == nil {
-					if cpMeta, mErr := cursorStore.RelayCheckpointMetadata(ctx, project.UID); mErr == nil && cpMeta.InstalledRootEpoch > 0 {
-						fetchMinRoot = max(fetchMinRoot, cpMeta.InstalledRootEpoch+1)
-					}
-				}
+			project, pErr := cfg.DB.ProjectByID(ctx, in.ProjectID)
+			if pErr != nil {
+				return nil, relayTransportError(pErr)
 			}
-			if fetchErr := fetchUpstreamRelayCheckpointForChild(ctx, cfg, store, in.ProjectID, fetchMinRoot); fetchErr == nil {
-				checkpoint, err = store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
+			cpMeta, mErr := cfg.DB.RelayCheckpointMetadata(ctx, project.UID)
+			if mErr != nil {
+				return nil, relayTransportError(mErr)
+			}
+			if cpMeta.InstalledRootEpoch > 0 {
+				fetchMinRoot = max(fetchMinRoot, cpMeta.InstalledRootEpoch+1)
+			}
+			if fetchErr := fetchUpstreamRelayCheckpointForChild(ctx, cfg, in.ProjectID, fetchMinRoot); fetchErr == nil {
+				checkpoint, err = cfg.DB.CreateRelayReset(ctx, principal.RelayBindingUID, signer, createOpts)
 			}
 		}
 		if err != nil {
@@ -518,7 +518,7 @@ func relayEnrollmentNeedsReset(ctx context.Context, store db.Storage, bindingUID
 	return capability.RelayEnrollmentNeedsReset(ctx, bindingUID)
 }
 
-func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config, store db.RelayResetStore, projectID, minRootEpoch int64) error {
+func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config, projectID, minRootEpoch int64) error {
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if err != nil {
 		return err
@@ -531,7 +531,7 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 		return db.ErrRelayResetNeedsUpstream
 	}
 	cred, ok, err := credStore.FederationCredential(ctx, binding.HubProjectUID)
-	if err != nil || !ok || strings.TrimSpace(cred.Token) == "" || cred.LeavePending || cred.RelayEnrollmentPending {
+	if err != nil || !ok || strings.TrimSpace(cred.Token) == "" || cred.LeavePending || cred.RelayEnrollmentPending || cred.ProviderAuthorizationPending() {
 		return db.ErrRelayResetNeedsUpstream
 	}
 	baseURL, err := httpurl.CanonicalHTTPBaseURL(binding.HubURL)
@@ -598,5 +598,5 @@ func fetchUpstreamRelayCheckpointForChild(ctx context.Context, cfg httpd.Config,
 	if checkpoint.Translation.Authority.Epoch < nextEpoch {
 		return db.ErrRelayResetNeedsUpstream
 	}
-	return store.InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
+	return cfg.DB.InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
 }

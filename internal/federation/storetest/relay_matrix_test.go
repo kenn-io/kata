@@ -19,7 +19,6 @@ var errRelayPullPostCommitLookup = errors.New("post-commit event lookup failed")
 type relayPullEventLookupFailureStorage struct {
 	db.Storage
 	db.RelayArtifactStorage
-	db.RelayResetStore
 }
 
 func (s relayPullEventLookupFailureStorage) EventsByUIDs(context.Context, int64, []string) ([]db.Event, error) {
@@ -47,9 +46,7 @@ func TestRelayPullPublishesAcceptedEventsWithoutPostCommitLookup(t *testing.T) {
 			var published []db.Event
 			artifactStore, ok := personal.Store.(db.RelayArtifactStorage)
 			require.True(t, ok)
-			resetStore, ok := personal.Store.(db.RelayResetStore)
-			require.True(t, ok)
-			syncErr := federation.SyncFederationOnceWithPulledEvents(t.Context(), relayPullEventLookupFailureStorage{Storage: personal.Store, RelayArtifactStorage: artifactStore, RelayResetStore: resetStore}, binding, personal.Credential, clientpkg.Opts{}, func(projectID int64, events []db.Event) {
+			syncErr := federation.SyncFederationOnceWithPulledEvents(t.Context(), relayPullEventLookupFailureStorage{Storage: personal.Store, RelayArtifactStorage: artifactStore}, binding, personal.Credential, clientpkg.Opts{}, func(projectID int64, events []db.Event) {
 				callbackProjectID = projectID
 				published = append(published, events...)
 			})

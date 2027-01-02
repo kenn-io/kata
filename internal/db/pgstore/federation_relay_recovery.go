@@ -35,6 +35,19 @@ func (s *Store) RelayOutboxDigestAt(ctx context.Context, bindingUID, stream stri
 	return digest, found, err
 }
 
+// RelayRootRollbackActive reports whether projectUID's currently installed
+// root checkpoint carries an active root-rollback marker without decoding the
+// full checkpoint snapshot on ordinary metadata polls.
+func (s *Store) RelayRootRollbackActive(ctx context.Context, projectUID string) (bool, error) {
+	var active bool
+	err := s.withRepeatableReadTx(ctx, func(tx *sql.Tx) error {
+		var txErr error
+		active, txErr = feddb.RelayRootRollbackActiveTx(ctx, tx, projectUID)
+		return mapSQLError(txErr, nil)
+	})
+	return active, err
+}
+
 // RelayRootRollbackState reports whether a spoke holds root-authored history
 // rolled back by a restored root hub, without any sibling-relay edits waiting
 // for their author relay.

@@ -118,10 +118,7 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 	required, err := bootstrap.RelayEnrollmentNeedsReset(ctx, child.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.True(t, required, "compacted source history requires a forwarded checkpoint")
-	forwarder := store.(interface {
-		CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-	})
-	forwarded, err := forwarder.CreateRelayReset(ctx, child.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
+	forwarded, err := store.CreateRelayReset(ctx, child.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.NoError(t, err)
 	require.Equal(t, manifest, forwarded.Manifest, "forwarding preserves the signed root manifest")
 	require.Equal(t, snapshot, forwarded.Snapshot, "forwarding preserves the signed root snapshot")

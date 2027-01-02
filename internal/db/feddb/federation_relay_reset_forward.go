@@ -94,7 +94,7 @@ func RelayResetForwardTranslation(checkpoint db.RelayResetCheckpoint, grant db.F
 // credential returns. Disclosure is authorized separately, by
 // AuthorizeCheckpointDownload and by the enrollment fence that guards
 // activation of the prepared epoch.
-func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, grant db.FederationEnrollment, pin db.RootKeyPin) (db.RelayResetCheckpoint, error) {
+func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, grant db.FederationEnrollment, pin db.RootKeyPin, minRootEpoch int64) (db.RelayResetCheckpoint, error) {
 	binding, err := p.Backend.RelayServingBinding(ctx, *grant.ProjectID)
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
@@ -117,7 +117,7 @@ func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, gran
 	if err := json.Unmarshal([]byte(raw), &checkpoint, json.RejectUnknownMembers(true)); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	if minRoot := db.RelayMinRootEpoch(ctx); minRoot > 0 && checkpoint.Manifest.ResetEpoch < minRoot {
+	if minRootEpoch > 0 && checkpoint.Manifest.ResetEpoch < minRootEpoch {
 		return db.RelayResetCheckpoint{}, db.ErrRelayResetNeedsUpstream
 	}
 	historical, err := p.Backend.RootPin(ctx, pin.ProjectUID, checkpoint.Manifest.KeyID)

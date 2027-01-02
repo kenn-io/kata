@@ -367,33 +367,31 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, relayTransportError(err)
 			}
 			handshake.PendingArtifactOffers = len(pendingArtifacts) > 0
-			if cursorStore, ok := cfg.DB.(db.RelayCursorStore); ok {
-				state, err := cursorStore.RelayBindingCursorState(ctx, principal.RelayBindingUID, principal.RelayResetEpoch)
-				if err != nil {
-					return nil, relayTransportError(err)
-				}
-				handshake.HasCursors = true
-				handshake.EventAcknowledgedThrough = state.EventAcknowledged
-				handshake.EventHead = state.EventHead
-				handshake.EventHeadDigest = state.EventHeadDigest
-				handshake.ReceiptAcknowledgedThrough = state.ReceiptAcknowledged
-				handshake.ReceiptHead = state.ReceiptHead
-				handshake.ReceiptHeadDigest = state.ReceiptHeadDigest
-				handshake.AcceptedEventThrough = state.EventAccepted
-				handshake.AcceptedEventDigest = state.EventAcceptedDigest
-				handshake.ArtifactAcknowledgedThrough = state.ArtifactAcknowledged
-				handshake.ArtifactHead = state.ArtifactHead
-				handshake.ArtifactHeadDigest = state.ArtifactHeadDigest
-				handshake.AcceptedArtifactThrough = state.ArtifactAccepted
-				handshake.AcceptedArtifactDigest = state.ArtifactAcceptedDigest
-				handshake.OfferedArtifactThrough = state.ArtifactOffered
-				handshake.OfferedArtifactDigest = state.ArtifactOfferedDigest
-				cpMeta, metaErr := cursorStore.RelayCheckpointMetadata(ctx, body.ProjectUID)
-				if metaErr != nil {
-					return nil, relayTransportError(metaErr)
-				}
-				handshake.RootRollback = cpMeta.RollbackRootEpoch > 0 && cpMeta.RollbackRootEpoch == cpMeta.InstalledRootEpoch
+			state, err := cfg.DB.RelayBindingCursorState(ctx, principal.RelayBindingUID, principal.RelayResetEpoch)
+			if err != nil {
+				return nil, relayTransportError(err)
 			}
+			handshake.HasCursors = true
+			handshake.EventAcknowledgedThrough = state.EventAcknowledged
+			handshake.EventHead = state.EventHead
+			handshake.EventHeadDigest = state.EventHeadDigest
+			handshake.ReceiptAcknowledgedThrough = state.ReceiptAcknowledged
+			handshake.ReceiptHead = state.ReceiptHead
+			handshake.ReceiptHeadDigest = state.ReceiptHeadDigest
+			handshake.AcceptedEventThrough = state.EventAccepted
+			handshake.AcceptedEventDigest = state.EventAcceptedDigest
+			handshake.ArtifactAcknowledgedThrough = state.ArtifactAcknowledged
+			handshake.ArtifactHead = state.ArtifactHead
+			handshake.ArtifactHeadDigest = state.ArtifactHeadDigest
+			handshake.AcceptedArtifactThrough = state.ArtifactAccepted
+			handshake.AcceptedArtifactDigest = state.ArtifactAcceptedDigest
+			handshake.OfferedArtifactThrough = state.ArtifactOffered
+			handshake.OfferedArtifactDigest = state.ArtifactOfferedDigest
+			rootRollback, rbErr := cfg.DB.RelayRootRollbackActive(ctx, body.ProjectUID)
+			if rbErr != nil {
+				return nil, relayTransportError(rbErr)
+			}
+			handshake.RootRollback = rootRollback
 			body.Relay = handshake
 			return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures}, nil
 		}
