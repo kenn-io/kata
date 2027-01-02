@@ -30,6 +30,7 @@ func TestTranscriptHeaderScope(t *testing.T) {
 		want        bool
 	}{
 		{"PATCH", "https://example.com/api/v1/projects/1/issues/a", true},
+		{"POST", "https://example.com/api/v1/projects/1/ready/actions/claim", true},
 		{"GET", "https://example.com/api/v1/projects/1/issues/a", false},
 		{"POST", "https://other.example/api/v1/projects/1/issues/a", false},
 		{"POST", "https://example.com/api/v1/projects/1/issues/a/actions/close", false},

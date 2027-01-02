@@ -2,6 +2,7 @@ package issueapi
 
 import (
 	"context"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -9,6 +10,28 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
+
+func readyLeaseCaller(ctx context.Context, cfg httpd.Config, projectID int64) *db.ClaimPrincipal {
+	var principal db.ClaimPrincipal
+	if cfg.HostAccess != nil {
+		requestPrincipal, ok := httpd.PrincipalFromContext(ctx)
+		if !ok || !httpd.ValidHostPrincipal(requestPrincipal) {
+			return nil
+		}
+		principal = httpd.HostClaimPrincipal(cfg, api.ClaimActionBody{}, requestPrincipal.Subject).ClaimPrincipal
+	} else {
+		principal = db.ClaimPrincipal{HolderInstanceUID: cfg.DB.InstanceUID()}
+		if requestPrincipal, ok := httpd.PrincipalFromContext(ctx); ok && strings.TrimSpace(requestPrincipal.Actor) != "" {
+			principal.Holder = strings.TrimSpace(requestPrincipal.Actor)
+		}
+	}
+	if projectID != 0 && principal.Holder != "" {
+		if binding, err := cfg.DB.FederationBindingByProject(ctx, projectID); err == nil && binding.Enabled && binding.Role == db.FederationRoleSpoke {
+			principal = db.BoundSpokeClaimPrincipal(binding, principal, cfg.DB.InstanceUID())
+		}
+	}
+	return &principal
+}
 
 func registerReadyHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
@@ -28,13 +51,14 @@ func registerReadyHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		filter := db.ReadyIssuesFilter{
-			PriorityFirst:   in.Sort == "priority",
-			Unowned:         in.Unowned,
-			Owner:           in.Owner,
-			Labels:          in.Labels,
-			ExcludeLabels:   in.ExcludeLabels,
-			DefaultTimezone: cfg.EffectiveTimezone(),
-			IssueScope:      httpd.IssueScopeFromContext(ctx),
+			PriorityFirst:      in.Sort == "priority",
+			Unowned:            in.Unowned,
+			Owner:              in.Owner,
+			Labels:             in.Labels,
+			ExcludeLabels:      in.ExcludeLabels,
+			DefaultTimezone:    cfg.EffectiveTimezone(),
+			IssueScope:         httpd.IssueScopeFromContext(ctx),
+			ExcludeOtherLeases: readyLeaseCaller(ctx, cfg, in.ProjectID),
 		}
 		issues, err := cfg.DB.ReadyIssues(ctx, in.ProjectID, in.Limit, filter)
 		if err != nil {
@@ -61,13 +85,14 @@ func registerReadyHandlers(humaAPI huma.API, cfg httpd.Config) {
 				"--unowned and --owner are mutually exclusive", "", nil)
 		}
 		filter := db.ReadyIssuesFilter{
-			PriorityFirst:   in.Sort == "priority",
-			Unowned:         in.Unowned,
-			Owner:           in.Owner,
-			Labels:          in.Labels,
-			ExcludeLabels:   in.ExcludeLabels,
-			DefaultTimezone: cfg.EffectiveTimezone(),
-			IssueScope:      httpd.IssueScopeFromContext(ctx),
+			PriorityFirst:      in.Sort == "priority",
+			Unowned:            in.Unowned,
+			Owner:              in.Owner,
+			Labels:             in.Labels,
+			ExcludeLabels:      in.ExcludeLabels,
+			DefaultTimezone:    cfg.EffectiveTimezone(),
+			IssueScope:         httpd.IssueScopeFromContext(ctx),
+			ExcludeOtherLeases: readyLeaseCaller(ctx, cfg, 0),
 		}
 		issues, err := cfg.DB.ReadyIssuesGlobal(ctx, in.Limit, filter)
 		if err != nil {

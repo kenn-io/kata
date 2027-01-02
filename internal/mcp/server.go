@@ -290,7 +290,7 @@ func registerIssueDiscoveryTools(server *sdkmcp.Server, handlers toolHandlers) {
 	addTool(server, "kata.graph", "Issue graph", "Read the bounded reachable relationship graph for one issue.", read, handlers.graph)
 	addTool(server, "kata.labels", "List labels", "List labels already used in the selected project scope with issue counts.", read, handlers.labels)
 	addTool(server, "kata.list", "List issues", "List compact issue summaries in the selected project scope with bounded filters.", read, handlers.list)
-	addTool(server, "kata.next", "Next issue", "Select the highest-priority ready issue.", read, handlers.next)
+	addTool(server, "kata.next", "Next issue", "Select the highest-priority ready issue without claiming it. Use kata_claim_next to select and claim atomically.", read, handlers.next)
 	addTool(server, "kata.ready", "List ready issues", "List open issues with no open blocking predecessor in the selected project scope.", read, handlers.ready)
 	addTool(server, "kata.search", "Search issues", "Search titles, bodies, comments, and close messages before creating duplicate work. Lexical results contain every query word, so use one or two distinctive words. Set all=true with mode=lexical for oldest-first pages across projects.", searchRead, handlers.search)
 	addTool(server, "kata.brief", "Brief issue", "Read an issue with parent, blockers, related issues and handoff guidance.", read, handlers.brief)
@@ -302,6 +302,7 @@ func registerIssueMutationTools(server *sdkmcp.Server, handlers toolHandlers) {
 	mutating := toolHints(false, true, false)
 	addContributionTool(server, handlers, "kata.checklist", "Edit checklist item", "Add, mark done or undone, rename, or remove one step inside an issue. Use item IDs from kata_show. Each add creates a new ID. On revision conflict, review the issue before retrying.", nonIdempotent(toolHints(false, true, false)), handlers.checklist)
 	addContributionTool(server, handlers, "kata.claim", "Claim issue", "Claim an issue for the bound actor. Without force the call fails when another owner already holds it; force replaces that owner. Pass ttl_seconds to expire the claim, and renew it before expiry by claiming again with ttl_seconds, without if_unowned.", mutating, handlers.claim)
+	addContributionTool(server, handlers, "kata.claim_next", "Claim next ready issue", "Atomically select and claim the highest-priority ready unowned issue for the bound actor. Requires ttl_seconds (60-86400). Pass idempotency_key so retries return the same issue; without it, calling again can claim another issue. Start work only when held is true.", nonIdempotent(toolHints(false, false, false)), handlers.claimNext)
 	addTool(server, "kata.comment", "Add comment", "Append a finding a later reader needs using a required idempotency key. Keep live status in work.attention_msg.", additive, handlers.comment)
 	addTool(server, "kata.create", "Create issue", "Create project work after searching for duplicates. A stable idempotency key is required.", additive, handlers.create)
 	addContributionTool(server, handlers, "kata.edit", "Edit issue", "Edit issue fields, ownership, priority, and relationship deltas atomically.", mutating, handlers.edit)
@@ -576,6 +577,9 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 	case "kata.claim":
 		setStringBounds("ref", 1, 256)
 		setNumberBounds("ttl_seconds", 60, 86400)
+	case "kata.claim_next":
+		setNumberBounds("ttl_seconds", 60, 86400)
+		setStringBounds("idempotency_key", 1, 256)
 	case "kata.set_label":
 		setStringBounds("ref", 1, 256)
 		setStringBounds("label", 1, 64)
@@ -1014,6 +1018,24 @@ type ClaimInput struct {
 	Force      bool   `json:"force,omitempty" jsonschema:"Replace a different current owner"`
 	IfUnowned  bool   `json:"if_unowned,omitempty" jsonschema:"Claim only when the issue has no active owner"`
 	TTLSeconds *int64 `json:"ttl_seconds,omitempty" jsonschema:"Expire the assignment after 60 through 86400 seconds"`
+}
+
+// ClaimNextInput atomically selects and claims the highest-priority ready issue.
+type ClaimNextInput struct {
+	ContributionInput
+	Project        string   `json:"project,omitempty" jsonschema:"Project selector; required in multi-project mode"`
+	TTLSeconds     int64    `json:"ttl_seconds" jsonschema:"Expire the assignment after 60 through 86400 seconds"`
+	IdempotencyKey string   `json:"idempotency_key,omitempty" jsonschema:"Stable key so retrying returns the same claimed issue"`
+	Labels         []string `json:"labels,omitempty" jsonschema:"Only issues with every listed label"`
+	ExcludeLabels  []string `json:"exclude_labels,omitempty" jsonschema:"Exclude issues with any listed label"`
+}
+
+// ClaimNextOutput reports the claimed ready issue, or empty when the queue has none.
+type ClaimNextOutput struct {
+	Project ProjectIdentity `json:"project"`
+	Issue   *IssueSummary   `json:"issue,omitempty"`
+	Changed bool            `json:"changed"`
+	Held    bool            `json:"held" jsonschema:"True when the issue is open and held under the caller's actor; start work only when true"`
 }
 
 // SetLabelInput makes label presence explicit and naturally idempotent.

@@ -259,3 +259,77 @@ func TestClaimNextReadyFederationFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestClaimNextReadyFederationTeammate(t *testing.T) {
+	spoke, hub, sp, issue := directNextClaim(t, "")
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim",
+		map[string]any{"actor": "local-user", "ttl_seconds": 300},
+		map[string]string{"X-Kata-Teammate": "worker-1"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+
+	for name, store := range map[string]db.Storage{"hub": hub.DB, "spoke": spoke.DB} {
+		events, err := store.EventsAfter(t.Context(), db.EventsAfterParams{
+			IssueUID: issue.UID, Types: []string{"issue.assigned"}, Limit: 10,
+		})
+		require.NoError(t, err, name)
+		require.Len(t, events, 1, name)
+		require.Contains(t, events[0].Payload, `"attributed_teammate":"worker-1"`, name)
+	}
+}
+
+func TestSpokeTimedClaimDeniedCachesLeaseForReady(t *testing.T) {
+	spoke, hub, sp, firstIssue := directNextClaim(t, "")
+	hubProject, err := hub.DB.ProjectByUID(t.Context(), sp.UID)
+	require.NoError(t, err)
+
+	// Make firstIssue P0 and create a P1 free issue on the hub, then sync to the spoke.
+	p0 := int64(0)
+	_, _, _, err = hub.DB.UpdatePriority(t.Context(), firstIssue.ID, &p0, "setup")
+	require.NoError(t, err)
+	p1 := int64(1)
+	secondIssue, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: hubProject.ID, Title: "Unleased fallback task", Author: "setup", Priority: &p1,
+	})
+	require.NoError(t, err)
+
+	// Sync the new issue and priority down to the spoke.
+	binding, err := spoke.DB.FederationBindingByProject(t.Context(), sp.ID)
+	require.NoError(t, err)
+	cred, ok, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), sp.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, federation.SyncFederationPullOnlyOnce(t.Context(), spoke.DB, binding, cred))
+
+	// Another peer acquires a live lease on the P0 issue on the hub (without owning it).
+	otherPeerUID, err := uid.New()
+	require.NoError(t, err)
+	_, err = hub.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
+		ProjectID: hubProject.ID,
+		IssueRef:  firstIssue.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: otherPeerUID, Holder: "other-spoke", ClientKind: "agent"},
+		ClaimKind: "timed",
+		TTL:       time.Hour,
+		Now:       time.Now().UTC(),
+	})
+	require.NoError(t, err)
+
+	// Spoke tries to claim the P0 issue with TTL; hub refuses with 409 claim_denied,
+	// and the spoke caches the hub's holding lease locally.
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(sp.ID, firstIssue.UID, "actions/claim"),
+		map[string]any{"actor": "local-user", "if_unowned": true, "ttl_seconds": 3600}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+
+	// Subsequent ready/next on the spoke skips the foreign-leased P0 issue and offers P1.
+	readyResp, readyRaw := daemontest.EnvDoRaw(t, spoke, http.MethodGet,
+		daemontest.ProjectPath(sp.ID)+"/ready?sort=priority&limit=1&unowned=true", nil, nil)
+	require.Equal(t, http.StatusOK, readyResp.StatusCode, string(readyRaw))
+	var readyOut struct {
+		Issues []struct {
+			UID string `json:"uid"`
+		} `json:"issues"`
+	}
+	require.NoError(t, json.Unmarshal(readyRaw, &readyOut))
+	require.Len(t, readyOut.Issues, 1)
+	require.Equal(t, secondIssue.UID, readyOut.Issues[0].UID)
+}

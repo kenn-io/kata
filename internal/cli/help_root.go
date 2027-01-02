@@ -123,7 +123,7 @@ Agent workflow (add --agent to each command):
   kata agent setup                                      # connect Claude Code, Codex, oh-my-pi or OpenCode
   kata search "<one or two distinctive words>" --agent  # 1. reuse an existing issue first
   kata create "<title>" --body "<context>" --idempotency-key <stable-key> --agent
-  kata claim <ref> --ttl 2h --agent                     # 2. take ownership; renew the same way, without --if-unowned
+  kata claim <ref> --if-unowned --ttl 2h --agent        # 2. take ownership; renew with --ttl, without --if-unowned
   kata close <ref> --done -m "<what changed and how it was verified>" --test "<command>" --agent   # or --commit <sha>
   kata label add <ref> needs-review --agent   # not done; leave it open
 Full agent contract: kata quickstart --format contract

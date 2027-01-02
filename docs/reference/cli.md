@@ -1859,10 +1859,12 @@ kata unassign <ref> [--expect-owner <owner>] [--comment TEXT]
 kata claim <ref> [--ttl <duration>] [--force | --if-unowned] [--comment TEXT]
 ```
 
-`kata claim` atomically assigns the issue to the current actor and fails if
-someone else already holds it, unless you pass `--force`. To make the assignment
-temporary, pass `--ttl` with a whole number of seconds from one minute through
-24 hours, such as `10m` or `1h30m`.
+`kata claim` atomically assigns an open issue to the current actor and fails if
+someone else already holds it, unless you pass `--force`. It refuses closed
+issues (`issue_closed`) so a late renewal cannot re-attach an expiry to finished
+work; use `kata assign` to change who owned a closed issue. To make the
+assignment temporary, pass `--ttl` with a whole number of seconds from one
+minute through 24 hours, such as `10m` or `1h30m`.
 
 If the same actor repeats a temporary claim, Kata renews its expiry. Repeating a
 permanent claim keeps an existing temporary expiry; to create a permanent
@@ -2346,13 +2348,15 @@ kata next [--label LABEL] [--no-label LABEL]
 kata next [--all] [--full]
 ```
 
-`kata ready` returns open issues with no open blocking predecessor. It also
-excludes parked issues, meaning `someday=true` and future `scheduled_on` values
-are not actionable. A date or local date-time uses the issue `timezone`, then
-the daemon's configured `timezone`, then UTC. An RFC 3339 timestamp ending in
-`Z` becomes ready at that exact instant, and numeric offsets are not accepted.
-Past and unset values remain eligible. The browser ready collection follows the
-same rule.
+`kata ready` returns open issues with no open blocking predecessor. Unless you
+filter by `--owner`, it also skips issues with a live write lease held by
+another computer or principal (including leases cached locally after a hub
+denies a claim). It also excludes parked issues, meaning `someday=true` and
+future `scheduled_on` values are not actionable. A date or local date-time uses
+the issue `timezone`, then the daemon's configured `timezone`, then UTC. An RFC
+3339 timestamp ending in `Z` becomes ready at that exact instant, and numeric
+offsets are not accepted. Past and unset values remain eligible. The browser
+ready collection follows the same rule.
 
 Filters combine with AND logic. `--all` lists ready issues across every
 non-archived project and composes with the scoped filters (`--unowned`,

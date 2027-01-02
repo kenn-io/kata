@@ -466,7 +466,7 @@ require startup flags and fall outside these default catalogs.
 | Loader | Detailed tools |
 | --- | --- |
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_brief`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
-| `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_checklist`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
+| `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_claim_next`, `kata_set_label`, `kata_checklist`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
 | `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe`, `kata_cron_run_usage` |
 | `kata_load_issue_lifecycle` | `kata_close` (also in the first list), `kata_file_evidence`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
@@ -585,12 +585,23 @@ existing issues by qualified reference, status, and title, best match first.
 
 `kata_claim` supports `force`, `if_unowned`, and an optional `ttl_seconds` from
 60 through 86400; the result includes the assignment expiry and previous owner
-when present. Repeating a timed claim as the same actor renews it: to renew
-before expiry, call `kata_claim` again with `ttl_seconds` and without
-`if_unowned`. If a timed claim on an open issue expires while `work.attention`
-is `ok`, Kata sets `work.attention` to `needs-human` with the message
+when present. Use `if_unowned: true` on the first claim so two workers sharing
+an actor cannot both win the same issue. Repeating a timed claim as the same
+actor renews it: to renew before expiry, call `kata_claim` again with
+`ttl_seconds` and without `if_unowned`. `kata_claim` refuses closed issues
+(`issue_closed`), so a late renewal cannot re-attach an expiry to finished work.
+If a timed claim on an open issue expires while `work.attention` is `ok`, Kata
+sets `work.attention` to `needs-human` with the message
 `claim expired without hand-off`; a new claim leaves the attention state and
 message unchanged.
+
+`kata_claim_next` atomically selects and claims the highest-priority ready
+unowned issue in one step (daemon API `0.157.0` or newer), so two agents cannot
+pick the same task. It requires `ttl_seconds` (60 through 86400), accepts
+optional `labels`, `exclude_labels`, `teammate`, and `idempotency_key`, and
+returns `held: true` only when the issue is open and held under the caller's
+actor. Pass `idempotency_key` so retrying returns the same issue; without it,
+calling again can claim another issue. Start work only when `held` is `true`.
 
 `kata_edit` supports field, owner, priority, relationship, scheduling, and
 generic metadata changes. Keep issue-field or relationship changes separate

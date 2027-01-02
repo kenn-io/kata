@@ -243,6 +243,13 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 			})
 			return err
 		})
+		if errors.Is(err, db.ErrIssueClosed) {
+			releaseClaimLock()
+			return nil, api.NewError(409, "issue_closed",
+				"issue is closed and cannot be claimed",
+				fmt.Sprintf("run kata reopen %s only if there is work left; use kata assign to change who owned a closed issue", issue.ShortID),
+				map[string]any{"status": "closed"})
+		}
 		if errors.Is(err, db.ErrAlreadyAssigned) {
 			expiry := result.Issue.AssignmentExpiresOn
 			ownsTimedClaim := expiry != nil && result.CurrentOwner != nil && *result.CurrentOwner == actor
@@ -647,6 +654,12 @@ func forwardTimedAssignmentClaim(
 				return nil, true, busy
 			}
 			return nil, true, claimTimeoutError(ctx, cfg, "hub_claim", projectName, hubHost, startedAt, budget, sent, err)
+		}
+		if statusErr, ok := errors.AsType[*claimapi.ClaimHubStatusError](err); ok &&
+			statusErr.StatusCode == http.StatusConflict &&
+			claimapi.HubStatusErrorCode(statusErr) == "claim_denied" {
+			// Best-effort cache of the holding lease so subsequent ready/next calls skip it.
+			_ = claimapi.RefreshCachedClaimStatus(claimCtx, cfg, remote, cred.HubProjectID, binding.ProjectID, issue.UID)
 		}
 		return nil, true, assignmentClaimForwardError(err)
 	}

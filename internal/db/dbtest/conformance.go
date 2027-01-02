@@ -549,6 +549,11 @@ var storageScenarios = []Scenario{
 		run:     checkExpiredAssignmentAttentionHandoff,
 	},
 	{
+		name:    "claim owner refuses closed issue",
+		methods: []string{"ClaimOwner", "CloseIssue", "CreateIssue", "CreateProject", "ExpireAssignments", "IssueByID", "MaxEventID", "UpdateOwner"},
+		run:     checkClaimOwnerRefusesClosedIssue,
+	},
+	{
 		name:    "expected owner unassign",
 		methods: []string{"CreateIssue", "CreateProject", "UnassignOwner"},
 		run:     checkExpectedOwnerUnassign,
@@ -621,6 +626,11 @@ var storageScenarios = []Scenario{
 		name:    "ready assignment expiry",
 		methods: []string{"CreateProject", "CreateIssue", "ClaimOwner", "ReadyIssues", "ReadyIssuesGlobal", "IssueByID", "MaxEventID", "PatchIssueMetadata", "AddLabel", "CreateLink"},
 		run:     checkReadyAssignmentExpiry,
+	},
+	{
+		name:    "ready exclude other leases",
+		methods: []string{"CreateProject", "CreateIssue", "AcquireClaim", "ReleaseClaim", "ReadyIssues", "ReadyIssuesGlobal"},
+		run:     checkReadyExcludeOtherLeases,
 	},
 	{
 		name:    "comment embedding content",

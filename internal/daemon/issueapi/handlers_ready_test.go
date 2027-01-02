@@ -3,6 +3,7 @@ package issueapi_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -214,4 +215,37 @@ func TestReadyGlobal_LimitCapsTotalRows(t *testing.T) {
 
 	out := getReadyGlobal(t, env, "?limit=2")
 	assert.Len(t, out.Issues, 2, "limit caps total rows across projects, not per-project")
+}
+
+func TestReady_SkipsForeignLeasedIssues(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "example-project")
+	p0 := int64(0)
+	p1 := int64(1)
+	leased, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "Leased by remote peer", Author: "setup", Priority: &p0,
+	})
+	require.NoError(t, err)
+	free, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "Available locally", Author: "setup", Priority: &p1,
+	})
+	require.NoError(t, err)
+
+	_, err = env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
+		ProjectID: pid,
+		IssueRef:  leased.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: "01J0000000000000000000000Z", Holder: "remote-peer", ClientKind: "agent"},
+		ClaimKind: "timed",
+		TTL:       time.Hour,
+		Now:       time.Now().UTC(),
+	})
+	require.NoError(t, err)
+
+	proj := getReady(t, env, pid, "?sort=priority&limit=1")
+	require.Len(t, proj.Issues, 1)
+	assert.Equal(t, free.ShortID, proj.Issues[0].ShortID)
+
+	global := getReadyGlobal(t, env, "?sort=priority&limit=1")
+	require.Len(t, global.Issues, 1)
+	assert.Equal(t, free.ShortID, global.Issues[0].ShortID)
 }

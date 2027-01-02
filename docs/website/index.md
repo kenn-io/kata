@@ -7,8 +7,8 @@ tracker. At that speed the tracker joins the agent's inner loop.
 
 ```sh
 # the operating loop, at local speed
-kata next --unowned --agent      # OK next issue=abc4 priority=1 title="fix login race"
-kata claim abc4 --ttl 2h --agent # OK claim your-repo#abc4
+kata next --unowned --agent                   # OK next issue=abc4 priority=1 title="fix login race"
+kata claim abc4 --if-unowned --ttl 2h --agent # OK claim your-repo#abc4
 kata comment abc4 --body-stdin <<-'EOF'
 	root cause: double submit in Safari callback
 	EOF
@@ -73,8 +73,9 @@ an orchestrator fans work out as child issues, workers claim and close them,
 and the event stream joins results back. A busy run makes hundreds of tracker
 calls per task. At 4ms each that costs half a second.
 
-- **One issue, one owner.** `kata next --unowned` returns at most one
-  candidate under shared priority rules; `kata claim` fails if another worker
+- **One issue, one owner.** `kata next --claim --ttl 2h` picks and claims an
+  unowned issue in one step, or use `kata next --unowned` followed by
+  `kata claim <ref> --if-unowned --ttl 2h`: the claim fails if another worker
   got there first, and the loser takes different work.
 - **Join on the event stream.** Create children under a tracking issue, launch
   agents, follow `kata events --tail` to return the moment a sub-task closes

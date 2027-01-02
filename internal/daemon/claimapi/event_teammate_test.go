@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestClaimForwardDisplayContribution(t *testing.T) {
@@ -27,7 +28,14 @@ func TestClaimForwardDisplayContribution(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.ClaimIssue(ctx, 42, "abc1", api.ClaimRequestBody{}, "attempt-1")
 	require.NoError(t, err)
+	fwd, err := client.ForwardClient()
+	require.NoError(t, err)
+	_, err = fwd.ClaimNextReadyIssueWithResponse(ctx, &generated.ClaimNextReadyIssueRequestOptions{
+		PathParams: &generated.ClaimNextReadyIssuePath{ProjectID: 42},
+		Body:       &generated.ClaimNextReadyIssueBody{TTLSeconds: 300},
+	})
+	require.NoError(t, err)
 	_, err = client.ClaimStatus(ctx, 42, "abc1")
 	require.NoError(t, err)
-	require.Equal(t, []string{"POST worker-1", "POST worker-1", "GET "}, requests)
+	require.Equal(t, []string{"POST worker-1", "POST worker-1", "POST worker-1", "GET "}, requests)
 }

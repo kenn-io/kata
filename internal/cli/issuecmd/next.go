@@ -131,7 +131,7 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	if key != "" {
 		req.Header = &generated.ClaimNextReadyIssueHeaders{IdempotencyKey: &key}
 	}
-	resp, callErr := apiClient.ClaimNextReadyIssueWithResponse(a.Ctx, req)
+	resp, callErr := apiClient.ClaimNextReadyIssueWithResponse(project.API.Ctx, req)
 	if resp == nil {
 		return cli.ExternalCLITransportError(resp, callErr)
 	}

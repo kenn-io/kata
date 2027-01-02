@@ -16,8 +16,8 @@ const MCPBriefRule = `No issue history or brief? Call kata_brief first.
 `
 
 // MCPClaimRules says how to claim and renew in tool terms.
-const MCPClaimRules = `Claim with kata_claim and ttl_seconds; renew before expiry using ttl_seconds,
-without if_unowned.
+const MCPClaimRules = `Claim with kata_claim (if_unowned, ttl_seconds) or kata_claim_next; renew with
+ttl_seconds, without if_unowned.
 `
 
 // MCPContract is the compact bootstrap for clients that have tools and a file
@@ -25,9 +25,8 @@ without if_unowned.
 const MCPContract = `Track changes through Kata MCP, not questions, explanations or no-change reviews.
 
 Start with kata_skills {"name":"workflow"}; use {"name":"quickstart"} for examples.
-Read the connection's actor and project scope. In multi-project
-scope use project#ref for existing issues. Supply project only where allowed;
-never guess another connection's scope.
+Read connection actor and project scope. In multi-project scope
+use project#ref for issues. Supply project only where allowed; never guess scope.
 
 Use listed tools; if absent, call the kata_load_* section loader and refresh.
 Search with kata_search; reuse open work or call kata_create with a stable

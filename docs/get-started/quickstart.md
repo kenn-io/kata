@@ -363,15 +363,15 @@ kata ready --unowned
 kata ready --label backend --no-label blocked
 ```
 
-Use `kata claim` with a time limit in multi-agent work:
+Use `kata claim` with `--if-unowned` and a time limit in multi-agent work:
 
 ```sh
-kata claim abc4 --ttl 2h
+kata claim abc4 --if-unowned --ttl 2h
 ```
 
-The claim fails if another actor already owns the issue unless `--force` is
-used. Renew it before it expires by claiming again with `--ttl`, without
-`--if-unowned`.
+`--if-unowned` fails if anyone already owns the issue, even under the same
+actor name, so two workers cannot both win the same task. Renew a claim before
+it expires by claiming again with `--ttl`, without `--if-unowned`.
 
 ## Set actor identity
 

@@ -2482,6 +2482,9 @@ func (d *Store) claimOwnerTx(
 	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
 	issue db.Issue, projectName string,
 ) (db.ClaimResult, error) {
+	if issue.Status == "closed" {
+		return db.ClaimResult{Issue: issue}, db.ErrIssueClosed
+	}
 	p.Actor = strings.TrimSpace(p.Actor)
 	now := p.Now
 	nowText := now.Format(sqliteTimeFormat)
@@ -2520,7 +2523,7 @@ func (d *Store) claimOwnerTx(
 		oldExpiry := issue.AssignmentExpiresOn.UTC().Format(sqliteTimeFormat)
 		res, updateErr := tx.ExecContext(ctx, `UPDATE issues
 			SET owner = NULL, assignment_expires_on = NULL, revision = revision + 1, updated_at = ?
-			WHERE id = ? AND owner = ? AND assignment_expires_on = ? AND deleted_at IS NULL`,
+			WHERE id = ? AND status = 'open' AND owner = ? AND assignment_expires_on = ? AND deleted_at IS NULL`,
 			nowText, issue.ID, oldOwner, oldExpiry)
 		if updateErr != nil {
 			return db.ClaimResult{}, fmt.Errorf("expire assignment: %w", updateErr)
@@ -2581,7 +2584,7 @@ func (d *Store) claimOwnerTx(
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE issues
 		SET owner = ?, assignment_expires_on = ?, revision = revision + 1, updated_at = ?
-		WHERE id = ? AND deleted_at IS NULL
+		WHERE id = ? AND status = 'open' AND deleted_at IS NULL
 		  AND owner IS ? AND assignment_expires_on IS ?`,
 		p.Actor, newExpiryText, nowText, issue.ID, observedOwner, observedExpiry)
 	if err != nil {
@@ -2614,6 +2617,30 @@ func (d *Store) claimOwnerTx(
 
 const readyPriorityOrderBy = ` ORDER BY COALESCE(i.priority, 5), i.updated_at DESC, i.id DESC`
 
+func appendExcludeOtherLeasesSQLite(q *strings.Builder, args *[]any, filter db.ReadyIssuesFilter, at time.Time) {
+	if filter.Owner != "" || filter.ExcludeOtherLeases == nil || filter.ExcludeOtherLeases.HolderInstanceUID == "" {
+		return
+	}
+	caller := filter.ExcludeOtherLeases
+	q.WriteString(` AND NOT EXISTS (
+		    SELECT 1 FROM issue_claims c
+		    WHERE c.issue_uid = i.uid
+		      AND c.released_at IS NULL
+		      AND (c.claim_kind != 'timed' OR c.expires_at IS NULL OR c.expires_at > ?)
+		      AND NOT (c.holder_instance_uid = ?`)
+	*args = append(*args, at.UTC().Format(sqliteTimeFormat), caller.HolderInstanceUID)
+	if caller.Holder != "" {
+		q.WriteString(` AND c.holder = ?`)
+		*args = append(*args, caller.Holder)
+	}
+	if caller.AuthenticatedHost {
+		q.WriteString(` AND c.client_kind = ?`)
+		*args = append(*args, caller.ClientKind)
+	}
+	q.WriteString(`)
+		  )`)
+}
+
 func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.ReadyIssuesFilter, at time.Time) (string, []any) {
 	args := []any{projectID}
 	var q strings.Builder
@@ -2641,6 +2668,7 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 		q.WriteString(` AND i.owner = ? AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ?)`)
 		args = append(args, filter.Owner, at.UTC().Format(sqliteTimeFormat))
 	}
+	appendExcludeOtherLeasesSQLite(&q, &args, filter, at)
 
 	// Apply label filters (must have ALL these labels)
 	for _, label := range filter.Labels {
@@ -2743,6 +2771,7 @@ func buildReadyIssuesGlobalQuery(ctx context.Context, filter db.ReadyIssuesFilte
 		q.WriteString(` AND i.owner = ? AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ?)`)
 		args = append(args, filter.Owner, at.UTC().Format(sqliteTimeFormat))
 	}
+	appendExcludeOtherLeasesSQLite(&q, &args, filter, at)
 
 	// Apply label filters (must have ALL these labels)
 	for _, label := range filter.Labels {
