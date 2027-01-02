@@ -32,8 +32,19 @@ func setupImportTest(t *testing.T) (home, input, target string) {
 	return home, input, target
 }
 
+func TestImportRequiresTarget(t *testing.T) {
+	home := clitest.SetupKataEnv(t)
+	input := filepath.Join(home, "missing.jsonl")
+	for _, args := range [][]string{nil, {"--target", "sqlite://"}} {
+		_, err := realdaemon.RunCmdOutput(t, nil, append([]string{"import", "--input", input}, args...)...)
+		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+		assert.Equal(t, "import requires --target", ce.Message)
+	}
+}
+
 func TestImportCreatesTargetDB(t *testing.T) {
-	_, input, target := setupImportTest(t)
+	home, input, _ := setupImportTest(t)
+	target := filepath.Join(home, "restore", "local", "target.db")
 
 	out, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	require.NoError(t, err)
@@ -44,6 +55,33 @@ func TestImportCreatesTargetDB(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "kata", got.Name)
 	assert.Contains(t, out, target)
+}
+
+func TestImportDoesNotCreateDirectoryAtTarget(t *testing.T) {
+	home, input, _ := setupImportTest(t)
+	t.Chdir(home)
+
+	for _, target := range []string{"restores/", "nested/restores/"} {
+		_, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
+		require.ErrorContains(t, err, "create import target:")
+	}
+	assert.NoDirExists(t, "restores")
+	assert.NoDirExists(t, "nested")
+}
+
+func TestImportSQLiteDSNRestoresAtLiteralPath(t *testing.T) {
+	home, input, literal := setupImportTest(t)
+	t.Chdir(home)
+	for _, target := range []string{literal, "sqlite://restored.db"} {
+		t.Run(target, func(t *testing.T) {
+			if os.PathSeparator == '\\' && strings.HasPrefix(target, "sqlite://") {
+				t.Skip("Windows disallows colons in directory names")
+			}
+			_, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", "sqlite://"+target)
+			require.NoError(t, err)
+			require.FileExists(t, target)
+		})
+	}
 }
 
 func TestImportFormatAgentSelectsOutputMode(t *testing.T) {
@@ -374,16 +412,25 @@ func TestImportMergeRefusesMultiProjectSnapshotWithoutMutation(t *testing.T) {
 }
 
 func TestImportMergeCreatesCrossProjectLink(t *testing.T) {
-	merged, importedID, peerID := mergeCrossProjectLinkFixture(t)
-	link, err := merged.LinkByEndpoints(t.Context(), importedID, peerID, "blocks")
-	require.NoError(t, err)
-	assert.Equal(t, "fixture-author", link.Author)
+	for _, tt := range []struct {
+		name, prefix string
+	}{
+		{name: "bare path"},
+		{name: "SQLite address", prefix: "sqlite://"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			merged, importedID, peerID := mergeCrossProjectLinkFixture(t, tt.prefix)
+			link, err := merged.LinkByEndpoints(t.Context(), importedID, peerID, "blocks")
+			require.NoError(t, err)
+			assert.Equal(t, "fixture-author", link.Author)
+		})
+	}
 }
 
 // mergeCrossProjectLinkFixture merges one project into a target that already
 // holds the project its issue is linked to, and returns the merged store with
 // the local IDs of the imported issue and its peer.
-func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
+func mergeCrossProjectLinkFixture(t *testing.T, prefix string) (db.Storage, int64, int64) {
 	t.Helper()
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
@@ -422,7 +469,7 @@ func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
 	input := filepath.Join(home, "spoke-links.jsonl")
 	require.NoError(t, os.WriteFile(input, importedSnapshot.Bytes(), 0o600))
 
-	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--merge", "--input", input, "--target", target)
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--merge", "--input", input, "--target", prefix+target)
 	require.NoError(t, err)
 
 	merged := realdaemon.OpenKataTestDB(t, target)
