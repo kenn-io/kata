@@ -171,10 +171,13 @@ left. Leave the dependent projects before you remove the former identity.
 Unrelated bindings and history covered by a standalone adoption baseline do not
 block ordinary cleanup.
 
-The first retained federation baseline after a standalone move covers that
-move, including after leaving and reenrolling in federation. Spokes can receive
-later moves without joining the former local project, and later edits and
-comments still synchronize normally.
+The first retained federation baseline after a standalone move between local
+projects that were never shared covers that move. Moving tasks or merging
+another project into a shared project after leaving federation is refused:
+reconnect first, or create a new task there and copy the text. Moving a task
+out of a left shared project stays local and is final. Before joining,
+rejoining, or enabling sharing, Kata refuses any earlier move whose local
+origin cannot be proven and names the blocking tasks.
 
 When pushing a move batch, the spoke sends the source project's existing
 enrollment credential alongside the destination credential, and only to their

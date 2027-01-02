@@ -2057,6 +2057,31 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	assert.Equal(t, created.ID, bound.ProjectID)
 }
 
+func TestMergeProject_IntoLeftFederatedProject_409(t *testing.T) {
+	ts, h := daemontest.StartDefaultTestServer(t)
+	ctx := t.Context()
+	source, err := h.Db.CreateProject(ctx, "merge-src-local")
+	require.NoError(t, err)
+	target, err := h.Db.CreateProject(ctx, "merge-tgt-left")
+	require.NoError(t, err)
+	_, err = h.Db.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: target.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 1, HubProjectUID: target.UID, Actor: "tester", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	_, err = h.Db.LeaveFederationReplica(ctx, target.ID)
+	require.NoError(t, err)
+
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+		"source_project_id": source.ID,
+		"actor":             "tester",
+	})
+	require.Equal(t, http.StatusConflict, resp.StatusCode, string(bs))
+	assert.Contains(t, string(bs), `"code":"project_merge_federation_binding"`)
+	assert.Contains(t, string(bs), db.ErrProjectMergeLeftFederationTarget.Error())
+	assert.Contains(t, string(bs), "reconnect the target project first")
+}
+
 // resolveProjectID posts /api/v1/projects/resolve for the given workspace dir
 // and returns the resolved project rowid. Saves callers from declaring an
 // anonymous struct just to extract the ID.

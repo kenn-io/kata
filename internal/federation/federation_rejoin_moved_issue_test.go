@@ -126,10 +126,9 @@ func TestHubAcceptsSpokeMoveAfterEarlierLocalMove(t *testing.T) {
 	require.Equal(t, hubDst.ID, onHub.ProjectID)
 }
 
-// Returning an issue locally from a private project and rejoining must sync
-// cleanly without requesting nonexistent source credentials or stalling future
-// pushes.
-func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
+// Moving a private task back into a left shared project is refused; the task
+// stays private and the shared project still reconnects and syncs cleanly.
+func TestRejoinRefusesMovingPrivateIssueBack(t *testing.T) {
 	ctx := t.Context()
 	hub, projects := newMoveDeliveryHub(t, "shared-return")
 	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
@@ -143,7 +142,7 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
 
-	offline, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "away then back", Author: "new-actor"})
+	offline, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "away then stays private", Author: "new-actor"})
 	require.NoError(t, err)
 	knownLocal, err := spoke.env.DB.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -173,7 +172,6 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// The hub's new baseline carries a copy that is newer than the private edits.
 	_, _, _, err = hub.DB.EditIssue(ctx, db.EditIssueParams{IssueID: known.ID, Title: new("renamed on the hub"), Actor: "worker"})
 	require.NoError(t, err)
 	_, _, err = hub.DB.RefreshProjectFederationBaseline(ctx, projects[0].ID, "worker")
@@ -189,10 +187,10 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 
 	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
-	returned, err := spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+	_, err = spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
 		IssueID: movedAway.Issue.ID, FromProjectID: private.ID, ToProjectID: project.ID, IfMatchRev: movedAway.Issue.Revision, Actor: "new-actor",
 	})
-	require.NoError(t, err)
+	require.ErrorIs(t, err, db.ErrFederatedMoveIntoLeftProject)
 	knownCurrent, err := spoke.env.DB.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, privateBody, knownCurrent.Body)
@@ -200,41 +198,26 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	_, err = spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
 		IssueID: knownCurrent.ID, FromProjectID: private.ID, ToProjectID: project.ID, IfMatchRev: knownCurrent.Revision, Actor: "new-actor",
 	})
-	require.NoError(t, err)
-	body := "edited after returning"
-	_, _, _, err = spoke.env.DB.EditIssue(ctx, db.EditIssueParams{IssueID: returned.Issue.ID, Body: &body, Actor: "new-actor"})
-	require.NoError(t, err)
+	require.ErrorIs(t, err, db.ErrFederatedMoveIntoLeftProject)
 
 	rejoin()
 	require.NoError(t, spoke.sync(t, 0))
-	onHub, err := hub.DB.IssueByUID(ctx, offline.UID, db.IncludeDeletedNo)
+	onHub, err := hub.DB.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
-	require.Equal(t, projects[0].ID, onHub.ProjectID)
-	require.Equal(t, body, onHub.Body)
+	require.Equal(t, "hub text", onHub.Body)
 	comments, err := hub.DB.CommentsByIssue(ctx, onHub.ID)
 	require.NoError(t, err)
-	require.Len(t, comments, 1)
-	require.Equal(t, "early note", comments[0].Body)
+	require.Empty(t, comments)
 
-	for name, side := range map[string]db.Storage{"hub": hub.DB, "spoke": spoke.env.DB} {
-		merged, err := side.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
-		require.NoError(t, err)
-		require.Equal(t, privateBody, merged.Body, name+": what the user wrote while the task was private is published")
-		require.Equal(t, "renamed on the hub", merged.Title, name+": a field the user left alone keeps the hub's value")
-		comments, err := side.CommentsByIssue(ctx, merged.ID)
-		require.NoError(t, err)
-		require.Len(t, comments, 1)
-	}
-
-	followup, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after return", Author: "new-actor"})
+	followup, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after refused return", Author: "new-actor"})
 	require.NoError(t, err)
 	require.NoError(t, spoke.sync(t, 0))
 	_, err = hub.DB.IssueByUID(ctx, followup.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 }
 
-// A task that its hub purged while it was private cannot return. The hub would
-// refuse edits to a task it no longer knows and stop the project's uploads.
+// Moving a task back into a left shared project is also refused when the hub
+// purged its copy, and the shared project keeps syncing afterward.
 func TestRejoinRefusesReturnOfPurgedIssue(t *testing.T) {
 	ctx := t.Context()
 	hub, projects := newMoveDeliveryHub(t, "shared-purge")
@@ -283,7 +266,7 @@ func TestRejoinRefusesReturnOfPurgedIssue(t *testing.T) {
 	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
 	_, err = spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: kept.ID, FromProjectID: private.ID, ToProjectID: project.ID, IfMatchRev: kept.Revision, Actor: "new-actor"})
-	require.ErrorIs(t, err, db.ErrPrivateIssueGoneFromHub)
+	require.ErrorIs(t, err, db.ErrFederatedMoveIntoLeftProject)
 	unchanged, err := spoke.env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, kept, unchanged)

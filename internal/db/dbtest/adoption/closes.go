@@ -121,10 +121,11 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 	require.NoError(t, err)
 	want := map[string]*db.Event{}
 	var reopened db.Issue
-	var adoptLast db.Project
+	var formers []db.Project
 	for _, title := range []string{"Reopened", "Completed"} {
 		former, err := source.CreateProject(ctx, "former-"+title)
 		require.NoError(t, err)
+		formers = append(formers, former)
 		issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: former.ID, Title: title, Author: "operator"})
 		require.NoError(t, err)
 		closeIssue := func() {
@@ -139,16 +140,11 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 			closeIssue()
 		} else {
 			reopened = issue
-			adoptLast = former
 		}
 		current, err := source.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)
 		_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: current.Revision, Actor: "operator"})
 		require.NoError(t, err)
-		if title == "Completed" {
-			_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: former.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", Actor: "operator"})
-			require.NoError(t, err)
-		}
 	}
 	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 43, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ02", Actor: "operator"})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
@@ -181,8 +177,10 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 	}
 	_, err = source.InsertRemoteEvents(ctx, project.ID, check(hub, target.ID))
 	require.NoError(t, err)
-	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: adoptLast.ID, HubURL: "https://daemon.example", HubProjectID: 44, HubProjectUID: adoptLast.UID, Actor: "operator"})
-	require.NoError(t, err)
+	for i, former := range formers {
+		_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: former.ID, HubURL: "https://daemon.example", HubProjectID: int64(44 + i), HubProjectUID: former.UID, Actor: "operator"})
+		require.NoError(t, err)
+	}
 	check(source, project.ID)
 
 	// A second home has an older issue and one more close. Its final chunk
@@ -317,10 +315,30 @@ func MovedClose(t *testing.T, source db.Storage, h Helpers) error {
 	require.Len(t, restatements, 1)
 	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(restatements[0]))
 	require.NoError(t, err)
-	// The restated issue is private to the project it left while that is connected.
+	// Once former is adopted, its pre-adoption identity is gone, so adopting
+	// project is refused even after restatedFrom leaves; a task moved from a
+	// still-local project keeps its post-move close message across adoption.
 	_, err = source.LeaveFederationReplica(ctx, restatedFrom.ID)
 	require.NoError(t, err)
-	h.Push(t, source, project)
+	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 45, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ03", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"})
+	var unclear *db.PrivateIssuesError
+	require.ErrorAs(t, err, &unclear)
+	require.NotNil(t, unclear)
+	require.True(t, unclear.UnclearMove)
+	localFrom, err := source.CreateProject(ctx, "former-local")
+	require.NoError(t, err)
+	localTo, err := source.CreateProject(ctx, "current-local")
+	require.NoError(t, err)
+	afterMove, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localFrom.ID, Title: "Moved local", Author: "operator"})
+	require.NoError(t, err)
+	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: afterMove.ID, FromProjectID: localFrom.ID, ToProjectID: localTo.ID, IfMatchRev: afterMove.Revision, Actor: "operator"})
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, afterMove.ID, "done", "operator", "Fixed after move", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+	h.Push(t, source, localTo)
+	messages, err = source.EffectiveCloseMessages(ctx, localTo.ID, []string{afterMove.UID})
+	require.NoError(t, err)
+	require.Equal(t, "Fixed after move", messages[afterMove.UID])
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
 	require.NoError(t, err)
 	require.Equal(t, "Fixed after move", messages[issue.UID])

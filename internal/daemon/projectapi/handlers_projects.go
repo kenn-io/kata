@@ -345,6 +345,11 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(409, "federation_project_identity_required", err.Error(),
 				"leave the joined projects that still expose this move history before purging or merging the former project", nil)
 		}
+		if errors.Is(err, db.ErrProjectMergeLeftFederationTarget) {
+			return nil, api.NewError(409, "project_merge_federation_binding",
+				db.ErrProjectMergeLeftFederationTarget.Error(),
+				"reconnect the target project first, or create new tasks there and copy the text", nil)
+		}
 		if errors.Is(err, db.ErrProjectMergeFederationBinding) {
 			return nil, api.NewError(409, "project_merge_federation_binding",
 				"cannot merge federated projects", "", nil)

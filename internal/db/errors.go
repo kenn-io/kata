@@ -140,6 +140,10 @@ var (
 	// project merge has a federation binding.
 	ErrProjectMergeFederationBinding = errors.New("project merge federation binding")
 
+	// ErrProjectMergeLeftFederationTarget is returned when merging a project
+	// into an unbound project that has left federation.
+	ErrProjectMergeLeftFederationTarget = errors.New("cannot merge a project into a shared project after leaving federation")
+
 	// ErrFederationProjectIdentityRequired prevents deleting a former identity
 	// that another joined project still needs for portable event envelopes.
 	ErrFederationProjectIdentityRequired = errors.New("project identity is required by federation history")
@@ -289,6 +293,9 @@ var (
 	// ErrFederatedMoveUnsupported is returned when a move involves any federated
 	// project. Cross-project federated move semantics need a separate design.
 	ErrFederatedMoveUnsupported = errors.New("federated project move unsupported")
+	// ErrFederatedMoveIntoLeftProject is returned when moving a task into an
+	// unbound project that has left federation.
+	ErrFederatedMoveIntoLeftProject = errors.New("cannot move tasks into a shared project after leaving federation")
 	// ErrFederatedMoveUnsharedHistory identifies local-only history blocking a move.
 	ErrFederatedMoveUnsharedHistory = errors.New("project has retained local events after rejoin")
 

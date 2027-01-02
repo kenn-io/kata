@@ -125,14 +125,7 @@ func checkFederatedReceiverDepartingReferenceCase(t *testing.T, hub db.Storage, 
 		require.NoError(t, err)
 		require.Equal(t, departing.ShortID, incoming.ShortID, "merge must discover an already stored receiver-reference collision")
 		_, err = receiver.MergeProjects(ctx, db.MergeProjectsParams{SourceProjectID: incomingProject.ID, TargetProjectID: locals[source.UID].ID, Actor: "worker"})
-		require.NoError(t, err)
-		merged, err := receiver.IssueByUID(ctx, incoming.UID, db.IncludeDeletedNo)
-		require.NoError(t, err)
-		require.Equal(t, locals[source.UID].ID, merged.ProjectID)
-		assert.NotEqual(t, departing.ShortID, merged.ShortID, "merge must extend an incoming issue past a retained receiver reference")
-		resolved, err := receiver.IssueByShortID(ctx, locals[source.UID].ID, departing.ShortID, db.IncludeDeletedNo)
-		require.NoError(t, err)
-		assert.Equal(t, issue.UID, resolved.UID, "merge must preserve the receiver's historical reference to its original stable issue")
+		require.ErrorIs(t, err, db.ErrProjectMergeLeftFederationTarget, "merging into a left shared project is refused")
 		return
 	}
 	if mode == "pull" {
