@@ -130,17 +130,17 @@
       "groupSlug": "golangci-lint"
     },
     {
+      "matchDepNames": ["go:go.kenn.io/fastgcl"],
+      "groupName": "golangci-lint",
+      "groupSlug": "golangci-lint"
+    },
+    {
       "description": [
         "An update of the OpenAPI client generator needs regenerated files, so it must not hold up other tools."
       ],
       "matchDepNames": ["go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen"],
       "groupName": "OpenAPI client generator",
       "groupSlug": "openapi-client-generator"
-    },
-    {
-      "matchDepNames": ["go:go.kenn.io/fastgcl"],
-      "groupName": "golangci-lint",
-      "groupSlug": "golangci-lint"
     }
   ],
   "customManagers": [
