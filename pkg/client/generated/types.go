@@ -6815,11 +6815,12 @@ func (m MoveIssueRequestBody) Validate() error {
 }
 
 type MoveIssueResponseBody struct {
-	Changed    bool    `json:"changed"`
-	EventID    int64   `json:"event_id"`
-	Issue      Issue   `json:"issue"`
-	Issues     []Issue `json:"issues,omitempty"`
-	NewShortID *string `json:"new_short_id,omitempty"`
+	Changed    bool     `json:"changed"`
+	EventID    int64    `json:"event_id"`
+	Issue      Issue    `json:"issue"`
+	Issues     []Issue  `json:"issues,omitempty"`
+	NewShortID *string  `json:"new_short_id,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
 }
 
 func (m MoveIssueResponseBody) Validate() error {

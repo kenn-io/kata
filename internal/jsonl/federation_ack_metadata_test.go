@@ -22,7 +22,7 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 	var keys []string
 	// Only the selected project's own marks travel with it. They keep a skipped
 	// or already accepted change from being sent again after a restore.
-	var selectedMark string
+	var selectedMark, selectedOfflineMark string
 	for _, project := range []db.Project{selected, other} {
 		issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "issue", Author: "worker"})
 		require.NoError(t, err)
@@ -34,6 +34,13 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		keys = append(keys, key)
 		if project.ID == selected.ID {
 			selectedMark = key
+		}
+		offlineKey := db.OfflineMoveMetaKey(project.UID, issue.UID)
+		_, err = store.ExecContext(ctx, query, offlineKey, other.UID)
+		require.NoError(t, err)
+		keys = append(keys, offlineKey)
+		if project.ID == selected.ID {
+			selectedOfflineMark = offlineKey
 		}
 		fence := db.FederationLeaveFencePrefix + project.UID
 		_, err = store.ExecContext(ctx, query, fence, "{}")
@@ -69,7 +76,7 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 			}
 			require.NoError(t, err)
 			for _, key := range keys {
-				if key == selectedMark {
+				if key == selectedMark || key == selectedOfflineMark {
 					require.Contains(t, scoped.String(), key)
 				} else {
 					require.NotContains(t, scoped.String(), key)

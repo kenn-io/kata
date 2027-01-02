@@ -110,10 +110,7 @@ func (b relayResetBackend) RelayBinding(ctx context.Context, projectID int64) (d
 }
 
 func (b relayResetBackend) RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string) (bool, error) {
-	var owed bool
-	err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_outbox o
-WHERE o.project_uid=? AND o.binding_uid=? AND o.acknowledged=0)`, projectUID, bindingUID).Scan(&owed)
-	return owed, err
+	return db.RelayUpstreamDeliveriesOwedWithoutOfflineMoves(ctx, b.tx, projectUID, bindingUID, b.d.instanceUID)
 }
 
 func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]feddb.RelayEventRef, error) {

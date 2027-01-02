@@ -76,6 +76,7 @@ type moveResponseWire struct {
 	EventID    int64           `json:"event_id"`
 	NewShortID string          `json:"new_short_id"`
 	Changed    bool            `json:"changed"`
+	Warnings   []string        `json:"warnings,omitempty"`
 }
 
 func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bool) error {
@@ -171,7 +172,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 		if err != nil {
 			return err
 		}
-		return printMovePreview(cmd, sourceProject, moved.Issue.ShortID, target.Name, moved.Issues, refs)
+		return printMovePreview(cmd, sourceProject, moved.Issue.ShortID, target.Name, moved.Issues, refs, moved.Warnings)
 	}
 	if err := cli.PostFollowupComment(ctx, client, baseURL, moved.Issue.ProjectID, moved.Issue.ShortID, actor, comment, handle, bs); err != nil {
 		return err
@@ -296,31 +297,40 @@ func printMove(cmd *cobra.Command, bs []byte, sourceProject, oldShortID, targetP
 				return err
 			}
 		}
+		for _, warning := range b.Warnings {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("warning", warning).Text()); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
-	if cli.Flags.Quiet {
-		return nil
+	if !cli.Flags.Quiet {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s to %s\n",
+			"moved", textsafe.Line(oldRef), textsafe.Line(newRef)); err != nil {
+			return err
+		}
+		for _, issue := range descendants {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s %s\n", textsafe.Line(moveQualifiedID(targetProject, issue.ShortID)),
+				textsafe.Line(issue.UID), textsafe.ProseLine(issue.Title)); err != nil {
+				return err
+			}
+		}
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s to %s\n",
-		"moved", textsafe.Line(oldRef), textsafe.Line(newRef)); err != nil {
-		return err
-	}
-	for _, issue := range descendants {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s %s\n", textsafe.Line(moveQualifiedID(targetProject, issue.ShortID)),
-			textsafe.Line(issue.UID), textsafe.ProseLine(issue.Title)); err != nil {
+	for _, warning := range b.Warnings {
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", textsafe.ProseLine(warning)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProject string, issues []moveIssueWire, refs []string) error {
-	if cli.Flags.Quiet {
-		return nil
-	}
+func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProject string, issues []moveIssueWire, refs, warnings []string) error {
 	oldRef := moveQualifiedID(sourceProject, oldShortID)
 	mode := cli.CurrentOutputMode()
 	if mode == cli.OutputJSON {
+		if cli.Flags.Quiet {
+			return nil
+		}
 		var buf bytes.Buffer
 		payload := map[string]any{
 			"dry_run":         true,
@@ -330,6 +340,9 @@ func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProje
 			"target_ref_note": "target short_id is assigned by the daemon during move",
 			"issues":          issues,
 		}
+		if len(warnings) > 0 {
+			payload["warnings"] = warnings
+		}
 		if err := cli.EmitJSON(&buf, payload); err != nil {
 			return err
 		}
@@ -337,6 +350,9 @@ func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProje
 		return err
 	}
 	if mode == cli.OutputAgent {
+		if cli.Flags.Quiet {
+			return nil
+		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK move %s changed=false dry_run=true\n", cli.AgentValue(oldRef)); err != nil {
 			return err
 		}
@@ -345,16 +361,28 @@ func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProje
 				return err
 			}
 		}
+		for _, warning := range warnings {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("warning", warning).Text()); err != nil {
+				return err
+			}
+		}
 		return cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("from", oldRef), cli.AgentRowField("to_project", targetProject))
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"dry-run: would move %s to project %s; target short_id will be assigned by the daemon\n",
-		textsafe.Line(oldRef), textsafe.Line(targetProject))
-	if err != nil {
-		return err
+	if !cli.Flags.Quiet {
+		_, err := fmt.Fprintf(cmd.OutOrStdout(),
+			"dry-run: would move %s to project %s; target short_id will be assigned by the daemon\n",
+			textsafe.Line(oldRef), textsafe.Line(targetProject))
+		if err != nil {
+			return err
+		}
+		for index, issue := range issues {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s\n", textsafe.Line(refs[index]), textsafe.ProseLine(issue.Title)); err != nil {
+				return err
+			}
+		}
 	}
-	for index, issue := range issues {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s\n", textsafe.Line(refs[index]), textsafe.ProseLine(issue.Title)); err != nil {
+	for _, warning := range warnings {
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", textsafe.ProseLine(warning)); err != nil {
 			return err
 		}
 	}

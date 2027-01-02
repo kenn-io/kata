@@ -1196,13 +1196,23 @@
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     const revision = selected ? selectedRevision(selected.uid) : undefined
     if (!target || !revision) return false
-    return runMutation({ draft: toProjectUID, revision }, (context) =>
-      moveIssueRequest(
+    const startedOn = mutationLocation
+    let warnings: string[] | undefined
+    const accepted = await runMutation({ draft: toProjectUID, revision }, async (context) => {
+      const result = await moveIssueRequest(
         { projectId: target.project_id, ref: target.ref },
         context.body({ to_project_uid: toProjectUID }, requestActor),
         { headers: context.headers },
-      ),
-    )
+      )
+      if (result.status === 200 && result.data.warnings?.length) {
+        warnings = result.data.warnings
+      }
+      return result
+    })
+    if (accepted && warnings?.length) {
+      mutationWarnings.set(startedOn, warnings.join(' '))
+    }
+    return accepted
   }
 
   async function assignOwner(uid: string, owner: string): Promise<boolean> {
@@ -1518,6 +1528,7 @@
     mutationPending = true
     const startedOn = mutationLocation
     try {
+      mutationWarnings.delete(startedOn)
       const result = await controller.execute(options, mutate)
       mutationState = { ...controller.state }
       const message = mutationMessage(mutationState)
@@ -1545,6 +1556,7 @@
   }
 
   const mutationMessages = new SvelteMap<string, MutationState>()
+  const mutationWarnings = new SvelteMap<string, string>()
   function locationFor(shown: KataRoute): string {
     if (shown.kind === 'route-error') return shown.path
     const account = authority?.snapshot?.capabilities.account
@@ -1560,7 +1572,10 @@
   $effect(() => {
     const location = shownLocation
     return () => {
-      if (location) mutationMessages.delete(location)
+      if (location) {
+        mutationMessages.delete(location)
+        mutationWarnings.delete(location)
+      }
     }
   })
 
@@ -2214,8 +2229,18 @@
           canMutate={authority.canMutate}
           {mutationPending}
           listBehind={authority.listBehind}
-          mutationMessage={shownLocation && mutationMessage(mutationMessages.get(shownLocation))}
-          onDismissMutationMessage={() => mutationMessages.delete(mutationLocation)}
+          mutationMessage={shownLocation &&
+            (mutationMessage(mutationMessages.get(shownLocation)) ??
+              mutationWarnings.get(shownLocation))}
+          mutationTone={shownLocation &&
+          !mutationMessage(mutationMessages.get(shownLocation)) &&
+          mutationWarnings.has(shownLocation)
+            ? 'warning'
+            : 'error'}
+          onDismissMutationMessage={() => {
+            mutationMessages.delete(mutationLocation)
+            mutationWarnings.delete(mutationLocation)
+          }}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
           {preferences}

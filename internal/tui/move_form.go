@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/tui/termtext"
@@ -392,6 +393,14 @@ func (m Model) handleMovePreview(msg movePreviewMsg) Model {
 		preview.descendants = append(preview.descendants, sanitizeForLine(ref)+" "+sanitizeProseLine(issue.Title))
 	}
 	s.preview = preview
+	if len(msg.resp.Warnings) > 0 {
+		warningText := strings.Join(msg.resp.Warnings, "\n")
+		if s.note != "" {
+			s.note += "\n" + warningText
+		} else {
+			s.note = warningText
+		}
+	}
 	m.move = s
 	return m
 }
@@ -471,7 +480,32 @@ func (m Model) finishMove(mut mutationDoneMsg) (Model, tea.Cmd) {
 		cached = slices.Collect(maps.Keys(m.projectLabels.byProject))
 	}
 	m, labels := m.refreshCachedLabels(cached...)
-	m, notice := m.undoNotice(sanitizeForLine(fmt.Sprintf("moved #%s to %s", s.target.issueShortID, newRef)), toastSuccess)
+	text := fmt.Sprintf("moved #%s to %s", s.target.issueShortID, newRef)
+	level := toastSuccess
+	if mut.resp != nil && len(mut.resp.Warnings) > 0 {
+		joined := strings.Join(mut.resp.Warnings, " ")
+		if strings.Contains(joined, "reconnecting until moved") || strings.Contains(joined, "cannot reconnect until you move") {
+			// The single-line info strip truncates at terminal width (~76 chars
+			// at 80 columns); the preview modal already showed the full text.
+			// Drop the long project name when it would push the recovery advice
+			// past the available bar width (reserving room for a position label).
+			shortID := s.target.issueShortID
+			if mut.resp.NewShortID != "" {
+				shortID = mut.resp.NewShortID
+			}
+			full := fmt.Sprintf("moved to %s — stays local; move back to reconnect, new after", newRef)
+			budget := titleBarInnerWidth(max(m.width, 80)) - 10
+			if runewidth.StringWidth(full) <= budget {
+				text = full
+			} else {
+				text = fmt.Sprintf("moved #%s — stays local; move back to reconnect, new after", shortID)
+			}
+		} else {
+			text = fmt.Sprintf("moved to %s; warning: %s", newRef, joined)
+		}
+		level = toastInfo
+	}
+	m, notice := m.undoNotice(sanitizeForLine(text), level)
 	return m, combineCmds(cmd, combineCmds(labels, notice))
 }
 

@@ -447,3 +447,31 @@ func TestMoveBatchAllowsLongRunningRequest(t *testing.T) {
 		assert.Equal(t, moveBatchSummary{Moved: 2}, reply.Summary)
 	})
 }
+
+func TestMoveBatchSurfacesWarningsAcrossModes(t *testing.T) {
+	const warning = "this task stays on this computer; target-project cannot reconnect until you move it back. To share it, create a new task after reconnecting."
+	issue := fakeStoredIssue("abc4", "issue")
+	warnReply := movedReply(issue, "gabc4")
+	warnReply.Body.Warnings = []string{warning}
+	overrides := map[string]http.HandlerFunc{
+		"POST " + movePath(issue.UID): jsonReply(http.StatusOK, warnReply.Body),
+	}
+
+	reply, _, err := runMoveBatchJSON(t, newBatchFakeDaemon(t, overrides, issue), fakeTargetName, "--refs-from", writeRefs(t, issue.UID))
+	require.NoError(t, err)
+	require.Len(t, reply.Results, 1)
+	assert.Equal(t, []string{warning}, reply.Results[0].Warnings)
+
+	for _, flag := range []string{"", "--agent", "--quiet"} {
+		t.Run("flag="+flag, func(t *testing.T) {
+			args := []string{"move", fakeTargetName, "--refs-from", writeRefs(t, issue.UID)}
+			if flag != "" {
+				args = append(args, flag)
+			}
+			out, stderr, err := clitest.ExecuteRootCapture(t, newBatchFakeDaemon(t, overrides, issue).Context(), args...)
+			require.NoError(t, err)
+			assert.Empty(t, stderr)
+			assert.Contains(t, out, `warning="`+warning+`"`)
+		})
+	}
+}

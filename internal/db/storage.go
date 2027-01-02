@@ -508,6 +508,9 @@ type Storage interface {
 	// LocallyMovedIssues lists issues that moved from the project to another
 	// local project outside federation. Syncing the project leaves them there.
 	LocallyMovedIssues(ctx context.Context, projectID int64) ([]LocallyMovedIssue, error)
+	// CheckOfflineMoves verifies that projectID does not hold tasks moved in
+	// while disconnected, and recovers proven pre-marker local returns.
+	CheckOfflineMoves(ctx context.Context, projectID int64) error
 	LeaveFederationReplica(ctx context.Context, projectID int64) (LeaveFederationResult, error)
 	AdoptProjectIntoFederation(ctx context.Context, p AdoptProjectIntoFederationParams) (AdoptProjectIntoFederationResult, error)
 	AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error

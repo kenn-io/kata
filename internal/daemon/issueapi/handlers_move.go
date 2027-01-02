@@ -102,6 +102,7 @@ func moveIssueHandler(cfg httpd.Config) func(context.Context, *api.MoveIssueRequ
 		out.Body.Issues = res.Issues
 		out.Body.EventID = res.EventID
 		out.Body.Changed = !in.Body.DryRun
+		out.Body.Warnings = res.Warnings
 		if !in.Body.DryRun {
 			out.Body.NewShortID = &res.NewShortID
 		}

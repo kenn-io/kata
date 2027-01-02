@@ -327,8 +327,9 @@ type MutationResp struct {
 	Reused  bool           `json:"reused,omitempty"`
 	// Issues lists every issue a move (or its dry run) covers, the moved
 	// issue first. NewShortID is the moved issue's id in its new project.
-	Issues     []Issue `json:"issues,omitempty"`
-	NewShortID string  `json:"new_short_id,omitempty"`
+	Issues     []Issue  `json:"issues,omitempty"`
+	NewShortID string   `json:"new_short_id,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
 	// Revision is the issue revision the daemon reported in its ETag.
 	Revision int64 `json:"-"`
 	// Undo is for the caller that wraps the client. The client never sets it.

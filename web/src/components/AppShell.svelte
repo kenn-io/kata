@@ -119,6 +119,7 @@
     /** The list, and so the board's revisions, predates the last edit. */
     listBehind?: boolean | undefined
     mutationMessage?: string | undefined
+    mutationTone?: 'error' | 'warning' | undefined
     onDismissMutationMessage?: (() => void) | undefined
     draftResetGeneration: number
     draftFenceGeneration?: number | undefined
@@ -243,6 +244,7 @@
     mutationPending,
     listBehind = false,
     mutationMessage = undefined,
+    mutationTone = 'error',
     onDismissMutationMessage = undefined,
     draftResetGeneration,
     draftFenceGeneration = 0,
@@ -1199,7 +1201,7 @@
             open
             inline
             bind:draft={firstDraft}
-            {mutationMessage}
+            mutationMessage={mutationTone === 'error' ? mutationMessage : undefined}
             disabled={mutationPending || writeBlockedReason !== undefined}
             {draftFenceGeneration}
             onClose={() => {}}
@@ -1387,7 +1389,7 @@
   <Notice
     class="mutation-message"
     variant="inline"
-    tone="error"
+    tone={mutationTone}
     {message}
     actionLabel="Dismiss"
     onaction={() => onDismissMutationMessage?.()}
@@ -1889,7 +1891,7 @@
               onCreateBoardIssue(selectedProject.id, title, forceNew)
           : undefined}
         newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
-        {mutationMessage}
+        mutationMessage={mutationTone === 'error' ? mutationMessage : undefined}
         {today}
         {openDependents}
         evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
@@ -1960,7 +1962,7 @@
         {onMoveIssue}
         {onPatchMetadata}
         {onAddComment}
-        mutationError={captureOpen ? undefined : mutationMessage}
+        mutationError={captureOpen || mutationTone !== 'error' ? undefined : mutationMessage}
         onMarkHandled={canMutate ? onMarkHandled : undefined}
         {selectedCommentUID}
         {returnComment}

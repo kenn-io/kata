@@ -711,6 +711,7 @@ type MoveIssueProjectOut struct {
 	EventID     int64
 	NewShortID  string
 	NewRevision int64
+	Warnings    []string
 }
 
 // IfMatch wraps a revision for the optional IfMatchRev fields on the

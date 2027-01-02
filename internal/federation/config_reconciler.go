@@ -1111,6 +1111,18 @@ func preflightMapping(
 		}
 	}
 
+	if !hasBinding && localProject.ID != 0 {
+		if _, err := store.LocallyMovedIssues(ctx, localProject.ID); err != nil {
+			if pe, ok := errors.AsType[*db.PrivateIssuesError](err); ok {
+				if pe.OfflineMove || pe.HomeConnected || pe.HeldElsewhere || (hubProjectExists && localProject.UID == resolvedHubProject.UID) {
+					return preflight, reconcileError(ErrBindingConflict, privateIssuesReconcileMessage(pe))
+				}
+			} else {
+				return preflight, reconcileError(ErrLocalStorage, "check local moved issues before federation")
+			}
+		}
+	}
+
 	hubProject, err := hub.EnsureProject(ctx, mapping.HubProject, mapping.Actor)
 	if err != nil {
 		return preflight, safeHubError(err)
@@ -1361,6 +1373,11 @@ func convergeLocalMapping(
 			)
 		case errors.Is(err, replica.ErrFederationReplicaBindingConflict):
 			return false, reconcileError(ErrBindingConflict, "existing federation binding is incompatible")
+		case errors.Is(err, db.ErrPrivateIssues):
+			if pe, ok := errors.AsType[*db.PrivateIssuesError](err); ok {
+				return false, reconcileError(ErrBindingConflict, privateIssuesReconcileMessage(pe))
+			}
+			return false, reconcileError(ErrBindingConflict, err.Error())
 		case errors.Is(err, db.ErrUnsupportedEventFeatures):
 			return false, reconcileError(ErrBindingConflict, err.Error())
 		case errors.Is(err, replica.ErrFederationReplicaHubUnavailable):
@@ -1370,6 +1387,16 @@ func convergeLocalMapping(
 		}
 	}
 	return false, nil
+}
+
+func privateIssuesReconcileMessage(err *db.PrivateIssuesError) string {
+	msg := err.Error()
+	if !err.Connected {
+		if hint := err.Hint(); hint != "" {
+			return msg + "; " + hint
+		}
+	}
+	return msg
 }
 
 func readManagedReservation(

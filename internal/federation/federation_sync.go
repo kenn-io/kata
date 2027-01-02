@@ -524,6 +524,9 @@ func pushDirectSpoke(
 	opts clientpkg.Opts,
 ) (retErr error) {
 	opts.FederationCertificate = client.certificate
+	if err := store.CheckOfflineMoves(ctx, binding.ProjectID); err != nil {
+		return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+	}
 	if binding.PushEnabled {
 		through := db.FederationPushThrough(ctx)
 		flight, finishFlight, acquired, err := acquireDirectPushFlight(ctx, store, binding, through)
@@ -936,6 +939,9 @@ func syncDirectSpoke(
 	opts clientpkg.Opts,
 ) (pushed bool, err error) {
 	runStartBinding, awaited := binding, false
+	if err := store.CheckOfflineMoves(ctx, binding.ProjectID); err != nil {
+		return false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+	}
 	var pushErr error
 	if pushThisTurn {
 		// A push that waits for the hub's history is finished by the pull

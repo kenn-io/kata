@@ -41,15 +41,16 @@ type moveBatchSummary struct {
 	Unattempted int `json:"unattempted"`
 }
 type moveBatchResult struct {
-	Ref      string `json:"ref"`
-	UID      string `json:"uid,omitempty"`
-	Target   string `json:"target,omitempty"`
-	Result   string `json:"result"`
-	Code     string `json:"code,omitempty"`
-	Message  string `json:"message,omitempty"`
-	Hint     string `json:"hint,omitempty"`
-	To       string `json:"to,omitempty"`
-	EventID  int64  `json:"event_id,omitempty,omitzero"`
+	Ref      string   `json:"ref"`
+	UID      string   `json:"uid,omitempty"`
+	Target   string   `json:"target,omitempty"`
+	Result   string   `json:"result"`
+	Code     string   `json:"code,omitempty"`
+	Message  string   `json:"message,omitempty"`
+	Hint     string   `json:"hint,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	To       string   `json:"to,omitempty"`
+	EventID  int64    `json:"event_id,omitempty,omitzero"`
 	targetID int64
 }
 
@@ -432,6 +433,7 @@ func moveBatchOne(a cli.DaemonAPI, client *kataclient.Client, prepared *moveBatc
 	}
 	result.Result, result.Hint = "moved", ""
 	result.To, result.EventID = moveQualifiedID(target.Name, moved.Issue.ShortID), moved.EventID
+	result.Warnings = moved.Warnings
 }
 
 func moveBatchComplete(moved moveResponseWire, targetID int64, uid string) bool {
@@ -478,12 +480,14 @@ func printMoveBatch(cmd *cobra.Command, results []moveBatchResult) error {
 	quiet := cli.Flags.Quiet && cli.CurrentOutputMode() == cli.OutputHuman
 	var rows strings.Builder
 	for _, r := range results {
-		if quiet && r.Result == "moved" && r.Message == "" && r.Hint == "" {
+		warning := strings.Join(r.Warnings, "; ")
+		if quiet && r.Result == "moved" && r.Message == "" && r.Hint == "" && warning == "" {
 			continue
 		}
 		_ = cli.WriteAgentKVRow(&rows, cli.AgentRowField("ref", r.Ref), cli.AgentRowField("result", r.Result),
 			cli.AgentOptionalRowField("uid", &r.UID), cli.AgentOptionalRowField("target", &r.Target), cli.AgentOptionalRowField("to", &r.To),
-			cli.AgentOptionalRowField("code", &r.Code), cli.AgentOptionalRowField("message", &r.Message), cli.AgentOptionalRowField("hint", &r.Hint))
+			cli.AgentOptionalRowField("code", &r.Code), cli.AgentOptionalRowField("message", &r.Message), cli.AgentOptionalRowField("hint", &r.Hint),
+			cli.AgentOptionalRowField("warning", &warning))
 	}
 	if quiet && rows.Len() == 0 {
 		return nil

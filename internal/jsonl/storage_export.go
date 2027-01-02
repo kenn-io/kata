@@ -213,7 +213,9 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 // push cursor travel with the cursor. Without them, a restored project would
 // send a change that an operator skipped.
 func omitFederationLocalMeta(key, selectedProjectUID string) bool {
-	if selectedProjectUID != "" && strings.HasPrefix(key, db.FederationAcknowledgedEventPrefix+selectedProjectUID+".") {
+	if selectedProjectUID != "" &&
+		(strings.HasPrefix(key, db.FederationAcknowledgedEventPrefix+selectedProjectUID+".") ||
+			strings.HasPrefix(key, db.OfflineMovePrefix+selectedProjectUID+".")) {
 		return false
 	}
 	return db.IsFederationLocalMetaKey(key)

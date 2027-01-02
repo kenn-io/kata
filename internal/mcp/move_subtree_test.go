@@ -103,3 +103,42 @@ func TestMoveToolPreviewDoesNotShowIssue(t *testing.T) {
 		require.NotRegexp(t, `^GET /api/v1/projects/\d+/issues/[^/]+$`, request, "preview must not show the issue")
 	}
 }
+
+// Contract: kata_move reports disconnected-shared warnings on both dry_run and
+// real move, and emits no warning when returning a task to its original shared project.
+func TestMoveToolDisconnectedSharedWarnings(t *testing.T) {
+	ctx := t.Context()
+	store, _, session, source, target, _, issue := mcpFixedScopeFixture(t)
+	_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: target.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 1, HubProjectUID: target.UID, Actor: "worker", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	homeTask, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: target.ID, Title: "originally shared", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.LeaveFederationReplica(ctx, target.ID)
+	require.NoError(t, err)
+
+	callMove := func(args map[string]any) MoveOutput {
+		t.Helper()
+		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_move", Arguments: args})
+		require.NoError(t, err)
+		require.False(t, result.IsError, string(mustJSON(t, result)))
+		var out MoveOutput
+		require.NoError(t, json.Unmarshal(mustJSON(t, result.StructuredContent), &out))
+		return out
+	}
+
+	preview := callMove(map[string]any{"ref": source.Name + "#" + issue.ShortID, "to_project": target.Name, "dry_run": true})
+	require.Len(t, preview.Warnings, 1)
+	require.Contains(t, preview.Warnings[0], target.Name)
+
+	moved := callMove(map[string]any{"ref": source.Name + "#" + issue.ShortID, "to_project": target.Name})
+	require.Equal(t, preview.Warnings, moved.Warnings)
+
+	// Moving homeTask out of disconnected target and back emits no warning.
+	out := callMove(map[string]any{"ref": target.Name + "#" + homeTask.ShortID, "to_project": source.Name})
+	require.Empty(t, out.Warnings)
+	back := callMove(map[string]any{"ref": source.Name + "#" + out.NewShortID, "to_project": target.Name})
+	require.Empty(t, back.Warnings)
+}

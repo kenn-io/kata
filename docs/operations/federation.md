@@ -176,6 +176,12 @@ move, including after leaving and reenrolling in federation. Spokes can receive
 later moves without joining the former local project, and later edits and
 comments still synchronize normally.
 
+Moving a local task into a disconnected shared project (or between two
+disconnected shared projects) is an exception: the move still succeeds locally
+with a warning that the task stays on this computer, and reconnecting refuses
+until the task moves back. To share that task, create a new task after
+reconnecting. Returning a task to its original shared project emits no warning.
+
 When pushing a move batch, the spoke sends the source project's existing
 enrollment credential alongside the destination credential, and only to their
 shared hub origin. Both grants must permit push for the same spoke and actor.

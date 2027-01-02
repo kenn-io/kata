@@ -2023,6 +2023,7 @@ type MoveIssueResponse struct {
 		EventID    int64      `json:"event_id"`
 		NewShortID *string    `json:"new_short_id,omitempty"`
 		Changed    bool       `json:"changed"`
+		Warnings   []string   `json:"warnings,omitempty"`
 	}
 }
 

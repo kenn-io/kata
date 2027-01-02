@@ -104,3 +104,53 @@ func TestMoveRejectsBadArgumentsBeforeAnyRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestMoveSurfacesWarningsAcrossModes(t *testing.T) {
+	const warning = "this task stays on this computer; target-project cannot reconnect until you move it back. To share it, create a new task after reconnecting."
+	root := fakeStoredIssue("abc4", "root")
+	for _, dryRun := range []bool{false, true} {
+		for _, mode := range []string{"", "--quiet", "--agent", "--json"} {
+			t.Run(mode+"/dry="+map[bool]string{false: "false", true: "true"}[dryRun], func(t *testing.T) {
+				d := newBoundFakeDaemon(t)
+				respondProjects(d)
+				var resp api.MoveIssueResponse
+				if dryRun {
+					resp.Body.Issue = root
+					resp.Body.Issues = []db.Issue{root}
+				} else {
+					d.Respond("GET "+fakeIssuePathIn(fakeProjectID, "abc4"), fakeShow(root))
+					resp = movedReply(root, "gabc4")
+				}
+				resp.Body.Warnings = []string{warning}
+				d.Respond("POST "+movePath("abc4"), resp)
+
+				args := []string{"--as", "worker", "move", "abc4", fakeTargetName}
+				if dryRun {
+					args = append(args, "--dry-run")
+				}
+				if mode != "" {
+					args = append(args, mode)
+				}
+				stdout, stderr, err := d.Run(args...)
+				require.NoError(t, err)
+				switch mode {
+				case "":
+					assert.Contains(t, stderr, "warning: "+warning)
+				case "--quiet":
+					assert.Empty(t, stdout)
+					assert.Contains(t, stderr, "warning: "+warning)
+				case "--agent":
+					assert.Contains(t, stdout, `warning="`+warning+`"`)
+					assert.Empty(t, stderr)
+				case "--json":
+					var got struct {
+						Warnings []string `json:"warnings"`
+					}
+					require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+					assert.Equal(t, []string{warning}, got.Warnings)
+					assert.Empty(t, stderr)
+				}
+			})
+		}
+	}
+}

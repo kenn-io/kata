@@ -170,6 +170,15 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			return err
 		}
 	}
+	if offlineErr := store.CheckOfflineMoves(ctx, binding.ProjectID); offlineErr != nil {
+		// Un-reversed offline moves cannot reach the hub and must not be wiped
+		// by a checkpoint reset. Drain any unrelated same-epoch deliveries so
+		// the operator can disconnect cleanly without losing work.
+		if handshake.ResetEpoch == c.ResetEpoch {
+			_ = syncRelayPushBeforeReset(ctx, store, binding, remoteProjectID, client, validateLease, turn)
+		}
+		return offlineErr
+	}
 	// Installation may precede activation, or the upstream may have been
 	// restored to the previous epoch before it needed a reset.
 	if handshake.ResetEpoch > 0 && handshake.ResetEpoch < c.ResetEpoch {

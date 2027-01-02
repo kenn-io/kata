@@ -9,5 +9,6 @@ export interface MoveIssueResponseBody {
   issue: Issue
   issues?: Issue[]
   new_short_id?: string
+  warnings?: string[]
   [key: string]: unknown
 }

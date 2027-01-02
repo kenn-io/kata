@@ -188,3 +188,105 @@ func TestReconcileMappingRejoinBeforeFirstSyncDeliversAdoptionBaseline(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, "historical-author", got.Author)
 }
+
+// Leaving a configured [[federation.project]] mapping, moving a private task
+// into the disconnected project, and restarting reconciliation must refuse
+// before reserving any credential or creating a new hub enrollment.
+func TestReconcileMappingOfflineMoveRefusesBeforeCredentialOrEnrollment(t *testing.T) {
+	ctx := t.Context()
+	hubEnv := testenv.New(t, testenv.WithAuthToken("hub-admin-token"))
+	spokeEnv := testenv.New(t)
+	const envVar = "KATA_TEST_RECONCILE_OFFLINE_MOVE_ENV"
+	t.Setenv(envVar, "hub-admin-token")
+
+	credStore := newFakeCredentialStore()
+	catalog := config.CatalogDaemonConfig{
+		Name:     "primary",
+		URL:      hubEnv.URL,
+		TokenEnv: envVar,
+	}
+	mapping := config.FederationProjectConfig{
+		Hub:          "primary",
+		HubProject:   "hub-project",
+		SpokeProject: "spoke-project",
+		Actor:        "user-a",
+	}
+	hubClient, err := federation.NewHubClient(ctx, catalog)
+	require.NoError(t, err)
+
+	_, err = spokeEnv.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	require.NoError(t, federation.ReconcileMapping(ctx, spokeEnv.DB, credStore, hubClient, catalog, mapping, nil))
+	localProj, err := spokeEnv.DB.ProjectByName(ctx, "spoke-project")
+	require.NoError(t, err)
+
+	binding, err := spokeEnv.DB.FederationBindingByProject(ctx, localProj.ID)
+	require.NoError(t, err)
+	cred, found, err := credStore.FederationCredential(ctx, localProj.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NoError(t, federation.SyncFederationOnce(ctx, spokeEnv.DB, binding, cred, credStore))
+
+	// Leave the configured mapping and revoke its enrollment.
+	_, err = replica.PrepareFederationReplicaLeave(ctx, spokeEnv.DB, credStore, localProj.ID, "")
+	require.NoError(t, err)
+	enrollments, err := hubEnv.DB.ListFederationEnrollments(ctx)
+	require.NoError(t, err)
+	require.Len(t, enrollments, 1)
+	require.NoError(t, hubClient.RevokeEnrollment(ctx, enrollments[0].ID))
+	_, err = replica.LeaveFederationReplica(ctx, spokeEnv.DB, credStore, nil, localProj.ID)
+	require.NoError(t, err)
+
+	// Move a private task into the disconnected project.
+	privateProj, err := spokeEnv.DB.CreateProject(ctx, "private-local")
+	require.NoError(t, err)
+	privTask, _, err := spokeEnv.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: privateProj.ID, Title: "Private offline task", Author: "user-a",
+	})
+	require.NoError(t, err)
+	movedIn, err := spokeEnv.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: privTask.ID, FromProjectID: privateProj.ID, ToProjectID: localProj.ID,
+		IfMatchRev: privTask.Revision, Actor: "user-a",
+	})
+	require.NoError(t, err)
+	require.Len(t, movedIn.Warnings, 1)
+
+	// Simulate restart reconciliation: must refuse before credential or hub enrollment,
+	// including when pointed at a missing replacement hub project or an existing
+	// replacement hub project with a different UID.
+	existingReplacement, err := hubEnv.DB.CreateProject(ctx, "replacement-existing")
+	require.NoError(t, err)
+	for _, targetHubProject := range []string{mapping.HubProject, "replacement-missing", existingReplacement.Name} {
+		replica.FederationReplicaTransitions.ClearLeave(
+			replica.FederationReplicaTransitionKey(spokeEnv.DB, mapping.SpokeProject),
+		)
+		attempt := mapping
+		attempt.HubProject = targetHubProject
+		err = federation.ReconcileMapping(ctx, spokeEnv.DB, credStore, hubClient, catalog, attempt, nil)
+		require.ErrorIs(t, err, federation.ErrBindingConflict, "target=%s", targetHubProject)
+		require.Contains(t, err.Error(), localProj.Name+"#"+movedIn.Issue.ShortID)
+		require.Contains(t, err.Error(), "move it back to "+privateProj.Name)
+
+		_, hasCred, err := credStore.FederationCredential(ctx, localProj.UID)
+		require.NoError(t, err)
+		require.False(t, hasCred, "refused configured reconnect must not reserve a credential (target=%s)", targetHubProject)
+		_, hasReplCred, err := credStore.FederationCredential(ctx, existingReplacement.UID)
+		require.NoError(t, err)
+		require.False(t, hasReplCred, "refused replacement reconnect must not reserve a credential (target=%s)", targetHubProject)
+		enrollmentsAfter, err := hubEnv.DB.ListFederationEnrollments(ctx)
+		require.NoError(t, err)
+		require.Len(t, enrollmentsAfter, 1, "refused configured reconnect must not create a new hub enrollment (target=%s)", targetHubProject)
+		_, err = spokeEnv.DB.FederationBindingByProject(ctx, localProj.ID)
+		require.ErrorIs(t, err, db.ErrNotFound)
+	}
+	_, err = hubEnv.DB.ProjectByName(ctx, "replacement-missing")
+	require.ErrorIs(t, err, db.ErrNotFound, "refused reconnect must not create a missing hub project")
+
+	// Moving the task back unblocks configured reconciliation cleanly.
+	_, err = spokeEnv.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: movedIn.Issue.ID, FromProjectID: localProj.ID, ToProjectID: privateProj.ID,
+		IfMatchRev: movedIn.Issue.Revision, Actor: "user-a",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.ReconcileMapping(ctx, spokeEnv.DB, credStore, hubClient, catalog, mapping, nil))
+}

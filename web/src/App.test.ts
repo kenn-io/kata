@@ -293,6 +293,70 @@ describe('App', () => {
     expect(screen.queryByText(message)).toBeNull()
   })
 
+  it('shows and dismisses a warning returned when moving a task into a disconnected shared project', async () => {
+    const warning =
+      'this task stays on this computer; shared-project cannot reconnect until you move it back. To share it, create a new task after reconnecting.'
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const data = snapshot()
+    const targetProject = {
+      ...data.catalog[0]!.project,
+      id: 8,
+      uid: '01J00000000000000000000009',
+      name: 'shared-project',
+    }
+    data.catalog.push({
+      project: targetProject,
+      stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' },
+    })
+    const task = data.collection[0]!
+    history.replaceState(null, '', `/kata?view=all-open&issue=${task.uid}`)
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (url.pathname.endsWith('/move') && request.method === 'POST') {
+        task.project_id = targetProject.id
+        task.project_uid = targetProject.uid
+        task.project_name = targetProject.name
+        task.revision += 1
+        data.cursor += 1
+        return Response.json({
+          changed: true,
+          issue: task,
+          issues: [task],
+          new_short_id: task.short_id,
+          event_id: 99,
+          warnings: [warning],
+        })
+      }
+      if (url.pathname.endsWith('/api/v1/ui/snapshot')) {
+        return Response.json({
+          ...data,
+          selected: availableSelection(task),
+        })
+      }
+      return Response.json({})
+    })
+
+    render(App)
+    await screen.findByRole('heading', { name: 'Example issue' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Project: example-project' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Move task' })
+    await fireEvent.click(within(dialog).getByRole('button', { name: /shared-project/ }))
+
+    const notice = await screen.findByText(warning)
+    const alert = notice.closest('.mutation-message')
+    expect(alert).toBeTruthy()
+    expect(alert?.getAttribute('data-tone')).toBe('warning')
+    expect(alert?.getAttribute('role')).toBe('status')
+    await fireEvent.click(within(alert as HTMLElement).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(warning)).toBeNull()
+  })
+
   it('consumes a late attachment failure after switching tasks', async () => {
     const reply = Promise.withResolvers<Response>()
     const server = stubTaskEdits({ write: () => reply.promise })

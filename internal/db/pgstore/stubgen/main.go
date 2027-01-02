@@ -195,6 +195,7 @@ var alreadyImplemented = map[string]bool{
 	"ListFederationEnrollments":            true, // federation_control.go
 	"ListProjectFederationEnrollments":     true, // federation_control.go
 	"LocallyMovedIssues":                   true, // federation_projection.go
+	"CheckOfflineMoves":                    true, // federation_projection.go
 	"LeaveFederationReplica":               true, // federation_projection.go
 	"MaterializeFederatedProject":          true, // federation_projection.go
 	"RecordFederationQuarantine":           true, // federation_quarantine.go

@@ -96,7 +96,8 @@ type MoveOutput struct {
 	NewShortID string          `json:"new_short_id"`
 	// Issues lists the root and every moved descendant in their resulting
 	// projects; a dry run lists them where they are now.
-	Issues []IssueSummary `json:"issues,omitempty"`
+	Issues   []IssueSummary `json:"issues,omitempty"`
+	Warnings []string       `json:"warnings,omitempty"`
 }
 
 // DeleteInput carries a soft-delete confirmation.
@@ -504,7 +505,7 @@ func (h toolHandlers) move(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	}
 	output := MoveOutput{
 		From: from, To: to, Issue: h.summaryFromIssue(root, response.Issue), Changed: response.Changed,
-		EventID: response.EventID,
+		EventID: response.EventID, Warnings: response.Warnings,
 	}
 	if !input.DryRun {
 		output.NewShortID = response.Issue.ShortID

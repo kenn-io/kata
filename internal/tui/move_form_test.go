@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -814,6 +815,66 @@ func TestMoveKeyIsOfferedOnlyOnThePlainListRow(t *testing.T) {
 			if !offered {
 				require.Nil(t, cmd)
 			}
+		})
+	}
+}
+
+func TestMoveShowsDisconnectedSharedWarningInPreviewAndToast(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		projectName string
+		width       int
+		wantProjRef bool
+	}{
+		{"short project at 120 cols keeps project ref", "hub-project", 120, true},
+		{"long project at 80 cols keeps full recovery advice", "shared-project-engineering-team", 80, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			warning := fmt.Sprintf("this task stays on this computer; %s cannot reconnect until you move it back. To share it, create a new task after reconnecting.", tc.projectName)
+			api := &moveTestAPI{
+				projects: []tuiclient.ProjectSummary{moveProject(2, tc.projectName, "", "")},
+				preview: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+					return &tuiclient.MutationResp{
+						Issue:    &tuiclient.Issue{UID: "issue-b", ShortID: "bbbb"},
+						Revision: 5,
+						Warnings: []string{warning},
+					}, nil
+				},
+				move: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+					return &tuiclient.MutationResp{
+						Issue:      &tuiclient.Issue{UID: "issue-b", ShortID: "new1"},
+						NewShortID: "new1",
+						Changed:    true,
+						Warnings:   []string{warning},
+					}, nil
+				},
+			}
+			m := openMove(t, moveModel(t, api))
+			m.width = tc.width
+			m.telemetryScreen = m.screenName()
+			m.telemetryDay = time.Now().UTC().Format(time.DateOnly)
+			m, cmd := enter(m)
+			m, _ = deliver(t, m, cmd)
+
+			view := flattenModal(stripANSI(renderMoveModal(m.move, tc.width, 24)))
+			require.Contains(t, view, "this task stays on this computer")
+			require.Contains(t, view, "cannot reconnect until you move it back")
+			require.Contains(t, view, "To share it, create a new task after reconnecting.")
+
+			m, cmd = enter(m)
+			m, _ = deliver(t, m, cmd)
+			require.Equal(t, modalNone, m.modal)
+			require.NotNil(t, m.toast)
+			infoLine := stripANSI(renderListInfoLine(tc.width, m.chrome(), m.list, 10))
+			if tc.wantProjRef {
+				require.Contains(t, infoLine, tc.projectName+"#new1")
+			} else {
+				require.Contains(t, infoLine, "#new1")
+			}
+			require.Contains(t, infoLine, "stays local")
+			require.Contains(t, infoLine, "move back to reconnect")
+			require.Contains(t, infoLine, "new after")
+			require.NotContains(t, infoLine, "…")
 		})
 	}
 }

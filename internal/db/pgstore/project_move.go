@@ -48,6 +48,11 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 			output.Events = append(output.Events, result.Events...)
 		}
 		writer := s.privateIssueWriter(ctx, tx)
+		warnings, err := db.OfflineMoveWarningsForMove(ctx, tx, input.ToProjectID, inputs)
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		output.Warnings = warnings
 		if input.DryRun {
 			if err := db.CheckPrivateIssueReturns(ctx, tx, writer, input.ToProjectID, output.Issues); err != nil {
 				return mapSQLError(err, nil)
@@ -64,7 +69,14 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 			})
 			return err
 		}
-		return mapSQLError(db.ApplyPrivateIssueMoves(ctx, tx, writer, input.ToProjectID, output.Events), nil)
+		departures, err := db.PrepareOfflineMoveDepartures(ctx, tx, writer.Origin, output.Events)
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		if err := db.ApplyPrivateIssueMoves(ctx, tx, writer, input.ToProjectID, output.Events, departures); err != nil {
+			return mapSQLError(err, nil)
+		}
+		return mapSQLError(db.ApplyOfflineMoves(ctx, tx, writer.Origin, input.ToProjectID, output.Events, departures), nil)
 	})
 	if errors.Is(err, errMovePreview) {
 		return output, nil

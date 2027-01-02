@@ -150,6 +150,30 @@ func (s *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.L
 	return issues, mapSQLError(err, nil)
 }
 
+// CheckOfflineMoves verifies that projectID does not hold tasks moved in while
+// disconnected, recovers proven pre-marker returns, and clears blocking relay
+// outbox rows on already-connected bridges so disconnect succeeds.
+func (s *Store) CheckOfflineMoves(ctx context.Context, projectID int64) error {
+	var checkErr error
+	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		checkErr = nil
+		var connected bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)`, projectID).Scan(&connected); err != nil {
+			return mapSQLError(err, nil)
+		}
+		err := db.CheckOfflineMovesTx(ctx, tx, projectID, s.privateIssueWriter(ctx, tx), !connected, connected, true)
+		if err != nil && !errors.Is(err, db.ErrPrivateIssues) {
+			return mapSQLError(err, nil)
+		}
+		checkErr = err
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return checkErr
+}
+
 // LeaveFederationReplica detaches a spoke while preserving its materialized project state.
 func (s *Store) LeaveFederationReplica(ctx context.Context, projectID int64) (db.LeaveFederationResult, error) {
 	return s.leaveFederationReplica(ctx, projectID, false)

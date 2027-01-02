@@ -674,6 +674,33 @@ func (d *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.L
 	return db.ListLocallyMovedIssues(ctx, tx, projectID)
 }
 
+// CheckOfflineMoves verifies that projectID does not hold tasks moved in while
+// disconnected, recovers proven pre-marker returns, and clears blocking relay
+// outbox rows on already-connected bridges so disconnect succeeds.
+func (d *Store) CheckOfflineMoves(ctx context.Context, projectID int64) error {
+	return d.RetryTransient(ctx, func() error {
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		var connected bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=?)`, projectID).Scan(&connected); err != nil {
+			return err
+		}
+		checkErr := db.CheckOfflineMovesTx(ctx, tx, projectID, d.privateIssueWriter(ctx, tx), !connected, connected, true)
+		// Commit outbox cleanup / legacy return recovery even when reporting an
+		// offline-move refusal so stuck upgraded bridges can disconnect cleanly.
+		if checkErr != nil && !errors.Is(checkErr, db.ErrPrivateIssues) {
+			return checkErr
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		return checkErr
+	})
+}
+
 // LeaveFederationReplica detaches a spoke project: it deletes the binding,
 // sync-status, and quarantine rows and clears claim projection state in one
 // transaction, returning the project UID for credential cleanup. It is

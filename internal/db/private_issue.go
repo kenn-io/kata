@@ -88,12 +88,25 @@ type PrivateIssuesError struct {
 	HeldElsewhere bool
 	// HomeConnected reports that a project the issues left is connected now.
 	HomeConnected bool
+	// OfflineMove reports that the issues moved into this disconnected shared
+	// project and must move back out before it can reconnect or sync.
+	OfflineMove bool
+	// Connected reports that the project holding offline moves is already bound.
+	Connected bool
+	// ProjectName names the project holding offline moves, when known.
+	ProjectName string
 }
 
 func (e *PrivateIssuesError) Error() string {
 	list := ""
 	if refs := e.refs(); refs != "" {
 		list = ": " + refs
+	}
+	if e.OfflineMove {
+		if len(e.Homes) > 0 {
+			return fmt.Sprintf("project holds %d task(s) moved from %s while disconnected%s", e.Count, e.homes(), list)
+		}
+		return fmt.Sprintf("project holds %d task(s) moved here while disconnected%s", e.Count, list)
 	}
 	if e.HeldElsewhere {
 		return fmt.Sprintf("another shared project holds %d issue(s) that you moved out of %s%s", e.Count, e.homes(), list)
@@ -122,6 +135,24 @@ func (e *PrivateIssuesError) homes() string {
 
 // Hint says how to make the project shareable.
 func (e *PrivateIssuesError) Hint() string {
+	if e.OfflineMove {
+		target := "these tasks"
+		if e.Count == 1 {
+			target = "it"
+		}
+		moveStep := "move " + target + " to another local project"
+		if len(e.Homes) > 0 {
+			moveStep = "move " + target + " back to " + e.homes()
+		}
+		if e.Connected {
+			project := e.ProjectName
+			if project == "" {
+				project = "this project"
+			}
+			return fmt.Sprintf("disconnect %s, %s, then reconnect", project, moveStep)
+		}
+		return moveStep + ", then retry"
+	}
 	if e.HeldElsewhere {
 		return "disconnect the project that holds these issues, then retry; a project that this computer serves as hub cannot be disconnected"
 	}
@@ -187,6 +218,9 @@ func PreparePrivateIssuesForShare(ctx context.Context, tx *sql.Tx, projectID int
 			return err
 		}
 	}
+	if err := CheckOfflineMovesTx(ctx, tx, projectID, writer, rejoin, false, true); err != nil {
+		return err
+	}
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=value || '`+privateIssueShared+`' WHERE value NOT LIKE '%`+privateIssueShared+`'
  AND key IN (SELECT m.key FROM `+privateIssueJoin+` WHERE i.project_id=$1)`, projectID); err != nil {
@@ -220,6 +254,9 @@ func ListLocallyMovedIssues(ctx context.Context, tx *sql.Tx, projectID int64) ([
 	}
 	if !bound {
 		if err := checkHeldPrivateIssues(ctx, tx, projectID, true); err != nil {
+			return nil, err
+		}
+		if err := CheckOfflineMovesTx(ctx, tx, projectID, PrivateIssueWriter{}, true, false, false); err != nil {
 			return nil, err
 		}
 	}
@@ -311,8 +348,11 @@ func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([
 // localDeparture returns when the user moved an unmarked issue out of projectID.
 // It reports false when the issue's last move came from a hub.
 func localDeparture(ctx context.Context, tx *sql.Tx, issueUID string, projectID int64) (EventHLCTimestamp, bool, error) {
+	// Skip private return and cancelled offline-move events so an A -> C -> A
+	// detour does not look like a local departure from C on a later reconnect.
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT e.payload,e.hlc_physical_ms,e.hlc_counter,p.uid FROM events e JOIN projects p ON p.id=$2
- WHERE e.issue_uid=$1 AND e.type='issue.moved' ORDER BY e.id DESC`, issueUID, projectID)
+ WHERE e.issue_uid=$1 AND e.type='issue.moved' AND NOT `+FederationPrivateEventSQL("e")+` ORDER BY e.id DESC`, issueUID, projectID)
 	if err != nil {
 		return EventHLCTimestamp{}, false, fmt.Errorf("find move out of a shared project: %w", err)
 	}
@@ -540,7 +580,7 @@ func CheckPrivateIssueReturns(ctx context.Context, tx *sql.Tx, writer PrivateIss
 // to the shared project it left is published again: whatever the hub did not
 // get is recorded once more in that project, after everything the hub said in
 // the meantime.
-func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, toID int64, moves []Event) error {
+func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, toID int64, moves []Event, offlineDepartures map[string]OfflineMoveDeparture) error {
 	var toUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, toID).Scan(&toUID); err != nil {
 		return err
@@ -550,6 +590,9 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, writer PrivateIssue
 		issueUID := EventIssueUID(move.IssueUID)
 		mark, err := loadPrivateMark(ctx, tx, issueUID)
 		if errors.Is(err, sql.ErrNoRows) {
+			if _, wasOffline := offlineDepartures[issueUID]; wasOffline {
+				continue
+			}
 			// A subtree can take descendants from other projects along.
 			fromUID, _ := StringValue(PayloadMap(jsontext.Value(move.Payload))["from_project_uid"])
 			var sharedID int64
@@ -683,7 +726,7 @@ func DeletePrivateIssueMark(ctx context.Context, exec interface {
 	if _, err := exec.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, PrivateIssuePrefix+issueUID); err != nil {
 		return fmt.Errorf("delete private issue mark: %w", err)
 	}
-	return nil
+	return DeleteOfflineMoveMarksForIssue(ctx, exec, issueUID)
 }
 
 // ReplacePrivateIssueHome follows a shared project that takes another UID, by
@@ -703,7 +746,7 @@ func ReplacePrivateIssueHome(ctx context.Context, tx *sql.Tx, fromUID, toUID str
  JOIN projects p ON p.id=i.project_id WHERE p.uid=$1 AND substr(m.value,1,`+length+`)=$1)`, toUID); err != nil {
 		return fmt.Errorf("release issues of a merged shared project: %w", err)
 	}
-	return nil
+	return ReplaceOfflineMoveProject(ctx, tx, fromUID, toUID)
 }
 
 // CheckPrivateIssueMerge refuses to merge a project into the shared project

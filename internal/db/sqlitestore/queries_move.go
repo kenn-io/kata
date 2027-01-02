@@ -61,6 +61,11 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 		out.Events = append(out.Events, result.Events...)
 	}
 	writer := d.privateIssueWriter(ctx, tx)
+	warnings, err := db.OfflineMoveWarningsForMove(ctx, tx, in.ToProjectID, inputs)
+	if err != nil {
+		return db.MoveIssueProjectOut{}, err
+	}
+	out.Warnings = warnings
 	if in.DryRun {
 		if err := db.CheckPrivateIssueReturns(ctx, tx, writer, in.ToProjectID, out.Issues); err != nil {
 			return db.MoveIssueProjectOut{}, err
@@ -77,7 +82,14 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 		})
 		return err
 	}
-	if err := db.ApplyPrivateIssueMoves(ctx, tx, writer, in.ToProjectID, out.Events); err != nil {
+	departures, err := db.PrepareOfflineMoveDepartures(ctx, tx, writer.Origin, out.Events)
+	if err != nil {
+		return db.MoveIssueProjectOut{}, err
+	}
+	if err := db.ApplyPrivateIssueMoves(ctx, tx, writer, in.ToProjectID, out.Events, departures); err != nil {
+		return db.MoveIssueProjectOut{}, err
+	}
+	if err := db.ApplyOfflineMoves(ctx, tx, writer.Origin, in.ToProjectID, out.Events, departures); err != nil {
 		return db.MoveIssueProjectOut{}, err
 	}
 	if err := tx.Commit(); err != nil {

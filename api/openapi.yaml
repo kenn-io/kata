@@ -6580,6 +6580,10 @@ components:
           type: array
         new_short_id:
           type: string
+        warnings:
+          items:
+            type: string
+          type: array
       required:
         - issue
         - event_id
