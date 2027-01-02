@@ -229,9 +229,7 @@ func isHintWordByte(b byte) bool {
 func hintSpanHasDaemonFlag(rest string, quote byte) bool {
 	span := rest
 	if quote != 0 {
-		if idx := strings.IndexByte(rest, quote); idx >= 0 {
-			span = rest[:idx]
-		}
+		span, _, _ = strings.Cut(rest, string(quote))
 	} else {
 		for i := 0; i < len(rest); i++ {
 			switch rest[i] {
@@ -245,9 +243,7 @@ func hintSpanHasDaemonFlag(rest string, quote byte) bool {
 				}
 			}
 		}
-		if idx := strings.Index(span, " kata "); idx >= 0 {
-			span = span[:idx]
-		}
+		span, _, _ = strings.Cut(span, " kata ")
 	}
 	return hasFlagToken(span, "--daemon") || hasFlagToken(span, "--workspace")
 }
