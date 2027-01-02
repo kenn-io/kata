@@ -33,6 +33,7 @@ require (
 	github.com/klauspost/compress v1.21.0
 	github.com/mattn/go-runewidth v0.0.33
 	github.com/mattn/go-sqlite3 v1.14.55
+	github.com/moby/moby/api v1.54.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/netresearch/go-cron v0.16.1
 	github.com/oklog/ulid/v2 v2.1.2
@@ -46,7 +47,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.42.0
 	github.com/yaronf/httpsign v0.6.2
 	github.com/yuin/goldmark v1.8.6
-	go.kenn.io/kit v0.74.1
+	go.kenn.io/kit v0.86.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
@@ -55,9 +56,8 @@ require (
 	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
 	gopkg.in/yaml.v3 v3.0.1
-	hegel.dev/go/hegel v0.9.29
+	hegel.dev/go/hegel v0.11.2
 	modernc.org/sqlite v1.64.0
-	pgregory.net/rapid v1.3.0
 )
 
 require (
@@ -147,7 +147,6 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/go-archive v0.3.0 // indirect
-	github.com/moby/moby/api v1.54.1 // indirect
 	github.com/moby/moby/client v0.4.0 // indirect
 	github.com/moby/patternmatcher v0.6.1 // indirect
 	github.com/moby/sys/sequential v0.7.0 // indirect
@@ -189,7 +188,7 @@ require (
 	github.com/xo/terminfo v1.0.0 // indirect
 	github.com/yargevad/filepathx v1.0.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	github.com/yuin/goldmark/v2 v2.2.0 // indirect
+	github.com/yuin/goldmark/v2 v2.2.1 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0 // indirect

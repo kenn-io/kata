@@ -26,6 +26,7 @@ const recurrence = {
 vi.mock('../lib/api/generated/default/default', () => ({ listRecurrences: vi.fn() }))
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.resetAllMocks()
 })
 
@@ -68,6 +69,7 @@ it('offers a retry instead of the count when the list is unavailable', async () 
 })
 
 it('lists a rule, opens its stop dialog, and responds to authority changes', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 23, 12) })
   vi.mocked(listRecurrences).mockResolvedValue({
     status: 200,
     headers: new Headers(),
@@ -140,16 +142,19 @@ it('refreshes the list after an edit conflict', async () => {
   await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
   await waitFor(() => expect(listRecurrences).toHaveBeenCalledTimes(2))
   await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-  const dialog = screen.getByRole('dialog')
+  const dialog = screen.getByRole('dialog', { name: 'Edit recurrence' })
   await fireEvent.input(within(dialog).getByLabelText('Title'), { target: { value: 'My edit' } })
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(listRecurrences).toHaveBeenCalledTimes(3))
   await within(dialog).findByRole('alert')
   await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-  expect(within(screen.getByRole('dialog')).getByLabelText<HTMLInputElement>('Title').value).toBe(
-    'Their title',
-  )
+  expect(
+    within(
+      screen.getByRole('dialog', { name: 'Edit recurrence' }),
+    ).getByLabelText<HTMLInputElement>('Title').value,
+  ).toBe('Their title')
 })
 
 it('retries a refused stop with the current revision', async () => {
@@ -186,14 +191,16 @@ it('retries a refused stop with the current revision', async () => {
   await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
   await fireEvent.click(screen.getByRole('button', { name: 'Stop repeating…' }))
   await fireEvent.click(
-    within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop repeating' }),
+    within(screen.getByRole('dialog', { name: 'Stop repeating' })).getByRole('button', {
+      name: 'Stop repeating',
+    }),
   )
   expect(
-    await within(screen.getByRole('dialog')).findByText(
+    await within(screen.getByRole('dialog', { name: 'Stop repeating' })).findByText(
       'This rule changed elsewhere. Review the current rule before stopping it.',
     ),
   ).toBeTruthy()
-  const dialog = screen.getByRole('dialog')
+  const dialog = screen.getByRole('dialog', { name: 'Stop repeating' })
   const stop = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Stop repeating' })
   await waitFor(() => expect(within(dialog).getByText('Changed rule')).toBeTruthy())
   expect(within(dialog).getByText(/Daily · Next/)).toBeTruthy()
@@ -205,7 +212,7 @@ it('retries a refused stop with the current revision', async () => {
   expect(stop.disabled).toBe(false)
   await fireEvent.click(stop)
   await waitFor(() => expect(onDelete).toHaveBeenLastCalledWith(updated))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Stop repeating' })).toBeNull())
 })
 
 it('rereads the rules when its refresh key changes', async () => {

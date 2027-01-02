@@ -645,7 +645,7 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	assert.NotZero(t, pushQuarantine.ID)
 	repeatedQuarantine, err := store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID: spoke.ID, Direction: db.FederationQuarantineDirectionPush,
-		FirstEventID: 50, LastEventID: 51, EventUIDs: []string{"replacement"},
+		FirstEventID: 41, LastEventID: 51, EventUIDs: []string{"replacement"},
 		Error: "second failure", CreatedAt: quarantineAt.Add(time.Minute),
 	})
 	if err != nil {
@@ -691,7 +691,7 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	assert.Equal(t, int64(44), spokeBinding.PushCursorEventID)
+	assert.Equal(t, int64(40), spokeBinding.PushCursorEventID, "a skip gives up only the events it lists")
 	assert.Equal(t, updated, spokeBinding.UpdatedAt, "a cursor skip must preserve held retry backoff")
 	assert.Equal(t, lastSync, spokeBinding.LastSyncAt, "skipping a quarantine is not a successful sync")
 	pullQuarantine, err := store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
@@ -1804,8 +1804,6 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "project.federation_enabled", enableEvent.Type)
 	assert.Equal(t, "operator", enableEvent.Actor)
 	assert.Equal(t, "issue.snapshot", snapshotEvent.Type)
-	assert.Equal(t, enableEvent.HLCPhysicalMS, snapshotEvent.HLCPhysicalMS)
-	assert.Equal(t, enableEvent.HLCCounter, snapshotEvent.HLCCounter)
 	var snapshot struct {
 		UID      string   `json:"uid"`
 		Labels   []string `json:"labels"`

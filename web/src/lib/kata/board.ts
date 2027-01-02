@@ -46,10 +46,12 @@ export const boardColumnTitles: Record<BoardColumnID, string> = {
 export interface BoardColumn<T extends KataTaskSummary> {
   id: BoardColumnID
   title: string
-  /** Cards in display order: each parent is followed by its children in this column. */
+  /** Cards in display order, excluding descendants of folded parents. */
   issues: T[]
   /** Nesting depth of each card: 0 for top level, 1 for a child, and so on. */
   depths: Map<string, number>
+  /** Number of descendants in this column for each parent, including hidden cards. */
+  descendants: Map<string, number>
   /** Issues that belong in the column, including any Closed hides past its limit. */
   total: number
 }
@@ -92,6 +94,7 @@ export function buildBoard<T extends KataTaskSummary>(
   issues: readonly T[],
   options: BoardContext & {
     doneLimit?: number
+    folded?: ReadonlySet<string>
     pending?: ReadonlyMap<string, BoardColumnID>
     /** Closed issues the server counted; Closed then shows every closed issue given. */
     doneTotal?: number | undefined
@@ -102,6 +105,7 @@ export function buildBoard<T extends KataTaskSummary>(
     title: boardColumnTitles[id],
     issues: [],
     depths: new Map(),
+    descendants: new Map(),
     total: 0,
   }))
   const byID = new Map(columns.map((column) => [column.id, column]))
@@ -122,7 +126,7 @@ export function buildBoard<T extends KataTaskSummary>(
     const limit = options.doneLimit ?? defaultDoneLimit
     if (done.issues.length > limit) done.issues = done.issues.slice(0, limit)
   }
-  for (const column of columns) nestChildren(column)
+  for (const column of columns) nestChildren(column, column === done ? undefined : options.folded)
   return { columns }
 }
 
@@ -215,7 +219,10 @@ function clearSignals(
 
 // Reorders an already sorted column so each card's children in the same
 // column follow it directly, keeping the sort order among siblings.
-function nestChildren<T extends KataTaskSummary>(column: BoardColumn<T>): void {
+function nestChildren<T extends KataTaskSummary>(
+  column: BoardColumn<T>,
+  folded?: ReadonlySet<string>,
+): void {
   const inColumn = new Set(column.issues.map((issue) => issue.uid))
   const children = new Map<string, T[]>()
   const roots: T[] = []
@@ -230,18 +237,20 @@ function nestChildren<T extends KataTaskSummary>(column: BoardColumn<T>): void {
     }
   }
   const ordered: T[] = []
-  const depths = new Map<string, number>()
-  const visit = (issue: T, depth: number): void => {
+  const { depths, descendants } = column
+  const visit = (issue: T, depth: number, hidden = false): void => {
     if (depths.has(issue.uid)) return
     depths.set(issue.uid, depth)
-    ordered.push(issue)
-    for (const child of children.get(issue.uid) ?? []) visit(child, depth + 1)
+    if (!hidden) ordered.push(issue)
+    const before = depths.size
+    const hideChildren = hidden || folded?.has(issue.uid)
+    for (const child of children.get(issue.uid) ?? []) visit(child, depth + 1, hideChildren)
+    if (depths.size > before) descendants.set(issue.uid, depths.size - before)
   }
   for (const root of roots) visit(root, 0)
   // A parent cycle has no root; keep those cards rather than dropping them.
   for (const issue of column.issues) visit(issue, 0)
   column.issues = ordered
-  column.depths = depths
 }
 
 // Priority first; among equal priorities the most-discussed ("hot") card

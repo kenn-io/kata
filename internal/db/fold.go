@@ -180,9 +180,18 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 	issue.Owner = cloneStringPtr(in.Owner)
 	setFoldAssignmentExpiry(&issue, in.AssignmentExpiresOn)
 	issue.Priority = cloneInt64Ptr(in.Priority)
+	wasClosed := issue.Status == "closed"
 	setFoldStatus(&issue, in.Status, e, false)
+	if e.Type == "issue.snapshot" && in.Status == "closed" {
+		if in.EffectiveCloseUID != "" || !wasClosed {
+			issue.baselineCloseUID = in.EffectiveCloseUID
+		}
+	} else if in.Status != "closed" {
+		issue.baselineCloseUID = BaselineNoEffectiveClose
+	}
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
+	clearOpenIssueCloseFields(&issue)
 	issue.DeletedAt = cloneStringPtr(in.DeletedAt)
 	if e.Type == "issue.snapshot" && issue.ProjectUID != "" && issue.ProjectUID != e.ProjectUID && in.ShortID != "" {
 		// A snapshot that relocates the issue carries the short ID the hub gave
@@ -247,6 +256,7 @@ func (p *FoldProjection) applyIssueUpdated(e FoldEvent, payload map[string]jsont
 	if closedAt, ok := optionalString(payload["closed_at"]); ok {
 		issue.ClosedAt = closedAt
 	}
+	clearOpenIssueCloseFields(&issue)
 	if deletedAt, ok := optionalString(payload["deleted_at"]); ok {
 		issue.DeletedAt = deletedAt
 	}
@@ -282,11 +292,22 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 	clearFoldAssignmentExpiry(&issue)
 	setFoldAssignmentExpiry(&issue, in.AssignmentExpiresOn)
 	issue.Priority = cloneInt64Ptr(in.Priority)
+	sameClose := in.Status == "closed" && issue.Status == "closed" &&
+		issue.ClosedAt != nil && in.ClosedAt != nil &&
+		SameFederatedTimestamp(*issue.ClosedAt, *in.ClosedAt) &&
+		optionalStringEqual(issue.ClosedReason, in.ClosedReason)
 	if in.Status != "" {
 		setFoldStatus(&issue, in.Status, e, false)
 	}
+	if !sameClose {
+		// A winning adoption restatement that changes close state replaces the
+		// issue from an adoption snapshot (which carries no effective_close_uid),
+		// so revert to closed_at matching for its imported close.
+		issue.baselineCloseUID = ""
+	}
 	issue.ClosedReason = cloneStringPtr(in.ClosedReason)
 	issue.ClosedAt = cloneStringPtr(in.ClosedAt)
+	clearOpenIssueCloseFields(&issue)
 	issue.DeletedAt = cloneStringPtr(in.DeletedAt)
 	advanceIssueUpdatedAt(&issue, in.UpdatedAt)
 	p.Issues[uid] = issue
@@ -417,8 +438,22 @@ func clearFoldAssignmentExpiry(issue *FoldIssue) {
 	issue.AssignmentExpiresOn = nil
 }
 
+func clearOpenIssueCloseFields(issue *FoldIssue) {
+	if issue.Status != "closed" {
+		issue.ClosedReason = nil
+		issue.ClosedAt = nil
+	}
+}
+
 func foldStringPtrEqual(got *string, want string) bool {
 	return got != nil && *got == want
+}
+
+func optionalStringEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func (p *FoldProjection) applyPriority(e FoldEvent, payload map[string]jsontext.Value) {
@@ -461,17 +496,33 @@ func foldClosedAt(e FoldEvent, payload map[string]jsontext.Value) string {
 	return e.CreatedAt
 }
 
-// restoreImportedCloses names the imported close a closed issue rests on: the
-// one made at the time the issue says it was closed.
+// restoreImportedCloses names the close a closed issue rests on: either the one
+// a hub baseline snapshot selected, or (for legacy and adoption snapshots) the
+// imported close made at the time the issue says it was closed.
 func (p *FoldProjection) restoreImportedCloses(ordered []FoldEvent) {
 	for _, e := range ordered {
-		if !IsImportedClose(e.Type, e.HLCPhysicalMS) {
+		if e.Type != "issue.closed" {
 			continue
 		}
 		issue := p.Issues[e.IssueUID]
-		if issue.Status == "closed" && issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
-			issue.StatusIntentUID = e.UID
-			p.Issues[e.IssueUID] = issue
+		if issue.Status != "closed" {
+			continue
+		}
+		switch issue.baselineCloseUID {
+		case BaselineNoEffectiveClose:
+			continue
+		case "":
+			if IsImportedClose(e.Type, e.HLCPhysicalMS) && issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
+				issue.StatusIntentUID = e.UID
+				p.Issues[e.IssueUID] = issue
+			}
+		default:
+			// The hub holds this close live and its spokes hold an imported copy,
+			// so both must match for them to report the same close.
+			if e.UID == issue.baselineCloseUID {
+				issue.StatusIntentUID = e.UID
+				p.Issues[e.IssueUID] = issue
+			}
 		}
 	}
 }
@@ -510,8 +561,10 @@ func (p *FoldProjection) applyDeleted(e FoldEvent, payload map[string]jsontext.V
 func setFoldStatus(issue *FoldIssue, state string, event FoldEvent, explicit bool) {
 	if explicit {
 		issue.StatusIntentUID = event.UID
+		issue.baselineCloseUID = BaselineNoEffectiveClose
 	} else if issue.Status != state {
 		issue.StatusIntentUID = ""
+		issue.baselineCloseUID = BaselineNoEffectiveClose
 	}
 	issue.Status = state
 	issue.StatusClock = ClockOf(event)

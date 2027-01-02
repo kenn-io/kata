@@ -89,7 +89,12 @@ by the daemon. Reviewers MUST enforce all of these invariants:
    configured Origin when one is sent; an absent or empty Origin is accepted
    only on this mint and never with cross-site Fetch Metadata. It must be
    unavailable on non-loopback, proxied, or identity-authenticated
-   deployments. The resulting data authority still requires the split cookie
+   deployments. The one exception is a `web.public_origin` hostname the operator
+   lists in `web.local_hostnames`: it counts as loopback for this mint and for
+   plain HTTP, while the loopback listener, loopback peer, exact Host and Origin,
+   and forwarding-header checks still apply. The daemon cannot verify the local
+   proxy's own bind; that documented limit is not a finding.
+   The resulting data authority still requires the split cookie
    and tab header in item 2 and never grants token administration.
    `kata ui` opens the advertised loopback URL directly; launch credentials,
    secret runtime siblings, credential fragments, and private browser handoffs

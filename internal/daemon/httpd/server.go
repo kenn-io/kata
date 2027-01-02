@@ -155,6 +155,8 @@ type Config struct {
 	// CloseThrottle controls whether the opt-in sibling-burst and repeated-
 	// message guards run on close. Zero-value means "guards off".
 	CloseThrottle CloseThrottlePolicy
+	// DisablePromo turns off the one-time Kenn app notice.
+	DisablePromo bool
 	// FileEvidence configures local roots allowed for file close evidence.
 	FileEvidence config.FileEvidenceConfig
 
@@ -483,7 +485,7 @@ func New(cfg Config, register RegisterRoutes) *Server {
 		noProjectDataRoutes(humaAPI.OpenAPI()))
 	s.authPolicy = policy
 
-	s.baseHandler = withEventTeammate(withHubBusy(mux), policy.SelfAuthenticatedRoutes)
+	s.baseHandler = withEventTeammate(withHubBusy(rejectNULInURL(mux)), policy.SelfAuthenticatedRoutes)
 	s.handler, _ = s.HandlerFor(ListenerPolicy{Kind: ListenerSocket})
 	return s
 }
@@ -770,6 +772,18 @@ func requireJSONMutation(next http.Handler, mcpMounted bool) http.Handler {
 					"Content-Type must be application/json")
 				return
 			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// rejectNULInURL covers the text a write takes from its URL, such as an actor
+// or a label. unmarshalAPIJSON covers request bodies.
+func rejectNULInURL(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if IsMutation(r.Method) && (strings.ContainsRune(r.URL.Path, 0) || strings.Contains(r.URL.RawQuery, "%00")) {
+			api.WriteEnvelope(w, http.StatusBadRequest, "validation", "the URL contains a NUL character (U+0000); remove it and try again")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

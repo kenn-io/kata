@@ -125,6 +125,12 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 				if err := db.ApplyTransactionFence(ctx, tx); err != nil {
 					return err
 				}
+			} else if issueErr != nil {
+				// A private issue never takes the hub's content, so an offer
+				// for the hub's copy would wait for it forever.
+				if retired, err = db.PrivateIssueInStream(ctx, tx, manifest.IssueUID, projectUID); err != nil {
+					return err
+				}
 			}
 			err = nil
 			durable := false

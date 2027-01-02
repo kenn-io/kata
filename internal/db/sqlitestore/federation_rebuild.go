@@ -114,11 +114,11 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 		p.moved.Labels = maps.Clone(p.projection.Labels)
 		db.RestrictFoldProjectWhere(&p.projection, projectUID, func(uid string) bool {
 			decision, ok := result.moved[uid]
-			return !ok || (decision.Joined && (decision.Active || decision.Exists) && !isFederationRehome(decision))
+			return !ok || (decision.TargetID == p.id && decision.Joined && (decision.Active || decision.Exists) && !isFederationRehome(decision))
 		})
 		db.RestrictFoldProjectWhere(&p.moved, projectUID, func(uid string) bool {
 			decision, ok := result.moved[uid]
-			return ok && isFederationRehome(decision)
+			return ok && decision.TargetID == p.id && isFederationRehome(decision)
 		})
 		m.projection = p.projection
 		m.cronAffected = true

@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -175,6 +178,35 @@ func TestClaimMovedAcrossPushPagesRefusedAfterProgress(t *testing.T) {
 	require.NotEmpty(t, f.pending(t, 2), "the target stays pending")
 }
 
+// One source that cannot be pushed does not keep the claim from a task that
+// another source can deliver.
+func TestClaimMovedPastUnreachableSource(t *testing.T) {
+	f := newMoveClaimFixture(t, "busy-source", "source", "destination")
+	f.move(t, f.issue(t, 0, "unreachable"), 0, 2)
+	target := f.move(t, f.issue(t, 1, "target"), 1, 2)
+	finish, err := federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.spoke.DB.InstanceUID(), f.projects[0].ID), f.spoke.DB, f.projects[0].ID)
+	require.NoError(t, err)
+	t.Cleanup(finish)
+	f.claim(t, 2, target)
+	require.Len(t, f.pending(t, 0), 1)
+}
+
+// The source's quarantine can hold another task. The moved task's creation
+// arrived, so the first claim succeeds.
+func TestClaimMovedPastSourceQuarantine(t *testing.T) {
+	f := newMoveClaimFixture(t)
+	held := f.issue(t, 0, "held")
+	event := f.pending(t, 0)[0]
+	_, err := f.spoke.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{
+		ProjectID: f.projects[0].ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID,
+		EventUIDs: []string{event.UID}, Error: "refused", CreatedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	f.claim(t, 1, f.move(t, f.issue(t, 0, "target"), 0, 1))
+	_, err = f.hub.DB.IssueByUID(t.Context(), held.UID, db.IncludeDeletedNo)
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
 // A->B->C->B moves before syncing deliver A, retry B after A's lasting progress,
 // and succeed without spinning when a source makes no progress.
 func TestClaimMovedCycleThroughThirdProject(t *testing.T) {
@@ -312,9 +344,18 @@ func TestClaimMovedAfterEditingSyncedComment(t *testing.T) {
 	require.Equal(t, "edited before move", comments[0].Body)
 }
 
-// When the destination move upload receives 404 and source recovery receives
-// 429, the claim preserves 429 server_busy and the Retry-After delay.
-func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
+// When the hub refuses the move with 404 and then answers 429, for the source or
+// for other work in the destination, the claim preserves 429 server_busy and the
+// Retry-After delay, and sends nothing more.
+func TestClaimMovedRateLimitedPreservesBusy(t *testing.T) {
+	t.Run("source", func(t *testing.T) { checkClaimMovedRateLimited(t, 0, 0) })
+	t.Run("destination", func(t *testing.T) { checkClaimMovedRateLimited(t, 1, 1) })
+}
+
+// checkClaimMovedRateLimited lets one project's first pushes pass and then
+// answers 429 to it.
+func checkClaimMovedRateLimited(t *testing.T, busy int, pass int32) {
+	t.Helper()
 	hub := testenv.New(t)
 	var hubProjects []db.Project
 	for _, name := range []string{"source-busy", "target-busy"} {
@@ -327,9 +368,14 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 	targetURL, err := url.Parse(hub.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(targetURL)
-	sourceIngestPath := fmt.Sprintf("/api/v1/projects/%d/federation/events:ingest", hubProjects[0].ID)
+	busyIngestPath := fmt.Sprintf("/api/v1/projects/%d/federation/events:ingest", hubProjects[busy].ID)
+	var passed, limited, afterLimit atomic.Int32
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == sourceIngestPath {
+		if limited.Load() > 0 {
+			afterLimit.Add(1)
+		}
+		if r.URL.Path == busyIngestPath && passed.Add(1) > pass {
+			limited.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Retry-After", "7")
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -358,12 +404,15 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 
 	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projects[0].ID, Title: "rate-limited move", Author: "tester"})
 	require.NoError(t, err)
+	_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projects[1].ID, Title: "unrelated", Author: "tester"})
+	require.NoError(t, err)
 	moved, err := spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[0].ID, ToProjectID: projects[1].ID, IfMatchRev: issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
 
 	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.IssuePathRef(projects[1].ID, moved.Issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
 	require.Equal(t, "7", resp.Header.Get("Retry-After"))
+	require.Zero(t, afterLimit.Load(), "a busy hub gets no further requests")
 	_, err = hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.ErrorIs(t, err, db.ErrNotFound)
 }

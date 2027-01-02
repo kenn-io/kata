@@ -44,7 +44,7 @@ func (d *Store) publicationSQL() db.IssuePublicationSQL {
 			}
 			defer func() { _ = tx.Rollback() }()
 			// Take the write lock before reading the journal.
-			if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=$1`, projectID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE projects SET created_at=created_at WHERE id=$1`, projectID); err != nil {
 				return err
 			}
 			if err := run(tx); err != nil {

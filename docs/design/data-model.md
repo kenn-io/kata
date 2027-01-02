@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-24
+last_edited: 2027-01-01
 ---
 
 # Data model and durability
@@ -306,6 +306,17 @@ delete issues, comments, or close events, or edit issue or comment text.
 PostgreSQL adds `kata_fold(text)` and stores folded titles, bodies, and comments
 for board search and task pickers while keeping its `unaccent` full-text search.
 
+Schema 75 adds the first event to the unique index on active federation
+quarantines, so a direct spoke can hold several refused groups at once.
+
+Schema 76 adds the partial index `idx_events_issue_status` to both backends. It
+covers only the events that can change an issue's status, so showing a closed
+issue doesn't read its other edits.
+
+Schema 77 changes only PostgreSQL's search function, which now indexes the
+beginning of a text that exceeds PostgreSQL's limit on search data. SQLite
+records the new version.
+
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill
@@ -399,7 +410,11 @@ materialization, can starve paced local writes, and the reverse.
 
 - Read-only transactions, export snapshots and autocommit reads use a separate
   read-only pool so queued writers cannot take every connection a reader needs.
-  Each pool opens up to four SQLite connections on demand and retains them for reuse.
+- HTTP requests that change state look things up through a second read-only
+  pool, so slow searches, digests and exports cannot hold up a write.
+- Connections open on demand and are retained for reuse: up to eight for
+  ordinary reads, and up to four each for writes and for the lookups of
+  requests that change state.
 - Queued writers keep their FIFO position until admitted or their context ends;
   the in-process queue has no timer. Callers that need a bounded wait must
   provide a context deadline.

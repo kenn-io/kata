@@ -349,4 +349,30 @@ describe('QuickCapture', () => {
       'Old authority task',
     )
   })
+
+  it('ignores Escape while adding, as Cancel does', async () => {
+    const submission = Promise.withResolvers<void>()
+    const onClose = vi.fn()
+    render(QuickCapture, {
+      props: {
+        open: true,
+        onClose,
+        onSubmit: () => submission.promise,
+        taskHref,
+        onOpenIssue: vi.fn(),
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Draft task' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', true)
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    submission.reject(new Error('Server unavailable'))
+    await screen.findByRole('alert')
+    expect(input.value).toBe('Draft task')
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
 })

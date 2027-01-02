@@ -54,8 +54,12 @@ const AdoptionMappingsFeature = "adoption_mappings_v1"
 // AdoptionClosesEventFeature identifies hubs that restore historical closes during adoption.
 const AdoptionClosesEventFeature = "adoption_closes_v1"
 
+// BaselineClosesEventFeature identifies spokes that unwrap issue.close_history
+// events carried in a hub baseline.
+const BaselineClosesEventFeature = "baseline_closes_v1"
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature + "," + AdoptionMappingsFeature + "," + AdoptionClosesEventFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature + "," + AdoptionMappingsFeature + "," + AdoptionClosesEventFeature + "," + BaselineClosesEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -502,7 +506,12 @@ func QuietFederationPoll(ctx context.Context, q interface {
 	if in.Metadata || in.IssueUID != "" {
 		return out, false, nil
 	}
-	movedFrom, candidates := federationCandidates(postgres)
+	includeBaselineCloses := RequireEventFeatures(in.Features, BaselineClosesEventFeature) == nil
+	excluded := `e.type<>'sync.reset_required'`
+	if !includeBaselineCloses {
+		excluded = `e.type NOT IN ('sync.reset_required','issue.close_history')`
+	}
+	movedFrom, candidates := federationCandidates(postgres, includeBaselineCloses)
 	candidates = strings.ReplaceAll(candidates, "$3", `(SELECT uid FROM projects WHERE id=$1)`)
 	query := `WITH bounds AS (SELECT COALESCE(MAX(id),0) AS newest FROM events)
  SELECT p.uid, bounds.newest, CASE WHEN bounds.newest<$2 THEN (` + UIEventCursorSQL + `) ELSE bounds.newest END,
@@ -512,7 +521,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
  EXISTS(SELECT 1 FROM meta WHERE key=$3 || p.uid AND CASE WHEN key=$3 || p.uid THEN CAST(value AS BIGINT) END>$2),
  CASE WHEN bounds.newest<=$2 THEN false
  WHEN (SELECT COUNT(*) FROM (SELECT 1 FROM issues WHERE project_id=$1 LIMIT (SELECT newest-$2+1 FROM bounds)) owned) >= bounds.newest-$2
- THEN EXISTS(SELECT 1 FROM events e WHERE e.id>$2 AND e.id<=bounds.newest AND e.type<>'sync.reset_required' AND
+ THEN EXISTS(SELECT 1 FROM events e WHERE e.id>$2 AND e.id<=bounds.newest AND ` + excluded + ` AND
  (e.project_id=$1 OR (SELECT i.project_id FROM issues i WHERE i.uid=e.issue_uid)=$1 OR (e.type='issue.moved' AND ` + movedFrom + `=p.uid)))
  ELSE EXISTS(SELECT 1 FROM (` + candidates + `) candidates WHERE id IS NOT NULL) END
  FROM projects p CROSS JOIN bounds WHERE p.id=$1 AND p.deleted_at IS NULL`
@@ -589,7 +598,11 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 				return out, err
 			}
 		}
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),$2) FROM events WHERE project_id=$1 AND id >= $2 AND type IN (`+FederationSnapshotEventTypesSQL()+`)`, project.ID, binding.ReplayHorizonEventID).Scan(&out.BaselineThroughEventID)
+		baselineTypes := FederationSnapshotEventTypesSQL()
+		if RequireEventFeatures(in.Features, BaselineClosesEventFeature) != nil {
+			baselineTypes = federationSnapshotEventTypesWithoutClosesSQL()
+		}
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),$2) FROM events WHERE project_id=$1 AND id >= $2 AND type IN (`+baselineTypes+`)`, project.ID, binding.ReplayHorizonEventID).Scan(&out.BaselineThroughEventID)
 		return out, err
 	}
 	// A retained issue's explicit history is independent of purge gaps for

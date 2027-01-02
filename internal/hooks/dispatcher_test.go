@@ -34,7 +34,7 @@ func mustNewDispatcher(t *testing.T, hooks []ResolvedHook, cfg Config) (*Dispatc
 		KataHome:        root,
 		DaemonLog:       log.New(logBuf, "", 0),
 		AliasResolver:   func(_ context.Context, _ db.Event) (AliasSnapshot, bool, error) { return AliasSnapshot{}, false, nil },
-		IssueResolver:   func(_ context.Context, _ int64) (IssueSnapshot, error) { return IssueSnapshot{}, nil },
+		IssueResolver:   func(_ context.Context, _ db.Event) (IssueSnapshot, error) { return IssueSnapshot{}, nil },
 		CommentResolver: func(_ context.Context, _ int64) (CommentSnapshot, error) { return CommentSnapshot{}, nil },
 		ProjectResolver: func(_ context.Context, _ int64) (ProjectSnapshot, error) { return ProjectSnapshot{}, nil },
 		Now:             time.Now,
@@ -526,7 +526,7 @@ func TestDispatcher_AliasResolverContext_CancelsOnShutdown(t *testing.T) {
 			}
 			return AliasSnapshot{}, false, nil
 		},
-		IssueResolver:   func(_ context.Context, _ int64) (IssueSnapshot, error) { return IssueSnapshot{}, nil },
+		IssueResolver:   func(_ context.Context, _ db.Event) (IssueSnapshot, error) { return IssueSnapshot{}, nil },
 		CommentResolver: func(_ context.Context, _ int64) (CommentSnapshot, error) { return CommentSnapshot{}, nil },
 		ProjectResolver: func(_ context.Context, _ int64) (ProjectSnapshot, error) { return ProjectSnapshot{}, nil },
 		Now:             time.Now,

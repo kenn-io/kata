@@ -13,12 +13,14 @@
   } from './lib/kata/types'
   import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
+  import { createULID } from './lib/ulid'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
   import { newestTopLevel } from './lib/kata/view'
   import { sortSetting } from './lib/kata/sort'
   import { loadKataTaskColumnVisibility } from './lib/kata/columns'
   import AppShell from './components/AppShell.svelte'
+  import PromoNotice from './components/PromoNotice.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
   import type { MatchingTask } from './components/MatchingTasks.svelte'
@@ -133,7 +135,8 @@
     type UISnapshot,
     type UISnapshotIntent,
   } from './lib/state/snapshot'
-  import { loadPreferences, savePreferences, type Preferences } from './lib/state/preferences'
+  import { preferenceSetting, type Preferences } from './lib/state/preferences'
+  import { themeOptions } from './lib/state/theme'
   import { applicationRoutePath, currentApplicationBaseURL } from './lib/applicationBase'
   import { startSessionEndedReporting } from './lib/session-ended'
 
@@ -143,7 +146,7 @@
   const routePath = applicationRoutePath()
   const mountedApplication = currentApplicationBaseURL().pathname !== '/'
 
-  initTheme({ storageKey: 'kata.kit-ui.theme.v1' })
+  initTheme(themeOptions)
 
   if (window.location.pathname === '/') {
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
@@ -239,7 +242,8 @@
         ? 'host'
         : 'unavailable',
   )
-  let preferences = $state(loadPreferences())
+  const setting = preferenceSetting()
+  const preferences = $derived(setting.value)
   // How many closed issues the board's Closed column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
   let logbookLimit: number | 'all' = logbookPageSize
@@ -296,6 +300,8 @@
     rejectCredentialsAndRequireAuthentication,
   )
   setGeneratedFetch(browserFetch)
+  // A host app that drives the theme, such as the Kenn app, already has this tab.
+  const inHostTab = '__KIT_UI_HOST_THEME_CHOICE__' in globalThis
   let browserTelemetry: ReturnType<typeof startBrowserTelemetry> | undefined
   let stopQuietSubscription: (() => void) | undefined
   let sessionEnded: ReturnType<typeof startSessionEndedReporting> | undefined
@@ -335,6 +341,9 @@
     browserTelemetry?.stop()
     browserTelemetry = undefined
     reportAppOpened()
+  }
+  function reportPromo(event: 'beta_notice_shown' | 'beta_notice_clicked'): void {
+    browserTelemetry?.reportVisit({ event, properties: {} })
   }
   function reportScreenViewed(): void {
     if (destroyed || mode !== 'ready' || !acceptedRoute || !loadSessionCredentials()) return
@@ -428,8 +437,8 @@
     refresh: () => invalidations.refresh(),
     openEvents: () => {
       if (authority?.snapshot) stream.start(authority.cursor)
+      return () => stream.stop()
     },
-    closeEvents: () => stream.stop(),
     wallClockSensitive: () =>
       route.kind !== 'route-error' && route.filters.status.includes('ready'),
   })
@@ -550,7 +559,6 @@
       browserTelemetry?.stop()
       sessionEnded?.stop()
       scheduler.stop()
-      stream.stop()
       invalidations.stop()
       snapshots.abort()
       daemonRosterAbort?.abort()
@@ -563,11 +571,6 @@
       cleanupTheme()
     }
   })
-
-  function updatePreferences(next: Preferences): void {
-    preferences = next
-    savePreferences(next)
-  }
 
   async function login(token: string, requestedPath: string): Promise<void> {
     const session = await exchangeLoginToken(token, requestedPath)
@@ -891,7 +894,7 @@
             title,
             projectUID: project.uid,
             ...(parent ? { parentIssueUID: parent.issueUID } : {}),
-            key: globalThis.crypto.randomUUID(),
+            key: createULID(),
           }
     pendingCreate = create
     const options = { draft: title, createKey: create.key, actionKind: 'issue_created' }
@@ -1046,9 +1049,7 @@
     if (!target) return false
     const identity = commentRetryIdentity(uid, body, reply)
     const comment =
-      pendingComment?.identity === identity
-        ? pendingComment
-        : { identity, key: crypto.randomUUID() }
+      pendingComment?.identity === identity ? pendingComment : { identity, key: createULID() }
     pendingComment = comment
     const accepted = await runTaskMutation({ draft: body }, (context) =>
       createComment(
@@ -1327,7 +1328,7 @@
   // two steps of one move; the renewed session is the same browser user, and
   // every guarded step still checks the revision, so nothing the board did not
   // show can be overwritten.
-  function moveBoardIssue(
+  async function moveBoardIssue(
     issue: KataTaskSummary,
     plan: BoardMovePlan,
     run: typeof runTaskMutation = runMutation,
@@ -1335,7 +1336,8 @@
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
-    return run({ draft: plan }, async (context) => {
+    let partial = false
+    const accepted = await run({ draft: plan }, async (context) => {
       let revision = issue.revision
       const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
@@ -1369,6 +1371,7 @@
         result = await step()
         if (result.status < 200 || result.status >= 300) break
         if (index === steps.length - 1) break
+        partial = true
         // The check guards the next step, so the last step skips it: a claim
         // that first clears an expired assignment moves the revision by two.
         // Otherwise each write moves the revision by exactly one, or not at
@@ -1387,6 +1390,8 @@
       }
       return result
     })
+    if (!accepted && partial && mutationState.kind === 'domain-error') await refreshSnapshot(true)
+    return accepted
   }
 
   // The issue revision a write returned, so the next step can expect it.
@@ -1457,7 +1462,7 @@
     const create =
       pendingBoardCreate?.identity === identity
         ? pendingBoardCreate
-        : { identity, key: globalThis.crypto.randomUUID() }
+        : { identity, key: createULID() }
     pendingBoardCreate = create
     const accepted = await runMutation(
       { draft: title, createKey: create.key, actionKind: 'issue_created' },
@@ -1677,7 +1682,6 @@
     if (authenticationRecoveryPending || loadSessionCredentials() !== undefined) return false
     fenceCredentialAudit()
     scheduler.stop()
-    stream.stop()
     invalidations.pause()
     if (!snapshots.state.authenticationRequired) snapshots.markAuthenticationRequired()
     returnPath = window.location.pathname + window.location.search
@@ -1737,7 +1741,6 @@
 
   async function startAuthority(): Promise<boolean> {
     scheduler.stop()
-    stream.stop()
     const daemonAvailable = await loadDaemonRoster()
     if (destroyed || !daemonAvailable) return false
     const accepted = await invalidations.resume()
@@ -1880,7 +1883,6 @@
     localSignInRefused = false
     daemonError = undefined
     scheduler.stop()
-    stream.stop()
     invalidations.pause()
     fenceCredentialAudit()
     clearLoadedData()
@@ -2253,7 +2255,7 @@
           onSelectDaemon={(id: string) => void switchDaemon(id)}
           onOpenDaemon={() => void refreshDaemonRoster()}
           onRetryConnection={retryConnection}
-          onPreferencesChange={updatePreferences}
+          onPreferencesChange={(next: Preferences) => setting.set(next)}
           {ownerOptions}
           onNavigate={navigate}
           onShowAround={createGettingStarted}
@@ -2293,3 +2295,7 @@
     {/if}
   {/if}
 </main>
+<!-- An anonymous viewer has no session, so its claim would open the sign-in page. -->
+{#if mode === 'ready' && !versionMismatch && !inHostTab && loadSessionCredentials() !== undefined}
+  <PromoNotice fetch={browserFetch} onReport={reportPromo} />
+{/if}

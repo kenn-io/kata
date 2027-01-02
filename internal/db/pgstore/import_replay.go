@@ -86,7 +86,7 @@ func (s *Store) importReplayTx(
 	for _, record := range records {
 		skip, err := s.importReplayRecord(ctx, tx, record, opts, skippedLinkIDs, sequenceFloors)
 		if err != nil {
-			return err
+			return nameNULRecord(err, record, records)
 		}
 		switch skip {
 		case replayLinkMissingPeer:
@@ -148,11 +148,6 @@ func (s *Store) importReplayTx(
 	}
 	if err := pgReplayEnsureSystemProject(ctx, tx); err != nil {
 		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO meta(key,value) VALUES('instance_uid',$1) ON CONFLICT(key) DO NOTHING`,
-		preservedInstanceUID); err != nil {
-		return fmt.Errorf("restore target instance_uid: %w", mapSQLError(err, nil))
 	}
 	if !opts.MergeProject {
 		if err := pgReplayRestoreInstanceCreatedAt(ctx, tx, preservedInstanceUID, preservedCreatedAt); err != nil {
@@ -249,6 +244,12 @@ func (s *Store) pgReplayClearTarget(
 	if _, err := tx.ExecContext(ctx,
 		`TRUNCATE TABLE `+strings.Join(quotedAll, ", ")+` RESTART IDENTITY`); err != nil {
 		return "", "", fmt.Errorf("clear import target: %w", mapSQLError(err, nil))
+	}
+	// Receipts and bridge settings are checked against the target's identity
+	// while they are replayed.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO meta(key,value) VALUES('instance_uid',$1)`, preservedInstanceUID); err != nil {
+		return "", "", fmt.Errorf("restore target instance_uid: %w", mapSQLError(err, nil))
 	}
 	return preservedInstanceUID, preservedCreatedAt, nil
 }

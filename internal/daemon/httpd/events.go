@@ -511,7 +511,7 @@ func FoldIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue, 
 	historyCtx := db.WithExposedIssues(db.WithAuthorizedProjects(ctx, nil))
 	for {
 		rows, err := store.EventsAfter(historyCtx, db.EventsAfterParams{
-			AfterID: afterID, IssueUID: issue.UID, Limit: batchLimit,
+			AfterID: afterID, IssueUID: issue.UID, StatusHistory: true, Limit: batchLimit,
 		})
 		if err != nil {
 			return nil, err

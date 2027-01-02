@@ -8,6 +8,7 @@
     Button,
     Checkbox,
     Chip,
+    ConfirmDialog,
     CopyCommand,
     Disclosure,
     Notice,
@@ -151,8 +152,10 @@
     }
   }
 
+  let revoking = $state.raw<TokenOut>()
+
   async function revoke(token: TokenOut): Promise<void> {
-    if (!onMutation || pending || !confirm(`Revoke ${token.name || token.actor}?`)) return
+    if (!onMutation || pending) return
     if (
       await onMutation({ id: token.id }, (context) =>
         revokeToken({ id: token.id }, { headers: context.headers }),
@@ -406,7 +409,7 @@
                   class="text-action"
                   aria-label={`Revoke ${token.name || token.actor}`}
                   disabled={pending}
-                  onclick={() => void revoke(token)}>Revoke…</button
+                  onclick={() => (revoking = token)}>Revoke…</button
                 >
               {/if}
             </div>
@@ -454,6 +457,20 @@
     {/if}
   </SettingsSection>
 </div>
+
+{#if revoking}
+  <ConfirmDialog
+    open
+    title={`Revoke ${revoking.name || revoking.actor}?`}
+    confirmLabel="Revoke token"
+    onconfirm={() => {
+      const token = revoking
+      revoking = undefined
+      if (token) void revoke(token)
+    }}
+    oncancel={() => (revoking = undefined)}
+  />
+{/if}
 
 <style>
   .credential-audit {

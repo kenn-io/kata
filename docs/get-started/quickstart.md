@@ -31,6 +31,10 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 See [Install](install.md) for package upgrades and alternative installation
 methods, including PyPI.
 
+Kata works on its own, and even better with the Kenn app, which is free and adds
+session history, background commit review, and PR triage to your coding agents.
+[Join the private beta](https://kenn.io/#waitlist).
+
 Next, move into a workspace, bind it to a kata project, and create your first
 issue:
 
@@ -158,9 +162,9 @@ installation and both authentication options.
 ## Load the contract in every session
 
 In Kata 0.24.0 and later, you can load Kata's contract automatically in Claude
-Code and Codex sessions that start inside a kata workspace on this machine.
-Setup selects whichever tools are installed, and sessions in other directories
-stay silent:
+Code and Codex sessions that start inside a kata workspace on this machine. In
+releases after 0.28.0, setup also connects oh-my-pi and OpenCode. Setup selects
+whichever tools are installed, and sessions in other directories stay silent:
 
 ```sh
 kata agent setup

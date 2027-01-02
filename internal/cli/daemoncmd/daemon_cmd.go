@@ -73,7 +73,7 @@ import (
 // NewDaemonCmd builds the `kata daemon` command.
 func NewDaemonCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "daemon", Short: "manage the kata daemon"}
-	cmd.AddCommand(daemonLocalEmbeddingsCmd(), daemonStartCmd(), daemonStatusCmd(), daemonLocateCmd(), daemonStopCmd(), daemonRestartCmd(), daemonReloadCmd(), daemonLogsCmd(), daemonDiagnoseCmd(), daemonRecoverCmd())
+	cmd.AddCommand(daemonRemoteCmd(), daemonLocalEmbeddingsCmd(), daemonStartCmd(), daemonStatusCmd(), daemonLocateCmd(), daemonStopCmd(), daemonRestartCmd(), daemonReloadCmd(), daemonLogsCmd(), daemonDiagnoseCmd(), daemonRecoverCmd())
 	return cmd
 }
 
@@ -324,6 +324,9 @@ func daemonStartCmd() *cobra.Command {
 			}
 			if err == nil {
 				err = writeDaemonWebURL(cmd.OutOrStdout(), out.WebURL)
+			}
+			if err == nil {
+				cli.ShowPromo(cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
 			return err
 		},
@@ -1083,6 +1086,9 @@ func daemonRestartCmd() *cobra.Command {
 				if err == nil {
 					err = writeDaemonWebURL(cmd.OutOrStdout(), out.WebURL)
 				}
+				if err == nil {
+					cli.ShowPromo(cmd.OutOrStdout(), cmd.ErrOrStderr())
+				}
 			}
 			return err
 		},
@@ -1555,21 +1561,12 @@ func runDaemonProcess(
 			return fmt.Errorf("daemon already running pid=%d; wait for it to exit before starting another daemon; runtime record: %s; remove that file if no kata daemon owns that PID", record.PID, record.SourcePath)
 		}
 	}
+	// Competing starts must fail at the bind instead of queuing for ownership.
 	listener := startup.Listener
-	if listener == nil {
-		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
-			if preferred := httpd.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
-				preferredEndpoint := endpoint
-				preferredEndpoint.Address = preferred
-				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-				if err != nil {
-					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
-				}
-			}
-		}
-		if listener == nil {
-			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-		}
+	_, port, _ := net.SplitHostPort(endpoint.Address)
+	n, portErr := strconv.Atoi(port)
+	if listener == nil && (endpoint.Network != kitdaemon.NetworkTCP || portErr != nil || n != 0 || startup.Web.PublicOrigin != "") {
+		listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
 		// The address structure holds the path and its terminating zero.
 		if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; endpoint.IsUnix() && len(endpoint.Address) > limit && errors.Is(err, syscall.EINVAL) {
 			return fmt.Errorf("daemon socket path is too long for this operating system (%d bytes, limit %d): %s; set XDG_RUNTIME_DIR to a short directory",
@@ -1585,8 +1582,8 @@ func runDaemonProcess(
 				return fmt.Errorf("restrict daemon socket permissions: %w", err)
 			}
 		}
+		defer func() { _ = listener.Close() }()
 	}
-	defer func() { _ = listener.Close() }()
 
 	// Wrap ctx with a local cancel so platform-specific shutdown watchers
 	// (e.g. the Windows named-event fired by `kata daemon stop`) can drive
@@ -1622,6 +1619,18 @@ func runDaemonProcess(
 		}
 	}()
 
+	// Only the owner may replace the saved port. Close it before releasing
+	// ownership so a replacement can bind the same port.
+	if listener == nil {
+		listener, err = httpd.ListenWithSavedPort(ctx, endpoint.Address, filepath.Join(ns.DataDir, "daemon.port"), func(ctx context.Context, network, address string) (net.Listener, error) {
+			return listenPrimaryDaemon(ctx, kitdaemon.Endpoint{Network: network, Address: address}, kitdaemon.WithRuntimeStore(runtimeStore))
+		})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = listener.Close() }()
+	}
+
 	dbPath := startup.DBPath
 	startup.StoreConfig.RequireMigrationConsent = version.IsDevelopment() && !allowDevMigration
 	store, err := storeopen.OpenWithConfig(ctx, dbPath, startup.StoreConfig, db.Serving())
@@ -1647,26 +1656,29 @@ func runDaemonProcess(
 	}
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
-	webEndpoint, err := httpd.ResolveWebEndpoint(httpd.WebEndpointOptions{
+	webOptions := httpd.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
-		ReuseAddr:   startedForRestartWeb,
+		DataDir:     ns.DataDir,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
-	})
+	}
+	webEndpoint, err := httpd.ResolveWebEndpoint(ctx, webOptions)
 	if err != nil {
 		return err
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()
 	}
-	if restart != nil && startup.Web.PublicOrigin == "" {
-		if webEndpoint.Shared {
-			if httpd.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
-				restart.primaryAddr = runtimeEndpoint.Address
-			}
-		} else if !webEndpoint.OriginStable {
-			restart.webAddr = webEndpoint.Endpoint.Address
+	browserEndpoint := webEndpoint
+	if webEndpoint.Shared && !insecureReadonly {
+		local, err := httpd.ResolveLocalWebEndpoint(ctx, webOptions, dcfg.Auth)
+		if err != nil {
+			return err
+		}
+		if local.Listener != nil {
+			defer func() { _ = local.Listener.Close() }()
+			browserEndpoint = local
 		}
 	}
 	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
@@ -1740,16 +1752,29 @@ func runDaemonProcess(
 		return err
 	}
 
-	allowLocalSession := webEndpoint.AllowsLocalSession(dcfg.Auth)
-	allowTrustedProxySession := webEndpoint.AllowsTrustedProxySession(dcfg.Auth)
+	webPolicy := func(endpoint httpd.WebEndpoint) httpd.ListenerPolicy {
+		allowLocal := endpoint.AllowsLocalSession(dcfg.Auth)
+		policy := httpd.ListenerPolicy{
+			Kind:                  httpd.ListenerBrowser,
+			Origin:                endpoint.Origin,
+			OriginStable:          endpoint.OriginStable,
+			RequireBrowserSession: true,
+			AllowLocalSession:     allowLocal,
+			WebAuthentication:     webAuthenticationMode(insecureReadonly, allowLocal, endpoint.AllowsTrustedProxySession(dcfg.Auth), dcfg.Auth.Token),
+		}
+		if endpoint.Shared {
+			policy.Kind = httpd.ListenerSharedTCP
+			policy.BackendAuthority = runtimeEndpoint.Address
+			policy.AllowedHosts = append([]string(nil), dcfg.Web.AllowedHosts...)
+		}
+		return policy
+	}
+	browserPolicy := webPolicy(browserEndpoint)
 	updates := "sse"
 	if insecureReadonly {
 		updates = "poll"
 	}
-	webAuthentication := webAuthenticationMode(
-		insecureReadonly, allowLocalSession, allowTrustedProxySession, dcfg.Auth.Token,
-	)
-	webCapabilities := []string{webAuthentication, updates}
+	webCapabilities := []string{browserPolicy.WebAuthentication, updates}
 	webHandler, releaseAssets, err := kataweb.NewEmbeddedHandlerWithReleaseStatus()
 	if err != nil {
 		return fmt.Errorf("build embedded web handler: %w", err)
@@ -1758,8 +1783,8 @@ func runDaemonProcess(
 		webCapabilities = append(webCapabilities, daemonruntime.WebCapabilityPlaceholderAssets)
 	}
 	webRuntime, err := httpd.NewWebRuntime(httpd.WebRuntimeOptions{
-		Origin:       webEndpoint.Origin,
-		OriginStable: webEndpoint.OriginStable,
+		Origin:       browserEndpoint.Origin,
+		OriginStable: browserEndpoint.OriginStable,
 		Capabilities: webCapabilities,
 	})
 	if err != nil {
@@ -1838,7 +1863,9 @@ func runDaemonProcess(
 	publisher := httpd.NewEventPublisher(broadcaster, disp)
 	var current atomic.Pointer[daemonSearch]
 	startSearch := func(ec config.EmbeddingsConfig, client *embedding.Client, path string) (config.EmbeddingsConfig, *embedding.Client, error) {
+		ctx, cancel := context.WithCancel(ctx)
 		if fallback, other, vectors, use, err := sharedNomicFallback(ctx, store, ec, dbPath); err != nil {
+			cancel()
 			return ec, nil, fmt.Errorf("select shared embedding model: %w", err)
 		} else if use {
 			ec, client, path = fallback, other, vectors
@@ -1853,9 +1880,19 @@ func runDaemonProcess(
 		}
 		emb, idx, health, wake, err := startEmbeddingReconciler(ctx, workers, waitableDrainAdmission, ec, client, path, store, broadcaster, daemonLog, publisher)
 		if err != nil {
+			cancel()
 			return ec, nil, err
 		}
-		current.Store(&daemonSearch{settings: ec, Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off})
+		stop := func() {
+			cancel()
+			if idx != nil {
+				idx.Retire()
+			}
+		}
+		old := current.Swap(&daemonSearch{settings: ec, stop: stop, Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off})
+		if old != nil && old.stop != nil {
+			old.stop()
+		}
 		return ec, emb, nil
 	}
 	if _, _, err := startSearch(dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath); err != nil {
@@ -1887,6 +1924,7 @@ func runDaemonProcess(
 	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
 	settings.backupError = backups.Error
+	settings.backupPrepared = backups.Prepared
 	// installReloadSource is platform-specific: SIGHUP delivery on Unix,
 	// a named reload event pumped onto the channel on Windows. See
 	// daemon_signaling_{unix,windows}.go.
@@ -2020,7 +2058,11 @@ func runDaemonProcess(
 	docbankClient := docbank.New(dcfg.Docbank)
 	var mcpHandler http.Handler
 	if dcfg.MCP.Enabled {
-		mcpHandler, err = mcpcmd.NewDaemonMCPHandler(ctx, store, dcfg.MCP, startup.MCPToken, runtimeEndpoint, dcfg.Auth)
+		handler, stopMCP, err := mcpcmd.NewDaemonMCPHandler(ctx, store, dcfg.MCP, startup.MCPToken, runtimeEndpoint, dcfg.Auth)
+		mcpHandler = handler
+		if err == nil {
+			defer stopMCP()
+		}
 		rec.Metadata["mcp"] = "serving"
 		if err != nil {
 			mcpHandler = mcpcmd.DaemonMCPUnavailableHandler(err)
@@ -2035,7 +2077,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		dataDir: ns.DataDir, dsn: dbPath, embeddings: current.Load().settings, embedder: current.Load().Embedder, activate: startSearch, idle: idleAdmission, bindings: store.ListFederationBindings,
+		dsn: dbPath, embeddings: current.Load().settings, embedder: current.Load().Embedder, activate: startSearch, idle: idleAdmission, bindings: store.ListFederationBindings,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
@@ -2070,7 +2112,6 @@ func runDaemonProcess(
 				},
 			})
 		}
-		localSetup.restart = func() error { return startRestart(localSetup.restartExited) }
 		settings.restart = func(requestCtx context.Context) error {
 			if err := validateDaemonReplacement(requestCtx, restart.executable, nil); err != nil {
 				return err
@@ -2162,6 +2203,7 @@ func runDaemonProcess(
 		ExternalRootWake:       externalRootWake,
 		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
 		FederationHubClient:    federation.CredentialHTTPClient,
+		DisablePromo:           dcfg.DisablePromo,
 		CloseThrottle: httpd.CloseThrottlePolicy{
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
@@ -2212,31 +2254,15 @@ func runDaemonProcess(
 	}()
 
 	mainPolicy := httpd.ListenerPolicy{Kind: httpd.ListenerSocket}
+	if webEndpoint.Shared {
+		mainPolicy = webPolicy(webEndpoint)
+	}
 	if err := backups.Start(dcfg.Backup); err != nil {
 		return err
 	}
 	bindings := []httpd.ListenerBinding{{Listener: listener, Policy: mainPolicy}}
-	if webEndpoint.Shared {
-		bindings[0].Policy = httpd.ListenerPolicy{
-			Kind:                  httpd.ListenerSharedTCP,
-			Origin:                webEndpoint.Origin,
-			BackendAuthority:      runtimeEndpoint.Address,
-			AllowedHosts:          append([]string(nil), dcfg.Web.AllowedHosts...),
-			RequireBrowserSession: true,
-			AllowLocalSession:     allowLocalSession,
-			WebAuthentication:     webAuthentication,
-		}
-	} else {
-		bindings = append(bindings, httpd.ListenerBinding{
-			Listener: webEndpoint.Listener,
-			Policy: httpd.ListenerPolicy{
-				Kind:                  httpd.ListenerBrowser,
-				Origin:                webEndpoint.Origin,
-				RequireBrowserSession: true,
-				AllowLocalSession:     allowLocalSession,
-				WebAuthentication:     webAuthentication,
-			},
-		})
+	if browserEndpoint.Listener != nil {
+		bindings = append(bindings, httpd.ListenerBinding{Listener: browserEndpoint.Listener, Policy: browserPolicy})
 	}
 
 	var federationIngressAddress string
@@ -2284,6 +2310,8 @@ func runDaemonProcess(
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
 			workers.Start()
+			// Only a foreground start in a terminal passes the notice's own checks.
+			cli.ShowPromo(os.Stdout, os.Stderr)
 			return nil
 		})
 	}
@@ -2969,12 +2997,9 @@ func runtimeEndpointForListener(endpoint kitdaemon.Endpoint, listener net.Listen
 	if endpoint.Network != "tcp" {
 		return endpoint
 	}
-	host, port, err := net.SplitHostPort(endpoint.Address)
+	host, _, err := net.SplitHostPort(endpoint.Address)
 	if err != nil {
 		return kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: listener.Addr().String()}
-	}
-	if port != "0" {
-		return endpoint
 	}
 	_, boundPort, err := net.SplitHostPort(listener.Addr().String())
 	if err != nil {

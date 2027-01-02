@@ -311,7 +311,7 @@ func (d *Store) ingestFederationEventsOnce(
 		if repeated != nil {
 			// A newer copy becomes ordinary hub events, written after the
 			// batch's own events below.
-			current, err := d.federationIssueSnapshotPayload(ctx, tx, *repeated)
+			current, err := d.federationAdoptionIssueSnapshotPayload(ctx, tx, *repeated)
 			if err != nil {
 				return db.FederationIngestResult{}, err
 			}

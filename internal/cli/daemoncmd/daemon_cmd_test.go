@@ -3,6 +3,7 @@ package daemoncmd
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -267,21 +268,19 @@ local = true
 	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
 }
 
-func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
+// An unset shell variable must not make a command act on the default daemon.
+// The home is empty, so a regression has no daemon to stop.
+func TestBlankDaemonFlagIsRefused(t *testing.T) {
 	clitest.ResetFlags(t)
-	home := clitest.SetupKataEnv(t)
-	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := realdaemon.PipeServer(t)
-	t.Cleanup(cleanup)
-	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
-
-	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(),
-		"--daemon", "  ", "daemon", "locate", "--json")
-
-	var got daemonLocateOutput
-	require.NoError(t, json.Unmarshal(out, &got))
-	assert.Equal(t, "daemon_flag", got.Source)
-	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
+	clitest.SetupKataEnv(t)
+	for _, command := range []string{"daemon stop", "daemon locate"} {
+		for _, name := range []string{"", "  "} {
+			args := append([]string{"--daemon", name}, strings.Fields(command)...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Contains(t, ce.Message, "--daemon must not be empty")
+		}
+	}
 }
 
 func TestDaemonLocate_JSONReportsActiveRemoteWithoutResolvingCatalogToken(t *testing.T) {
@@ -934,7 +933,8 @@ func TestDaemonStart_RuntimeRecordSerializesUnixAddressAsURL(t *testing.T) {
 }
 
 func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
-	_, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
+	ns, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:00")
+	assert.NotEqual(t, "127.0.0.1:00", got.Address)
 
 	host, port, err := net.SplitHostPort(got.Address)
 	require.NoError(t, err)
@@ -942,6 +942,10 @@ func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", host)
 	assert.NotEqual(t, "0", port)
 	assert.NotContains(t, got.Address, "://")
+
+	saved, err := os.ReadFile(filepath.Join(ns.DataDir, "daemon.port"))
+	require.NoError(t, err)
+	assert.Equal(t, strings.TrimSpace(string(saved)), port)
 }
 
 func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) {
@@ -989,15 +993,20 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	require.ErrorIs(t, err, os.ErrNotExist, "idle exit left a discoverable runtime record")
 }
 
-func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows daemons listen on TCP")
-	}
+func useShortRuntimeDir(t *testing.T) {
+	t.Helper()
 	// Short, to stay within the Unix socket path limit.
 	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+}
+
+func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows daemons listen on TCP")
+	}
+	useShortRuntimeDir(t)
 
 	// Leave the socket as umask 022 would, without changing the process umask.
 	originalListen := listenPrimaryDaemon
@@ -1019,6 +1028,7 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 
 func TestDaemonDoesNotPublishRuntimeBeforeEmbeddingInitializationCompletes(t *testing.T) {
 	clitest.ResetFlags(t)
+	useShortRuntimeDir(t)
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -1049,7 +1059,7 @@ model = "example-model"
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
-		done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false)
+		done <- runDaemonWithListen(ctx, "", false, false)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -1074,6 +1084,15 @@ model = "example-model"
 	require.ErrorIs(t, err, os.ErrNotExist,
 		"daemon advertised readiness while embedding initialization was blocked")
 
+	if runtime.GOOS != "windows" {
+		// A second start must lose at the socket while the first daemon
+		// owns the store but hasn't published its runtime record yet.
+		startCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		err := runDaemonProcess(startCtx, "", false, false, false, nil, io.Discard)
+		require.ErrorContains(t, err, "already listening")
+	}
+
 	releaseOnce.Do(func() { close(releaseInitialization) })
 	select {
 	case runErr := <-done:
@@ -1085,19 +1104,180 @@ model = "example-model"
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
+	t.Setenv("KATA_AUTH_TOKEN", "example-token")
+	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
+	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = occupied.Close() })
+	t.Setenv("KATA_WEB_LISTEN", occupied.Addr().String())
+	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
+	local := record.Metadata["web_origin"]
+	require.True(t, strings.HasPrefix(local, "http://127.0.0.1:"), local)
+	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
+
+	shared := "http://" + record.Address
+	_, port, err := net.SplitHostPort(record.Address)
+	require.NoError(t, err)
+	do := func(origin, method, path string, headers http.Header, want int) *http.Response {
+		t.Helper()
+		target := origin
+		if origin == shared {
+			// Connect to the wildcard listener over loopback while preserving its Host.
+			target = "http://127.0.0.1:" + port
+		}
+		var body io.Reader
+		if method == http.MethodPost {
+			body = strings.NewReader("{}")
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, target+"/api/v1/ui/"+path, body)
+		require.NoError(t, err)
+		req.Host = strings.TrimPrefix(origin, "http://")
+		req.Header = headers.Clone()
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		require.Equal(t, want, resp.StatusCode, "%s %s", origin, path)
+		return resp
+	}
+
+	const snapshot = "snapshot?view=all-open"
+	for origin, auth := range map[string]string{local: "loopback", shared: "login"} {
+		resp := do(origin, http.MethodGet, snapshot, http.Header{"Origin": {origin}}, http.StatusUnauthorized)
+		assert.Equal(t, origin, resp.Header.Get(daemonruntime.WebOriginHeader))
+		assert.Equal(t, auth, resp.Header.Get(daemonruntime.WebAuthenticationHeader))
+	}
+	do(shared, http.MethodPost, "session/local", http.Header{"Origin": {shared}}, http.StatusNotFound)
+	login := do(local, http.MethodPost, "session/local", http.Header{"Origin": {local}}, http.StatusOK)
+	var session api.UISessionResponse
+	require.NoError(t, json.NewDecoder(login.Body).Decode(&session))
+	require.NotEmpty(t, login.Cookies())
+	headers := http.Header{httpd.WebSessionHeader: {session.Session}}
+	cookie := login.Cookies()[0]
+	headers.Set("Cookie", cookie.Name+"="+cookie.Value)
+	do(shared, http.MethodGet, snapshot, headers, http.StatusUnauthorized)
+	for origin, auth := range map[string]http.Header{local: headers, shared: {"Authorization": {"Bearer example-token"}}} {
+		resp := do(origin, http.MethodGet, snapshot, auth, http.StatusOK)
+		var policy httpd.UIPolicy
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
+		assert.Equal(t, origin, policy.Origin)
+		assert.True(t, policy.OriginStable)
+	}
+}
+
+// A declared local hostname signs the browser in without a token, but only for
+// direct loopback requests that carry its exact Host and Origin.
+func TestDaemonLocalHostnameSignsInWithoutToken(t *testing.T) {
+	for _, listen := range []string{"", "127.0.0.1:0"} {
+		t.Run(cmp.Or(listen, "browser listener"), func(t *testing.T) {
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
+			t.Setenv("PORT", "")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			if listen == "" {
+				if runtime.GOOS == "windows" {
+					t.Skip("Windows uses the shared TCP listener")
+				}
+				// t.TempDir is too long for a Unix socket path.
+				runtimeDir, err := os.MkdirTemp("", "kata")
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
+				t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+			}
+			free, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			address := free.Addr().String()
+			require.NoError(t, free.Close())
+			if listen != "" {
+				listen = address
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(
+				"[web]\nlisten = \""+address+"\"\npublic_origin = \"http://kata.example\"\nlocal_hostnames = [\"kata.example\"]\n",
+			), 0o600))
+			_, record := startDaemonAndReadRuntimeRecord(t, listen, false)
+			assert.Equal(t, "http://kata.example", record.Metadata["web_origin"])
+			require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
+
+			do := func(method, path, host string, headers http.Header, want int) *http.Response {
+				t.Helper()
+				var body io.Reader
+				if method == http.MethodPost {
+					body = strings.NewReader("{}")
+				}
+				req, err := http.NewRequestWithContext(t.Context(), method, "http://"+address+path, body)
+				require.NoError(t, err)
+				req.Host = host
+				req.Header = headers.Clone()
+				if body != nil {
+					req.Header.Set("Content-Type", "application/json")
+				}
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = resp.Body.Close() })
+				require.Equal(t, want, resp.StatusCode, "%s %s", host, path)
+				return resp
+			}
+
+			const (
+				mint     = "/api/v1/ui/session/local"
+				snapshot = "/api/v1/ui/snapshot?view=all-open"
+			)
+			origin := http.Header{"Origin": {"http://kata.example"}}
+			challenge := do(http.MethodGet, snapshot, "kata.example", origin, http.StatusUnauthorized)
+			assert.Equal(t, "loopback", challenge.Header.Get(daemonruntime.WebAuthenticationHeader))
+			do(http.MethodPost, mint, "rebind.example", http.Header{"Origin": {"http://rebind.example"}}, http.StatusBadRequest)
+			do(http.MethodPost, mint, "kata.example", http.Header{"Origin": {"http://rebind.example"}}, http.StatusForbidden)
+			do(http.MethodPost, mint, "kata.example",
+				http.Header{"Origin": {"http://kata.example"}, "X-Forwarded-For": {"192.0.2.10"}}, http.StatusNotFound)
+
+			login := do(http.MethodPost, mint, "kata.example", origin, http.StatusOK)
+			var session api.UISessionResponse
+			require.NoError(t, json.NewDecoder(login.Body).Decode(&session))
+			require.NotEmpty(t, login.Cookies())
+			cookie := login.Cookies()[0]
+			do(http.MethodGet, snapshot, "kata.example", http.Header{
+				httpd.WebSessionHeader: {session.Session}, "Cookie": {cookie.Name + "=" + cookie.Value},
+			}, http.StatusOK)
+			_, err = os.Stat(filepath.Join(home, "auth-token"))
+			require.ErrorIs(t, err, os.ErrNotExist, "a local hostname needs no daemon token")
+		})
+	}
+}
+
+func TestDaemonInsecureReadonlyKeepsSharedBrowserAddress(t *testing.T) {
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	_, record := readDaemonRuntimeRecord(t, "0.0.0.0:0", true)
+	require.Equal(t, "http://"+record.Address, record.Metadata["web_origin"])
+	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "readonly")
+}
+
 type daemonRuntimeRecordJSON struct {
-	Network string `json:"network"`
-	Address string `json:"address"`
+	Metadata map[string]string `json:"metadata"`
+	Network  string            `json:"network"`
+	Address  string            `json:"address"`
 }
 
 func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {
+	t.Helper()
+	return readDaemonRuntimeRecord(t, listen, false)
+}
+
+func readDaemonRuntimeRecord(t *testing.T, listen string, insecureReadonly bool) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {
 	t.Helper()
 	clitest.ResetFlags(t)
 	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	return startDaemonAndReadRuntimeRecord(t, listen, insecureReadonly)
+}
 
-	startTestDaemonWithListen(t, listen)
+func startDaemonAndReadRuntimeRecord(t *testing.T, listen string, insecureReadonly bool) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {
+	t.Helper()
+	startTestDaemonWithMode(t, listen, insecureReadonly)
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -2143,6 +2323,11 @@ func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, 
 
 func startTestDaemonWithListen(t *testing.T, listen string) <-chan error {
 	t.Helper()
+	return startTestDaemonWithMode(t, listen, false)
+}
+
+func startTestDaemonWithMode(t *testing.T, listen string, insecureReadonly bool) <-chan error {
+	t.Helper()
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
 		return &clitest.FakeTelemetryReporter{}
@@ -2153,7 +2338,7 @@ func startTestDaemonWithListen(t *testing.T, listen string) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- runDaemonWithListen(ctx, listen, false, false)
+		done <- runDaemonWithListen(ctx, listen, insecureReadonly, false)
 	}()
 	t.Cleanup(func() {
 		cancel()

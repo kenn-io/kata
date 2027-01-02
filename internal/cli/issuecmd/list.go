@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -44,6 +45,12 @@ For what to work on next, use kata ready or kata next instead.`,
 			if sortOrder != "" && sortOrder != "oldest" && sortOrder != "created" {
 				return &cli.Error{Message: "--sort must be oldest or created", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
+			if status != "open" && status != "closed" && status != "all" {
+				return &cli.Error{Message: "--status must be open, closed or all", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+			}
+			if slices.ContainsFunc(meta, func(filter string) bool { return strings.TrimSpace(filter) == "" }) {
+				return &cli.Error{Message: "--meta must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+			}
 			if priorityUnset && (cmd.Flags().Changed("priority") || cmd.Flags().Changed("max-priority")) {
 				return &cli.Error{Message: "--priority-unset is mutually exclusive with --priority and --max-priority", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
@@ -62,7 +69,7 @@ For what to work on next, use kata ready or kata next instead.`,
 			if unowned && owner != "" {
 				return &cli.Error{Message: "--unowned and --owner are mutually exclusive", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
-			if all && (strings.TrimSpace(cli.Flags.Project) != "" || strings.TrimSpace(cli.Flags.Workspace) != "") {
+			if all && (cmd.Flags().Changed("project") || cmd.Flags().Changed("workspace")) {
 				return &cli.Error{Message: "--all is mutually exclusive with --project and --workspace", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if err := validateIssueFilters(cmd, owner, labels, noLabels); err != nil {

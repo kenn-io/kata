@@ -119,8 +119,11 @@ func checkPushedCloseBeforeSnapshot(t *testing.T, store db.Storage) error {
 	_, closed, _, err := store.CloseIssueWithEvents(ctx, task.ID, "done", "worker", "", nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, closed)
-	// This patch records an event, so the snapshot is at least two ticks later.
 	before := patch("FREQ=WEEKLY;COUNT=5")
+	// The snapshot is dated after this edit, so the late close below precedes it.
+	body := "edited after the close"
+	_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: task.ID, Body: &body, Actor: "worker"})
+	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(ctx, p.ID, "worker")
 	require.NoError(t, err)
 	peer, err := uid.New()

@@ -134,6 +134,13 @@ func (ix *Index) CommentEmbeddingsEnabled() bool {
 	return ix.commentsEnabled.Load()
 }
 
+// Retire releases idle SQLite connections while admitted searches finish.
+func (ix *Index) Retire() {
+	if ix.pg == nil {
+		ix.db.SetMaxIdleConns(0)
+	}
+}
+
 // Close releases the sidecar handle. A Postgres-backed index runs on the
 // caller's pool and must not close it.
 func (ix *Index) Close() error {

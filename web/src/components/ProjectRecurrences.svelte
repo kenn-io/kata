@@ -1,12 +1,5 @@
 <script lang="ts">
-  import {
-    autoReposition,
-    Chip,
-    dismissable,
-    floatingPopoverStyle,
-    overlayScrollbars,
-  } from '@kenn-io/kit-ui'
-  import { tick } from 'svelte'
+  import { Chip, Popover } from '@kenn-io/kit-ui'
   import { listRecurrences } from '../lib/api/generated/default/default'
   import type {
     KataCreateRecurrenceInput,
@@ -41,11 +34,7 @@
     onDelete,
   }: Props = $props()
   let recurrences = $state<KataRecurrence[]>([])
-  let open = $state(false)
   let readError = $state(false)
-  let root: HTMLDivElement | undefined = $state()
-  let panel: HTMLDivElement | undefined = $state()
-  let panelStyle = $state('')
   let dialogs:
     | {
         openEditRecurrence: (r: KataRecurrence) => void
@@ -76,40 +65,6 @@
       generation++
     }
   })
-  $effect(() => {
-    if (!open) return
-    const trigger = root?.querySelector('button') ?? null
-    const cleanups = [
-      dismissable({
-        owners: () => [root, panel],
-        dismiss: () => {
-          open = false
-        },
-        escapeFocus: () => trigger,
-      }),
-      autoReposition(() => [panel], position),
-    ]
-    return () => cleanups.forEach((cleanup) => cleanup())
-  })
-  function position(): void {
-    const trigger = root?.querySelector('button')
-    if (!trigger || !panel) return
-    panelStyle = floatingPopoverStyle({
-      trigger: trigger.getBoundingClientRect(),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      popoverWidth: panel.offsetWidth,
-      popoverHeight: panel.offsetHeight,
-      align: 'start',
-    })
-  }
-  async function toggle(): Promise<void> {
-    open = !open
-    if (!open) return
-    void refresh(projectID)
-    await tick()
-    position()
-  }
   async function patch(
     recurrence: KataRecurrence,
     input: KataPatchRecurrenceInput,
@@ -139,39 +94,42 @@
   >
 {/if}
 {#if recurrences.length}
-  <div class="host" bind:this={root}>
-    <Chip interactive expanded={open} onclick={() => void toggle()}
-      >↻ {recurrences.length} repeating {recurrences.length === 1 ? 'task' : 'tasks'}</Chip
-    >
-    {#if open}
-      <div
-        class="list kit-popover-card"
-        bind:this={panel}
-        style={panelStyle}
-        {@attach overlayScrollbars({ axis: 'y' })}
+  <Popover
+    ariaLabel="Repeating tasks"
+    padding="none"
+    width="min(340px, calc(100vw - 24px))"
+    maxWidth="none"
+    onopenchange={(open) => {
+      if (open) void refresh(projectID)
+    }}
+  >
+    {#snippet trigger({ open, toggle })}
+      <Chip interactive expanded={open} onclick={toggle}
+        >↻ {recurrences.length} repeating {recurrences.length === 1 ? 'task' : 'tasks'}</Chip
       >
-        {#each recurrences as recurrence (recurrence.uid)}
-          <div class="row">
-            <strong>{recurrence.template_title}</strong>
-            <span
-              >{formatRRule(recurrence.rrule)} · {formatNextOccurrence(
-                recurrence.next_occurrence_key,
-              )}</span
-            >
-            {#if recurrence.last_materialized_uid}<span
-                >Latest task <code>{recurrence.last_materialized_uid}</code></span
-              >{/if}
-            {#if !disabled}<div>
-                <button onclick={() => dialogs?.openEditRecurrence(recurrence)}>Edit</button>
-                <button onclick={() => dialogs?.openDeleteRecurrence(recurrence)}
-                  >Stop repeating…</button
-                >
-              </div>{/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </div>
+    {/snippet}
+    <div class="list">
+      {#each recurrences as recurrence (recurrence.uid)}
+        <div class="row">
+          <strong>{recurrence.template_title}</strong>
+          <span
+            >{formatRRule(recurrence.rrule)} · {formatNextOccurrence(
+              recurrence.next_occurrence_key,
+            )}</span
+          >
+          {#if recurrence.last_materialized_uid}<span
+              >Latest task <code>{recurrence.last_materialized_uid}</code></span
+            >{/if}
+          {#if !disabled}<div>
+              <button onclick={() => dialogs?.openEditRecurrence(recurrence)}>Edit</button>
+              <button onclick={() => dialogs?.openDeleteRecurrence(recurrence)}
+                >Stop repeating…</button
+              >
+            </div>{/if}
+        </div>
+      {/each}
+    </div>
+  </Popover>
 {/if}
 <RecurrenceDialogs
   bind:this={dialogs}
@@ -186,17 +144,9 @@
 />
 
 <style>
-  .host {
-    display: inline-flex;
-  }
   .list {
-    position: fixed;
-    z-index: 35;
     display: grid;
     gap: 12px;
-    width: min(340px, calc(100vw - 24px));
-    max-height: calc(100vh - 24px);
-    overflow-y: auto;
     padding: 16px;
   }
   .row {

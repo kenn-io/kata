@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-24
+last_edited: 2027-01-01
 ---
 
 # Migrating from Beads
@@ -52,10 +52,22 @@ and never opens a historical Beads database directly. Beads v0.9.1 through
 v0.9.10 predate the `bd comments` command required to preserve comments and are
 not supported.
 
-Kata reads Beads through `bd export` and `bd comments`. It runs
-`bd export --no-memories` when available and retries plain `bd export` for
-older versions that do not recognize that flag (those versions predate Beads
-memories). You do not need to export anything by hand.
+Kata reads Beads through `bd export` and `bd comments`. You do not need to
+export anything by hand. It passes two flags, and drops one only when your `bd`
+version does not recognize it:
+
+- `--readonly` stops `bd` from starting a server or running maintenance that
+  could change the Beads workspace.
+- `--no-memories` leaves out Beads memories. Versions without this flag predate
+  memories.
+
+Any other `bd` error stops the import. If your Beads project uses a Dolt server,
+start it before you import, because `bd --readonly` does not start one. Beads
+refuses `--readonly` for projects in proxied server mode, so Kata cannot import
+those directly.
+
+The import works with or without `BD_JSON_ENVELOPE=1`. If `bd comments` returns
+JSON that Kata does not recognize, the import stops before it changes any issues.
 
 ## Migrate
 
@@ -87,9 +99,9 @@ The data is live right away, with no restart. Inspect it with `kata list` and
 ## What the importer does
 
 For each Beads issue, the importer runs `bd comments <id> --json` to pull
-comments, then upserts the issue, its comments, labels, and dependency links
-into the current project in one all-or-nothing transaction. Large migrations
-are supported: the daemon accepts import bodies up to 64 MiB, roughly 25k
+comments (with `--readonly` when supported), then upserts the issue, its
+comments, labels, and dependency links into the current project in one
+all-or-nothing transaction. Large migrations are supported: the daemon accepts import bodies up to 64 MiB, roughly 25k
 issues. On SQLite, the import holds other writes until it commits, so run a
 large migration when nothing else is writing.
 
@@ -189,8 +201,8 @@ and re-import to catch up.
 When the Beads copy has changed, a title, status, owner, priority, or label you
 changed only in Kata keeps your value. If both sides changed the same field,
 Beads wins, except that a reopen in Kata made after the Beads close keeps the
-issue open. Comments and labels you added in Kata stay and don't block the
-update.
+issue open, even if it was reopened on another computer that shares the project.
+Comments and labels you added in Kata stay and don't block the update.
 
 A deadline or scheduled date you changed in Kata also stays until Beads changes
 that date, and then Beads wins. If Beads clears a date, Kata clears it only if

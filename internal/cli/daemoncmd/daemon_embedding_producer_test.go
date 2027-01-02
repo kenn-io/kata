@@ -86,6 +86,28 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsTurnOffWithoutProjectAccess(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	home := clitest.SetupKataEnv(t)
+	path := filepath.Join(home, "kata.db")
+	store := realdaemon.OpenKataTestDB(t, path)
+	require.NoError(t, store.Close())
+	old := config.BuiltInAvailable
+	t.Cleanup(func() { config.BuiltInAvailable = old })
+	config.BuiltInAvailable = func() bool { return true }
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\nlocal=true\nmodel='nomic-embed-text'\n"), 0o600))
+	cfg, err := config.ReadSearchConfig()
+	require.NoError(t, err)
+	require.True(t, cfg.Embeddings.BuiltInDefault)
+	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings}
+	setup.activate = func(ec config.EmbeddingsConfig, _ *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
+		selected, client, _, _, err := sharedNomicFallback(t.Context(), store, ec, path)
+		return selected, client, err
+	}
+	require.NoError(t, setup.TurnOff(t.Context()))
+	require.True(t, setup.embeddings.Off)
+}
+
 func TestSharedNomicFallback(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()

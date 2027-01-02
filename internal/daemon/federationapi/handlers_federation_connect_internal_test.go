@@ -86,7 +86,7 @@ func TestBridgeConnectRejectsArchivedProjectNameBeforeReservation(t *testing.T) 
 		LocalAccount: "example-actor", UpstreamAccount: "upstream-actor",
 	}
 
-	_, err = reserveFederationBridgeCredential(ctx, store, credentials, body, false, nil)
+	_, err = reserveFederationBridgeCredential(ctx, store, credentials, body, config.CatalogDaemonConfig{}, nil)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, "project_name_collision", apiErr.Code)
@@ -110,7 +110,7 @@ func TestBridgeConnectRejectsConflictingPendingNameBeforeReservation(t *testing.
 		LocalAccount: "example-actor", UpstreamAccount: "upstream-actor",
 	}
 
-	_, err := reserveFederationBridgeCredential(ctx, store, credentials, body, false, nil)
+	_, err := reserveFederationBridgeCredential(ctx, store, credentials, body, config.CatalogDaemonConfig{}, nil)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, "federation_credential_conflict", apiErr.Code)
@@ -133,7 +133,7 @@ func TestBridgeConnectFailsClosedWithoutPendingNameReader(t *testing.T) {
 		LocalAccount: "example-actor", UpstreamAccount: "upstream-actor",
 	}
 
-	_, err := reserveFederationBridgeCredential(ctx, store, credentials, body, false, nil)
+	_, err := reserveFederationBridgeCredential(ctx, store, credentials, body, config.CatalogDaemonConfig{}, nil)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, "federation_credentials_unavailable", apiErr.Code)
@@ -151,7 +151,7 @@ func TestBridgeConnectCanRejoinAfterCompletedLeave(t *testing.T) {
 		HubProjectUID: "00000000000000000000000008", ProjectName: "spoke-project",
 		LocalAccount: "example-actor", UpstreamAccount: "upstream-actor",
 	}
-	credential, err := reserveFederationBridgeCredential(ctx, store, credentials, body, false, nil)
+	credential, err := reserveFederationBridgeCredential(ctx, store, credentials, body, config.CatalogDaemonConfig{}, nil)
 	require.NoError(t, err)
 	require.True(t, credential.RelayEnrollmentPending)
 	key := replica.FederationReplicaOperationKey(store, body.ProjectName, credential)
@@ -194,7 +194,7 @@ func TestBridgeConnectDoesNotReserveWhileLeaveIsPending(t *testing.T) {
 		replica.EnsureFederationReplicaMu.Unlock()
 	})
 
-	_, err := reserveFederationBridgeCredential(ctx, store, credentials, body, false, nil)
+	_, err := reserveFederationBridgeCredential(ctx, store, credentials, body, config.CatalogDaemonConfig{}, nil)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, "federation_credential_conflict", apiErr.Code)

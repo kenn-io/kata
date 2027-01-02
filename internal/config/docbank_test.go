@@ -57,10 +57,37 @@ func TestDocbankLocalConfig(t *testing.T) {
 	require.NoError(t, err, "the local Docbank publishes its own key")
 	require.True(t, cfg.Docbank.Enabled())
 	require.True(t, cfg.Docbank.UsesLocal())
+	require.Empty(t, cfg.Docbank.Home)
 	require.Equal(t, "/kata", cfg.Docbank.Folder)
 
+	teamVault := filepath.Join(t.TempDir(), "team-docbank")
+	cfg, err = readDocbank(t, fmt.Sprintf("[docbank]\nlocal=true\nhome=%q\n", teamVault+string(filepath.Separator)))
+	require.NoError(t, err)
+	require.True(t, cfg.Docbank.UsesLocal())
+	require.Equal(t, teamVault, cfg.Docbank.Home)
+
+	userHome, err := os.UserHomeDir()
+	require.NoError(t, err)
+	cfg, err = readDocbank(t, "[docbank]\nlocal=true\nhome=\"~/team-docbank\"\n")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(userHome, "team-docbank"), cfg.Docbank.Home)
+
+	for _, tc := range []struct {
+		name, body, wantErr string
+	}{
+		{"blank home", "[docbank]\nlocal=true\nhome=\"   \"\n", "docbank.home must not be blank"},
+		{"home without local", fmt.Sprintf("[docbank]\nhome=%q\n", teamVault), "docbank.home requires docbank.local = true"},
+		{"relative home", "[docbank]\nlocal=true\nhome=\"team-docbank\"\n", "docbank.home must be an absolute path or start with ~/"},
+		{"control char in home", fmt.Sprintf("[docbank]\nlocal=true\nhome=%q\n", teamVault+"\n"), "docbank.home must not contain control characters"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := readDocbank(t, tc.body)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+
 	t.Setenv("KATA_DOCBANK_URL", "https://docbank.example")
-	cfg, err = readDocbank(t, "[docbank]\nlocal=true\napi_key=\"test-key\"\n")
+	cfg, err = readDocbank(t, fmt.Sprintf("[docbank]\nlocal=true\nhome=%q\napi_key=\"test-key\"\n", teamVault))
 	require.NoError(t, err)
 	require.False(t, cfg.Docbank.UsesLocal(), "a configured url selects that Docbank instead")
 }

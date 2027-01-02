@@ -143,7 +143,7 @@ func labelRmCmd() *cobra.Command {
 				return err
 			}
 			bs := response.Body
-			if err := cli.PostFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
+			if err := cli.PostFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle, bs); err != nil {
 				return err
 			}
 			return printLabelRemoved(cmd, bs, issue.ProjectName, label)

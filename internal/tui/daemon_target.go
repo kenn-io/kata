@@ -81,7 +81,7 @@ func daemonTargetsFromConfig(daemons []config.CatalogDaemonConfig) []daemonTarge
 			TokenFile: d.TokenFile,
 			TokenEnv:  d.TokenEnv,
 			resolved: client.ResolvedDaemon{
-				Token: d.Token, AllowInsecure: d.AllowInsecure,
+				Token: d.Token, AllowInsecure: d.AllowInsecure, Transport: d.Transport,
 			},
 		})
 	}

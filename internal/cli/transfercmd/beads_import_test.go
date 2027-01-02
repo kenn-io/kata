@@ -223,7 +223,10 @@ func installLegacyFakeBD(t *testing.T) {
 	path := filepath.Join(bin, "bd")
 	script := `#!/bin/sh
 set -eu
-if [ "$#" -eq 2 ] && [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
+if [ "$*" = "export --readonly --no-memories" ]; then
+	echo "Error: unknown flag: --readonly" >&2
+	exit 1
+elif [ "$*" = "export --no-memories" ]; then
 	echo "Error: unknown flag: --no-memories" >&2
 	exit 1
 elif [ "$#" -eq 1 ] && [ "$1" = "export" ]; then
@@ -243,36 +246,69 @@ fi
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func TestRunBeadsExportFallsBackForUnsupportedNoMemories(t *testing.T) {
-	bdPath, callsPath := installBDExportFixture(t, "fallback-success")
+func TestRunBeadsExportDropsOnlyUnsupportedFlags(t *testing.T) {
+	tests := []struct {
+		name         string
+		unsupported  string
+		failure      string
+		wantCalls    string
+		wantReadonly bool
+	}{
+		{
+			name:         "current version",
+			wantCalls:    "export --readonly --no-memories\n",
+			wantReadonly: true,
+		},
+		{
+			name:         "without no-memories",
+			unsupported:  "--no-memories",
+			wantCalls:    "export --readonly --no-memories\nexport --readonly\n",
+			wantReadonly: true,
+		},
+		{
+			name:        "without readonly",
+			unsupported: "--readonly",
+			wantCalls:   "export --readonly --no-memories\nexport --no-memories\n",
+		},
+		{
+			name:        "without either flag",
+			unsupported: "--readonly --no-memories",
+			wantCalls:   "export --readonly --no-memories\nexport --no-memories\nexport\n",
+		},
+		{
+			name:      "read-only refusal is not retried",
+			failure:   "operation not supported: readonly",
+			wantCalls: "export --readonly --no-memories\n",
+		},
+		{
+			name:        "failure after fallback",
+			unsupported: "--readonly --no-memories",
+			failure:     "legacy database corrupt",
+			wantCalls:   "export --readonly --no-memories\nexport --no-memories\nexport\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			bdPath, callsPath := installBDExportFixture(t, tc.unsupported, tc.failure)
 
-	got, err := runBeadsExport(t.Context(), t.TempDir(), bdPath)
+			got, readonly, err := runBeadsExport(t.Context(), t.TempDir(), bdPath)
 
-	require.NoError(t, err)
-	assert.Contains(t, string(got), `"id":"legacy-1"`)
-	assert.Equal(t, "export --no-memories\nexport\n", readFixtureCalls(t, callsPath))
+			assert.Equal(t, tc.wantCalls, readFixtureCalls(t, callsPath))
+			if tc.failure != "" {
+				require.ErrorContains(t, err, tc.failure)
+				assert.NotContains(t, err.Error(), "unknown flag")
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, string(got), `"id":"legacy-1"`)
+			assert.Equal(t, tc.wantReadonly, readonly)
+		})
+	}
 }
 
-func TestRunBeadsExportDoesNotFallbackForOtherErrors(t *testing.T) {
-	bdPath, callsPath := installBDExportFixture(t, "unrelated-error")
-
-	_, err := runBeadsExport(t.Context(), t.TempDir(), bdPath)
-
-	require.ErrorContains(t, err, "database unavailable")
-	assert.Equal(t, "export --no-memories\n", readFixtureCalls(t, callsPath))
-}
-
-func TestRunBeadsExportReturnsPlainExportFailure(t *testing.T) {
-	bdPath, callsPath := installBDExportFixture(t, "fallback-error")
-
-	_, err := runBeadsExport(t.Context(), t.TempDir(), bdPath)
-
-	require.ErrorContains(t, err, "legacy database corrupt")
-	assert.NotContains(t, err.Error(), "unknown flag")
-	assert.Equal(t, "export --no-memories\nexport\n", readFixtureCalls(t, callsPath))
-}
-
-func installBDExportFixture(t *testing.T, mode string) (string, string) {
+// installBDExportFixture installs a bd that rejects the first flag it does not
+// support, then fails with failure if it is set.
+func installBDExportFixture(t *testing.T, unsupported, failure string) (string, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bd is a POSIX shell script; beads export fallback isn't exercised on Windows")
@@ -283,30 +319,23 @@ func installBDExportFixture(t *testing.T, mode string) (string, string) {
 	script := `#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$FAKE_BD_CALLS"
-case "$FAKE_BD_MODE:$*" in
-	"fallback-success:export --no-memories"|"fallback-error:export --no-memories")
-		echo "Error: unknown flag: --no-memories" >&2
-		exit 1
-		;;
-	"fallback-success:export")
-		echo '{"id":"legacy-1"}'
-		;;
-	"fallback-error:export")
-		echo "legacy database corrupt" >&2
-		exit 1
-		;;
-	"unrelated-error:export --no-memories")
-		echo "database unavailable" >&2
-		exit 1
-		;;
-	*)
-		echo "unexpected bd args: $*" >&2
-		exit 2
-		;;
-esac
+for arg in "$@"; do
+	case " $FAKE_BD_UNSUPPORTED " in
+		*" $arg "*)
+			echo "Error: unknown flag: $arg" >&2
+			exit 1
+			;;
+	esac
+done
+if [ -n "$FAKE_BD_FAILURE" ]; then
+	echo "$FAKE_BD_FAILURE" >&2
+	exit 1
+fi
+echo '{"id":"legacy-1"}'
 `
 	require.NoError(t, os.WriteFile(bdPath, []byte(script), 0o755)) //nolint:gosec // test fixture: fake bd script needs executable bit
-	t.Setenv("FAKE_BD_MODE", mode)
+	t.Setenv("FAKE_BD_UNSUPPORTED", unsupported)
+	t.Setenv("FAKE_BD_FAILURE", failure)
 	t.Setenv("FAKE_BD_CALLS", callsPath)
 	return bdPath, callsPath
 }
@@ -334,6 +363,41 @@ func TestParseBeadsCommentsJSONRejectsInvalidIDShape(t *testing.T) {
 	))
 
 	require.ErrorContains(t, err, "comment id")
+}
+
+func TestParseBeadsCommentsJSONAcceptsKnownShapes(t *testing.T) {
+	const list = `[{"id":"c1","issue_id":"b1","author":"user-a","text":"note","created_at":"2026-01-01T00:00:00Z"}]`
+	want := []beadsComment{{ID: "c1", IssueID: "b1", Author: "user-a", Text: "note", CreatedAt: mustParseTime(t, "2026-01-01T00:00:00Z")}}
+	for _, tc := range []struct {
+		name, input string
+		want        []beadsComment
+	}{
+		{"envelope", `{"schema_version":1,"data":` + list + `}`, want},
+		{"empty envelope", `{"schema_version":1,"data":[]}`, []beadsComment{}},
+		{"null from bd v0.9.11 without comments", `null`, nil},
+		{"comments field", `{"comments":` + list + `}`, want},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comments, err := parseBeadsCommentsJSON(strings.NewReader(tc.input))
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, comments)
+		})
+	}
+}
+
+func TestParseBeadsCommentsJSONRejectsUnknownShapes(t *testing.T) {
+	for _, input := range []string{
+		`{"schema_version":2,"items":[{"id":"c1"}]}`,
+		`{"schema_version":1,"data":{"error":"unavailable"}}`,
+		`{"schema_version":1}`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, err := parseBeadsCommentsJSON(strings.NewReader(input))
+
+			require.ErrorContains(t, err, "decode beads comments")
+		})
+	}
 }
 
 func TestBuildBeadsImportRequestLegacyFields(t *testing.T) {
