@@ -44,7 +44,7 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 	if err := ensureFederatedMoveAllowedTx(ctx, tx, in.FromProjectID, in.ToProjectID); err != nil {
 		return out, err
 	}
-	inputs, err := db.IssueMoveTreeInputs(ctx, tx, in)
+	inputs, err := db.IssueMoveTreeInputs(ctx, tx, in, false)
 	if err != nil {
 		return out, err
 	}
@@ -310,7 +310,9 @@ func rejectIssueMoveExternalRootIssueSyncTx(
 	sourceProjectID int64,
 	targetProjectID int64,
 ) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=?`, targetProjectID); err != nil {
+	// Take the write lock through a plain column. Assigning the primary key makes
+	// SQLite recheck every row that references the project.
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET created_at=created_at WHERE id=?`, targetProjectID); err != nil {
 		return fmt.Errorf("lock issue move target project: %w", err)
 	}
 	var bindingID int64

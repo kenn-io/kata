@@ -31,7 +31,7 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 		if err := ensureFederatedMoveAllowedTx(ctx, tx, input.FromProjectID, input.ToProjectID); err != nil {
 			return err
 		}
-		inputs, err := db.IssueMoveTreeInputs(ctx, tx, input)
+		inputs, err := db.IssueMoveTreeInputs(ctx, tx, input, true)
 		if err != nil {
 			return err
 		}
