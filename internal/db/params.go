@@ -335,6 +335,10 @@ type ReadyIssuesFilter struct {
 // status and label filters run inside the backend's SQL, before LIMIT, so a narrow
 // filter still fills the requested number of rows.
 type SearchFTSParams struct {
+	// SearchFTS with ProjectID zero searches active projects. Nil allows all,
+	// empty allows none. Omit nil to preserve single-project cursor hashes.
+	AllowedProjectIDs []int64 `json:",omitzero"`
+
 	CurrentProjectClosesOnly bool `json:",omitempty"`
 	StableOrder              bool // creation ascending, before candidate LIMIT
 	After                    *pagination.Position
@@ -583,7 +587,10 @@ type EventsAfterParams struct {
 	IssueUID   string
 	Types      []string // Exact names for internal consumers.
 	TypeFilter EventTypeFilter
-	Limit      int
+	// StatusHistory keeps only events that can change an issue's status or the
+	// close it rests on, so the read skips an issue's other edits.
+	StatusHistory bool
+	Limit         int
 }
 
 // EventsInWindowParams selects events whose created_at lies in the closed
@@ -918,8 +925,8 @@ type RecordFederationQuarantineParams struct {
 	RelayResetEpoch int64
 }
 
-// SkipFederationQuarantineParams resolves an active quarantine by advancing the
-// relevant cursor past the quarantined batch.
+// SkipFederationQuarantineParams resolves an active quarantine by giving up
+// exactly the events it lists.
 type SkipFederationQuarantineParams struct {
 	ID        int64
 	ProjectID int64
@@ -929,7 +936,7 @@ type SkipFederationQuarantineParams struct {
 }
 
 // RetryFederationQuarantineParams resolves an active supported quarantine without
-// advancing the cursor, so the quarantined batch is retried on the next sync.
+// resolving its events, so they are sent again on the next sync.
 type RetryFederationQuarantineParams struct {
 	ID        int64
 	ProjectID int64

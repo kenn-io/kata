@@ -79,6 +79,36 @@ test('creates, edits, and stops a repeating task from the project header', async
   await expect(chip).toHaveCount(0)
 })
 
+test('Escape closes an open calendar before the recurrence dialog around it', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, { title: 'Recurring example task' })
+  await page.goto(`${kata.origin}/kata?view=all-open&scope=${kata.projectUID}&issue=${issue.uid}`)
+  await page.getByRole('button', { name: 'Repeats…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Repeat' })
+  const trigger = dialog.getByRole('button', { name: /^Start date:/ })
+  const calendar = dialog.getByRole('dialog', { name: 'Start date' })
+
+  await trigger.click()
+  await expect(calendar).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(calendar).toBeHidden()
+  await expect(dialog).toBeVisible()
+  await expect(trigger).toBeFocused()
+
+  // Focus elsewhere in the dialog while the calendar is open.
+  await trigger.click()
+  await dialog.getByLabel('Title', { exact: true }).focus()
+  await page.keyboard.press('Escape')
+  await expect(calendar).toBeHidden()
+  await expect(dialog).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+})
+
 test('fits tasks around the key and controls in a short stacked pane', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   const source = await kata.seedIssue(page, credentials, { title: 'Graph root' })

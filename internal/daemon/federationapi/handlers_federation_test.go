@@ -481,6 +481,26 @@ func TestFederationReplicaCreatesProjectAndBinding(t *testing.T) {
 	assert.Empty(t, creds.Projects[out.Project.UID].RequestedActor)
 }
 
+func TestCreateFederationReplicaRejectsInvalidCertificateBeforeBinding(t *testing.T) {
+	env := testenv.New(t)
+	for _, tc := range []struct{ url, certificate string }{
+		{"https://kata.example.test", ""},
+		{"https://kata.example.test", "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----"},
+		{"http://127.0.0.1:8443", "invalid"},
+	} {
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+			"hub_url": tc.url, "certificate": tc.certificate, "hub_project_id": 42,
+			"hub_project_uid": "01HZNQ7VFPK1XGD8R5MABCD4EX", "project_name": "hub-project",
+			"replay_horizon_event_id": 9, "actor": "example-user", "token": "project-token",
+		}, nil)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+		assert.NotContains(t, string(raw), "PRIVATE KEY")
+		assert.NotContains(t, string(raw), "project-token")
+	}
+	_, err := env.DB.ProjectByName(t.Context(), "hub-project")
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
 func TestCreateFederationReplicaRoutePreservesHubURLPathPrefix(t *testing.T) {
 	env := testenv.New(t)
 
@@ -1894,7 +1914,7 @@ func TestFederationQuarantineSkipRequiresConfirmAndAdvancesCursor(t *testing.T) 
 	assert.Equal(t, q.ID, out.ID)
 	binding, err := env.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), binding.PushCursorEventID)
+	assert.Equal(t, q.LastEventID, binding.PushCursorEventID)
 }
 
 func TestFederationQuarantineRetryRequiresConfirmAndLeavesCursor(t *testing.T) {
@@ -3464,12 +3484,14 @@ func createPushQuarantineFixture(t *testing.T, env *testenv.Env) (db.Project, db
 		Enabled:              true,
 	})
 	require.NoError(t, err)
+	_, event, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "refused", Author: "tester"})
+	require.NoError(t, err)
 	q, err := env.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
 		ProjectID:    project.ID,
 		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 7,
-		LastEventID:  9,
-		EventUIDs:    []string{"evt-7"},
+		FirstEventID: event.ID,
+		LastEventID:  event.ID,
+		EventUIDs:    []string{event.UID},
 		Error:        "hub rejected batch",
 		CreatedAt:    time.Now().UTC(),
 	})

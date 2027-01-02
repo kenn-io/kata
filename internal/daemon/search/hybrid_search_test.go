@@ -1405,4 +1405,17 @@ func TestCommentEmbeddingSearch(t *testing.T) {
 	require.Len(t, hits, 2)
 	require.Equal(t, strong.UID, hits[0].Issue.UID)
 	require.Equal(t, issue.UID, hits[1].Issue.UID)
+
+	// Repeated comments can fill even the deep window before the next issue.
+	for range 3 {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: strong.ID, Author: "tester", Body: "first reply"})
+		require.NoError(t, err)
+	}
+	require.NoError(t, r.ReconcileOnce(ctx))
+	SetCandidateLimitsForTest(t, 3, 4)
+	p.Requested = "semantic"
+	res, err := Hybrid(ctx, store, idx, emb, p)
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 2)
+	require.True(t, res.Degraded)
 }

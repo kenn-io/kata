@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -72,4 +73,35 @@ func ValidAttachmentSHA256(s string) bool {
 func ValidAttachmentName(name string) bool {
 	return utf8.ValidString(name) && name != "" && len(name) <= 255 && name != "." && name != ".." &&
 		!strings.ContainsAny(name, `/\`) && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// HasNonNullAttachmentKey reports whether values sets any attachment.* key to
+// a non-null JSON value. Setting an attachment.* key to null unlinks an
+// existing attachment and does not introduce a new vault reference.
+func HasNonNullAttachmentKey(values map[string]jsontext.Value) bool {
+	for key, raw := range values {
+		if !strings.HasPrefix(key, AttachmentPrefix) {
+			continue
+		}
+		if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// HasNonNullAttachmentKeyJSON reports whether a JSON metadata object sets any
+// attachment.* key to a non-null value. Invalid JSON or non-object values
+// return false so the caller's normal schema validation rejects them as 400.
+func HasNonNullAttachmentKeyJSON(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var values map[string]jsontext.Value
+	if json.Unmarshal(trimmed, &values) != nil {
+		return false
+	}
+	return HasNonNullAttachmentKey(values)
 }

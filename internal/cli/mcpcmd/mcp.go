@@ -249,6 +249,10 @@ func newMCPAPIClients(ctx context.Context, resolved client.ResolvedDaemon, httpC
 // StartMCPAgentUseReporter returns a function that reports agent use after a tool
 // call, and one that stops reporting. drainOnStop lets modern request cleanup finish queued observations within one second.
 func StartMCPAgentUseReporter(ctx context.Context, apiClient *kataclient.Client, target client.ResolvedDaemon, drainOnStop bool) (func(), context.CancelFunc) {
+	return startMCPAgentUseReporter(ctx, apiClient, target, drainOnStop, new(sync.WaitGroup))
+}
+
+func startMCPAgentUseReporter(ctx context.Context, apiClient *kataclient.Client, target client.ResolvedDaemon, drainOnStop bool, workers *sync.WaitGroup) (func(), context.CancelFunc) {
 	if !telemetry.Eligible() {
 		return nil, func() {}
 	}
@@ -259,7 +263,7 @@ func StartMCPAgentUseReporter(ctx context.Context, apiClient *kataclient.Client,
 	marker := client.TelemetryDayMarkerPath(target, "agent-full-")
 	var gate client.TelemetryGate
 	done := make(chan struct{})
-	go func() {
+	workers.Go(func() {
 		defer close(done)
 		fullDay := ""
 		for {
@@ -286,7 +290,7 @@ func StartMCPAgentUseReporter(ctx context.Context, apiClient *kataclient.Client,
 				}
 			}
 		}
-	}()
+	})
 	observe := func() {
 		queueMu.Lock()
 		defer queueMu.Unlock()

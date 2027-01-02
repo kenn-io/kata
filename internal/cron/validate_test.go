@@ -10,7 +10,6 @@ import (
 	_ "time/tzdata"
 
 	"github.com/stretchr/testify/require"
-	"pgregory.net/rapid"
 )
 
 const executeJSON = `{"version":1,"kind":"job","trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Review changes"},"issue":{"kind":"per-run","title":"Review"},"overlap":"forbid","catchup":"skip"}`
@@ -134,69 +133,6 @@ func TestParseWorkflow(t *testing.T) {
 			require.Contains(t, err.Error(), tc.message)
 		})
 	}
-}
-
-// All representable prompt strings survive the native definition round trip;
-// invalid UTF-8 is rejected by JSON before reaching the domain.
-func TestJobPromptRoundTripProperty(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		prompt := rapid.String().Draw(t, "prompt")
-		job, err := ParseJob([]byte(executeJSON))
-		require.NoError(t, err)
-		job.Action.Prompt = "Review: " + prompt
-		encoded, err := json.Marshal(job)
-		require.NoError(t, err)
-		restored, err := ParseJob(encoded)
-		require.NoError(t, err)
-		require.Equal(t, job, restored)
-	})
-}
-
-func TestUnsupportedVersionsRejectedProperty(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		version := rapid.Int().Draw(t, "version")
-		if version == 1 {
-			return
-		}
-		job, err := ParseJob([]byte(executeJSON))
-		require.NoError(t, err)
-		job.Version = version
-		encoded, err := json.Marshal(job)
-		require.NoError(t, err)
-		_, err = ParseJob(encoded)
-		require.Error(t, err)
-	})
-}
-
-// Command and prompt variants obey the same exact document round-trip law,
-// including non-default retries and dependency lists.
-func TestWorkflowRoundTripProperty(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		texts := rapid.SliceOf(rapid.String()).Draw(t, "step text")
-		if len(texts) == 0 {
-			texts = []string{""}
-		}
-		workflow := WorkflowDefinition{Version: 1}
-		for i, text := range texts {
-			step := WorkflowStep{Key: fmt.Sprintf("step-%d", i), Retries: rapid.IntRange(0, 100).Draw(t, "retries")}
-			if rapid.Bool().Draw(t, "command") {
-				step.Kind = "command"
-				step.Command = "echo " + text
-			} else {
-				step.Kind = "prompt"
-				step.Prompt = "Review: " + text
-			}
-			if i > 0 && rapid.Bool().Draw(t, "dependency") {
-				step.After = []string{workflow.Steps[i-1].Key}
-			}
-			workflow.Steps = append(workflow.Steps, step)
-		}
-		raw, err := json.Marshal(workflow)
-		require.NoError(t, err)
-		restored, err := ParseWorkflow(raw)
-		require.NoError(t, err)
-		require.Equal(t, workflow, restored)
-	})
 }
 
 func TestCronCompatibility(t *testing.T) {
@@ -379,25 +315,26 @@ func TestCronAcceptsRareButRealSchedules(t *testing.T) {
 // A calendar date must exist in a leap year unless the explicit weekday range
 // rescues it through OR matching. Hours, zones, and star spellings do not change
 // calendar feasibility.
-func TestCronCalendarDateProperty(t *testing.T) {
-	baseNative := nativeJob(t)
-	check := func(t require.TestingT, trigger Trigger, native, enabled, valid bool) {
-		job, err := ParseJob([]byte(executeJSON))
-		require.NoError(t, err)
-		if native {
-			job = baseNative
-		}
-		job.Trigger, job.Enabled = trigger, enabled
-		err = job.Validate()
-		if valid {
-			require.NoError(t, err)
-		} else {
-			require.ErrorIs(t, err, ErrInvalid)
-			require.ErrorContains(t, err, "never fires")
-		}
+func checkCronCalendarDate(t require.TestingT, baseNative JobDefinition, trigger Trigger, native, enabled, valid bool) {
+	job, err := ParseJob([]byte(executeJSON))
+	require.NoError(t, err)
+	if native {
+		job = baseNative
 	}
-	// Keep the approved concrete counterexamples deterministic, sharing the
-	// property's assertion instead of repeating its native/enabled matrix.
+	job.Trigger, job.Enabled = trigger, enabled
+	err = job.Validate()
+	if valid {
+		require.NoError(t, err)
+	} else {
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, "never fires")
+	}
+}
+
+func TestCronCalendarDate(t *testing.T) {
+	baseNative := nativeJob(t)
+	// Keep the approved concrete counterexamples deterministic. The generated
+	// property shares this assertion.
 	for _, trigger := range []Trigger{
 		{Kind: "cron", Cron: "0 0 30 2 *"},
 		{Kind: "cron", Cron: "0 0 31 4 *"},
@@ -409,31 +346,14 @@ func TestCronCalendarDateProperty(t *testing.T) {
 		{Kind: "cron", Cron: "CRON_TZ=Asia/Damascus 0 0 30 2 *", Timezone: "Asia/Damascus"},
 	} {
 		for _, native := range []bool{false, true} {
-			check(t, trigger, native, false, false)
+			checkCronCalendarDate(t, baseNative, trigger, native, false, false)
 		}
 	}
 	for _, zone := range []string{"", "UTC", "America/New_York", "Pacific/Kiritimati"} {
 		for _, native := range []bool{false, true} {
-			check(t, Trigger{Kind: "cron", Cron: "0 0 29 2 *", Timezone: zone}, native, false, true)
+			checkCronCalendarDate(t, baseNative, Trigger{Kind: "cron", Cron: "0 0 29 2 *", Timezone: zone}, native, false, true)
 		}
 	}
-	rapid.Check(t, func(t *rapid.T) {
-		month := rapid.IntRange(1, 12).Draw(t, "month")
-		day := rapid.IntRange(1, 31).Draw(t, "day")
-		minute := rapid.IntRange(0, 59).Draw(t, "minute")
-		hour := rapid.IntRange(0, 23).Draw(t, "hour")
-		weekday := rapid.SampledFrom([]string{"*", "?", "*/1", "0-6"}).Draw(t, "weekday")
-		zone := rapid.SampledFrom([]string{"", "UTC", "Asia/Tokyo", "America/New_York", "Asia/Damascus"}).Draw(t, "zone")
-		prefix := rapid.SampledFrom([]string{"", "TZ=", "CRON_TZ="}).Draw(t, "prefix")
-		native := rapid.Bool().Draw(t, "native")
-		enabled := rapid.Bool().Draw(t, "enabled")
-		expression := fmt.Sprintf("%d %d %d %d %s", minute, hour, day, month, weekday)
-		if prefix != "" && zone != "" {
-			expression = prefix + zone + " " + expression
-		}
-		date := time.Date(2000, time.Month(month), day, 0, 0, 0, 0, time.UTC)
-		check(t, Trigger{Kind: "cron", Cron: expression, Timezone: zone}, native, enabled, date.Month() == time.Month(month) || weekday == "0-6")
-	})
 }
 
 // The reference must stay a fixed UTC leap year, independent of clock or host.

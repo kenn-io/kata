@@ -212,7 +212,7 @@ func isPlaceholderChunks(chunks []entryChunk, ts tabState, n int) bool {
 func tabPlaceholder(ts tabState, tab, emptyHint string, n int) *entryChunk {
 	if ts.err != nil {
 		return &entryChunk{lines: []string{
-			errorStyle.Render(tab + ": " + ts.err.Error()),
+			errorStyle.Render(tab + ": " + sanitizeProseLine(ts.err.Error())),
 		}}
 	}
 	if ts.loading {
@@ -440,7 +440,7 @@ func commentEvidenceLines(c tuiclient.CommentEntry, width, cursor int) []string 
 		evidence = []commentref.Link{selected}
 	}
 	slices.SortFunc(evidence, compareCommentLinks)
-	lines := wrapDetailRow("  ", fmt.Sprintf("evidence %d/%d: %s %s", index+1, len(links), selected.Kind, selected.Handle), width)
+	lines := wrapDetailRow("  ", fmt.Sprintf("evidence %d/%d: %s %s", index+1, len(links), sanitizeForLine(selected.Kind), sanitizeForLine(selected.Handle)), width)
 	for _, link := range evidence {
 		header := commentEvidenceHeader(link)
 		if link.UID == selected.UID {

@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-22
+last_edited: 2026-12-30
 ---
 
 # Semantic search
@@ -43,23 +43,27 @@ Kata can run a shared local embeddings server, use an OpenAI-compatible
 
 You can turn on search by meaning from the web UI or from the CLI.
 
-To enable it in the web UI, open `kata ui`, open **Settings** at the bottom of the sidebar,
-and choose **Turn on** under **Search by meaning**. **Settings** applies to
-every project on the daemon. **Turn on** downloads any missing files, saves
-the setting, and starts indexing without restarting Kata. Watch the task counts
-in **Settings**. If the download fails, fix the reported problem and choose
-**Turn on** again.
+To turn on search by meaning in the web UI, run `kata ui`, select **Settings**
+at the bottom of the sidebar, and choose **Turn on** under **Search by
+meaning**. **Settings** applies to every project on the daemon. Choosing **Turn
+on** downloads any missing files, saves the setting, and starts indexing without
+restarting Kata. You can watch the task counts in **Settings**; if the download
+fails, fix the reported problem and choose **Turn on** again.
 
 Only a local owner session or a daemon access administrator can use this action.
 Other viewers, including viewers connected through the daemon switcher, see the
 status.
 
 To return to word matching, open **Settings › Search by meaning** and choose
-**Turn off**, then restart Kata when prompted. **Turn off** writes `off = true`
-under `[search.embeddings]` while keeping your saved provider settings so
-turning search by meaning back on skips re-downloading built-in files; on a
-direct federation spoke, it stops hub-forwarded search by meaning too. Older
-Kata releases reject the `off` key.
+**Turn off**. The next search matches words only, indexing stops, and everyone
+stays connected. On a direct federation spoke, **Turn off** stops hub-forwarded
+search by meaning too.
+
+**Turn off** writes `off = true` under `[search.embeddings]`, so search by
+meaning stays off after a restart. Kata keeps your provider settings, the
+downloaded files, and the index. When you choose **Turn on** again with the same
+model, Kata indexes only what changed while it was off. Older Kata releases
+reject the `off` key.
 
 If you use PostgreSQL, prepare pgvector and Kata's semantic-search tables first
 by following the [PostgreSQL setup guide](../operations/postgres.md), then
@@ -70,19 +74,23 @@ When another supported app enables it, a SQLite daemon starts indexing on its
 next start unless Kata already has a configured provider. Another app can also
 name an embedding server for Kata to use; a SQLite daemon uses it on its next
 start when the server's app list includes Kata and Kata has no provider of its
-own.
+own. To use either choice without restarting, choose **Turn on**. If search by
+meaning is already on, choose **Turn off** first. While Kata is turned off, it
+stays off when another app turns on search by meaning.
+
 Kata sends Kit requests to `/embed`, marking issue chunks as documents and
 searches as queries. It supplies the role prefixes Kit describes for each known
 model, including the
 [Nemotron 3.5 Embed 8B preset](../reference/configuration.md#nemotron-35-embed-8b).
 For another model that needs prefixes, such as Gemini Embedding 2, set
-`base_url`, `model`, `document_prefix`, and `query_prefix` directly in Kata.
-Prefix settings alone are ignored for a named server with an unknown model.
-A provider configured in Kata takes precedence over both. PostgreSQL requires
-explicit setup in Kata. A saved built-in setting also starts with installed
-files. If those files are missing, SQLite downloads them for a saved stock
-configuration or a recorded shared choice. Otherwise, run
-`kata daemon local-embeddings` to approve the download.
+`base_url`, `model`, `document_prefix`, and `query_prefix` directly in Kata;
+Kata ignores prefix settings alone for a named server with an unknown model.
+
+A provider configured in Kata takes precedence over both shared choices, and
+PostgreSQL requires explicit setup in Kata. A saved built-in setting also
+starts when its files are installed. If those files are missing, SQLite
+downloads them for a saved stock configuration or a recorded shared choice;
+otherwise, run `kata daemon local-embeddings` to approve the download.
 
 Kata records the shared choice after setup succeeds. If Kata cannot confirm
 that the choice was saved, setup still succeeds and Kata logs the failure,
@@ -96,11 +104,11 @@ You can also turn on search by meaning from the CLI:
 kata daemon local-embeddings
 ```
 
-Kata shows the download size and installs the built-in model and server
-without asking for confirmation. The model takes about 62 MB. On platforms
-without a built-in server, such as Intel Macs, Kata looks for a running Ollama.
-A running daemon starts indexing right away. A stopped daemon picks up the setting
-on its next start. Watch indexing progress with `kata health --json`.
+Kata shows the download size and installs the built-in server and model without
+asking for confirmation; the model takes about 62 MB. On platforms without a
+built-in server, such as Intel Macs, Kata looks for a running Ollama. A running
+daemon starts indexing right away, while a stopped daemon picks up the setting
+on its next start. You can watch indexing progress with `kata health --json`.
 
 If you already use another provider, Kata asks before switching to the built-in
 server. Pass `--yes` to approve the switch in a script.
@@ -112,15 +120,16 @@ Kata's own provider settings and follow that shared choice instead. See the
 
 The built-in default uses Granite with 384 dimensions. A saved stock Nomic
 configuration moves to Granite in the background, including Nomic at Ollama's
-default local address on platforms with a built-in server. Automatic and
-hybrid searches return keyword matches until the new index is ready.
-Semantic search is unavailable during the rebuild. Customized Nomic settings and other
-models stay in place. A shared-project receiver stays on Nomic while its root
-pins the stock Nomic recipe, and switches after the root changes the pin and the
-receiver's daemon restarts. A non-root pinned producer also stays on Nomic until
-its root changes the pin. A daemon that roots any project moves to Granite;
-other projects it receives from a root still on Nomic use keyword search until
-that root moves.
+default local address on platforms with a built-in server, while customized
+Nomic settings and other models stay in place. Until the new index is ready,
+automatic and hybrid searches return keyword matches and semantic search is
+unavailable.
+
+A shared-project receiver stays on Nomic while its root pins the stock Nomic
+recipe, and switches after the root changes the pin and the receiver's daemon
+restarts. A non-root pinned producer also stays on Nomic until its root changes
+the pin. A daemon that roots any project moves to Granite, and other projects it
+receives from a root still on Nomic use keyword search until that root moves.
 
 The setup command preserves comments and formatting outside the rewritten
 settings. Switching providers still requires a restart. If the daemon refuses
@@ -294,11 +303,15 @@ closing or reopening an issue takes effect without waiting for embeddings to
 refresh. Comments match by word by default. You can also
 [include comments in searches by meaning](#find-decisions-in-comments).
 
-Status- and label-filtered vector retrieval is bounded. If filtering exhausts
-that candidate ceiling before filling the requested result limit, an auto
-search returns the reachable results with `degraded` set. Explicit `--hybrid`
-and `--semantic` searches return HTTP 503 instead, because they cannot
-guarantee a complete result page. Kata also warns when a filter leaves too few candidates to check for another page.
+Kata limits how many matching passages it checks. Even without filters, many
+matching comments on one issue can use up that limit before Kata finds other
+issues. In that case, even `--hybrid` and `--semantic` return the matches found
+with `degraded` set.
+
+If status or label filters exhaust the limit before Kata fills the requested
+page of semantic matches, an auto search returns the available results with
+`degraded` set. Explicit `--hybrid` and `--semantic` searches return HTTP 503
+instead. Kata also warns when it fills the page but can't check for more matches.
 
 A persistent endpoint problem shows up in health output as a growing `backlog`
 and a stale `last_success_at`, while the reconciler backs off and retries. When
@@ -360,11 +373,13 @@ Word search continues to include comments regardless of the setting.
 
 To opt out, leave the provider configured and set `comments = false` in the
 file. If `KATA_SEARCH_EMBEDDINGS_COMMENTS` is set, unset it or set it to
-`false` too, because it overrides the file. Restart the daemon to stop using
-comment vectors immediately. The next index refresh removes the mirrored
-comment text and vectors. Turning the setting back on rebuilds only comment
-vectors. A refresh also removes comments of deleted issues and archived
-projects. An edit can match its old wording until the next refresh.
+`false` as well, because it overrides the file. Then restart the daemon to stop
+using comment vectors immediately. On the next index refresh, Kata removes the
+mirrored comment text and vectors; turning the setting back on rebuilds only
+comment vectors.
+
+An index refresh also removes comments from deleted issues and archived
+projects, and an edit can match its old wording until the next refresh.
 
 ## Privacy and federation
 
@@ -379,9 +394,9 @@ that the comment is still live and unchanged. The provider client can retry
 or split that call internally, for example after a timeout or HTTP 413.
 Those requests reuse the original check.
 
-The hub's setting controls comment matches for direct spokes. Relay spokes
-keep issue-only vectors for relayed projects. Shared embedding artifacts
-contain only issue vectors.
+For direct spokes, the hub's setting controls comment matches. Relay spokes keep
+issue-only vectors for relayed projects, and shared embedding artifacts contain
+only issue vectors.
 
 Each daemon embeds its own private, unshared projects. The search index is
 local derived state, and it is not copied to a direct spoke. A direct spoke

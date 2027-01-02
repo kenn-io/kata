@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
@@ -92,11 +93,14 @@ func newHubEnrollmentClient(
 	hubURL string,
 	token string,
 	allowInsecure bool,
+	certificates ...string,
 ) (federationEnrollmentAPI, error) {
 	endpoint, err := normalizeRemoteURLForTUI(hubURL, allowInsecure)
 	if err != nil {
 		return nil, err
 	}
-	return hubfederation.NewClient(ctx, endpoint, token,
-		clientpkg.Opts{Timeout: tuiclient.HTTPTimeout(), AllowInsecure: allowInsecure})
+	return hubfederation.NewClient(ctx, endpoint, token, clientpkg.Opts{
+		Timeout: tuiclient.HTTPTimeout(), AllowInsecure: allowInsecure,
+		FederationCertificate: strings.Join(certificates, "\n"),
+	})
 }

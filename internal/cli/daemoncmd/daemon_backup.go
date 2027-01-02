@@ -36,6 +36,7 @@ type daemonBackups struct {
 	stop      func()
 	lease     *httpd.IdleLease
 	lastError atomic.Pointer[string]
+	prepared  atomic.Bool
 }
 
 func (b *daemonBackups) Error() string {
@@ -43,6 +44,12 @@ func (b *daemonBackups) Error() string {
 		return *message
 	}
 	return ""
+}
+
+// Prepared reports whether the current backup directory's storage subdirectory
+// has been established at least once.
+func (b *daemonBackups) Prepared() bool {
+	return b.prepared.Load()
 }
 
 // Start registers the startup backup schedule, staggering the first snapshot
@@ -74,6 +81,7 @@ func (b *daemonBackups) apply(cfg config.BackupConfig, initialDelay time.Duratio
 		schedule, err = backup.New(backup.Settings{
 			Dir: cfg.Dir, StorageID: b.storageID, Interval: interval, InitialDelay: min(interval, initialDelay), Retain: retain, Keep: keep,
 			Export: func(ctx context.Context, path string) error {
+				b.prepared.Store(true)
 				err := transfercmd.WriteExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
 				if err == nil {
 					b.lastError.Store(nil)
@@ -88,6 +96,9 @@ func (b *daemonBackups) apply(cfg config.BackupConfig, initialDelay time.Duratio
 	if b.stop != nil {
 		b.stop()
 		b.stop = nil
+	}
+	if cfg.Dir != b.current.Dir {
+		b.prepared.Store(false)
 	}
 	b.current = cfg
 	b.lastError.Store(nil)

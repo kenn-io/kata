@@ -30,6 +30,8 @@
     /** Why project creation is blocked; undefined when it is allowed. */
     projectCreationBlockedReason: string | undefined
     creatingProject?: boolean
+    /** The unsent project name, shared so it outlives the navigation drawer. */
+    createDraft?: string
     draftFenceGeneration?: number | undefined
     settingsActive?: boolean | undefined
     header?: Snippet | undefined
@@ -48,6 +50,7 @@
     searchFilters,
     projectCreationBlockedReason,
     creatingProject = $bindable(false),
+    createDraft = $bindable(''),
     draftFenceGeneration = 0,
     settingsActive = false,
     header,
@@ -76,9 +79,7 @@
 
   $effect(() => {
     if (creatingProject) queueMicrotask(() => createInput?.focus())
-    else createDraft = ''
   })
-  let createDraft = $state('')
   let createSaving = $state(false)
   let createInput = $state<HTMLInputElement>()
   let createProjectButtonEl = $state<HTMLButtonElement>()
@@ -92,6 +93,7 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
+    createDraft = ''
     cancelCreatingProject()
   })
 
@@ -160,6 +162,7 @@
       // The field stays read-only, not disabled, while saving, so it still has
       // focus here unless the user moved elsewhere.
       const stayed = document.activeElement === createInput
+      createDraft = ''
       cancelCreatingProject()
       if (stayed) await focusCreateProjectButton()
     } catch (err) {
@@ -272,7 +275,8 @@
             readonly={createSaving}
             disabled={!createSaving && projectCreationBlockedReason !== undefined}
             onkeydown={(event) => {
-              if (event.key === 'Enter' && !isComposingKey(event)) {
+              if (isComposingKey(event)) return
+              if (event.key === 'Enter') {
                 event.preventDefault()
                 void submitCreateProject()
               } else if (event.key === 'Escape' && !createSaving) {

@@ -5,6 +5,11 @@ on:
     paths:
       - ".github/workflows/**"
       - ".github/actions/**"
+      - "assets/icons/**"
+      - "docs/website/favicon.svg"
+      - "internal/mcpicon/assets/icon.png"
+      - "scripts/generate-icons.sh"
+      - "scripts/icons.Dockerfile"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

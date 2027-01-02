@@ -1,16 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  defaultPreferences,
-  loadPreferences,
-  originStabilityWarning,
-  savePreferences,
-} from './preferences'
+import { defaultPreferences, originStabilityWarning, preferenceSetting } from './preferences'
 
 describe('origin-local preferences', () => {
   beforeEach(() => localStorage.clear())
   it('defaults to the beside-list layout and pixel sash size', () => {
-    expect(loadPreferences()).toMatchObject({
+    expect(preferenceSetting().value).toMatchObject({
       splitDirection: 'horizontal',
       splitSize: 480,
     })
@@ -18,24 +13,25 @@ describe('origin-local preferences', () => {
 
   it('uses the default split direction for a partial saved record', () => {
     localStorage.setItem('kata.preferences.v1', '{}')
-    expect(loadPreferences().splitDirection).toBe('horizontal')
+    expect(preferenceSetting().value.splitDirection).toBe('horizontal')
   })
 
   it('persists only presentation preferences under the versioned key', () => {
-    savePreferences({
+    const preferences = {
       ...defaultPreferences,
-      theme: 'dark',
+      theme: 'dark' as const,
       columns: ['owner', 'priority'],
-      splitDirection: 'vertical',
+      splitDirection: 'vertical' as const,
       splitSize: 520,
       collapsedGroups: ['system'],
       session: 'must-not-persist',
-    })
+    }
+    preferenceSetting().set(preferences)
 
     const raw = localStorage.getItem('kata.preferences.v1')
     expect(raw).toContain('"theme":"dark"')
     expect(raw).not.toContain('session')
-    expect(loadPreferences()).toMatchObject({
+    expect(preferenceSetting().value).toMatchObject({
       theme: 'dark',
       columns: ['owner', 'priority'],
       splitDirection: 'vertical',
@@ -45,50 +41,58 @@ describe('origin-local preferences', () => {
   })
 
   it('remembers compact board cards and collapsed board columns', () => {
-    savePreferences({
+    preferenceSetting().set({
       ...defaultPreferences,
       boardCompact: true,
       collapsedBoardColumns: ['done', 'attention', 'done'],
+      collapsedBoardParents: ['p2', 'p1', 'p2'],
     })
 
-    expect(loadPreferences()).toMatchObject({
+    expect(preferenceSetting().value).toMatchObject({
       boardCompact: true,
       collapsedBoardColumns: ['attention', 'done'],
+      collapsedBoardParents: ['p1', 'p2'],
     })
   })
 
   it('starts with comfortable cards, every board column open, and remote highlights on', () => {
-    expect(loadPreferences()).toMatchObject({
+    expect(preferenceSetting().value).toMatchObject({
       boardCompact: false,
       collapsedBoardColumns: [],
+      collapsedBoardParents: [],
       boardHighlightRemote: true,
     })
   })
 
   it('remembers turning remote-change highlights off', () => {
-    savePreferences({ ...defaultPreferences, boardHighlightRemote: false })
+    preferenceSetting().set({ ...defaultPreferences, boardHighlightRemote: false })
 
-    expect(loadPreferences().boardHighlightRemote).toBe(false)
+    expect(preferenceSetting().value.boardHighlightRemote).toBe(false)
   })
 
   it('ignores malformed board settings', () => {
     localStorage.setItem(
       'kata.preferences.v1',
-      JSON.stringify({ boardCompact: 'yes', collapsedBoardColumns: [1, 2] }),
+      JSON.stringify({
+        boardCompact: 'yes',
+        collapsedBoardColumns: [1, 2],
+        collapsedBoardParents: false,
+      }),
     )
 
-    expect(loadPreferences()).toMatchObject({
+    expect(preferenceSetting().value).toMatchObject({
       boardCompact: false,
       collapsedBoardColumns: [],
+      collapsedBoardParents: [],
     })
   })
 
   it('keeps the navigation sidebar width and collapsed state', () => {
-    expect(loadPreferences()).toMatchObject({ sidebarWidth: 240, sidebarCollapsed: false })
+    expect(preferenceSetting().value).toMatchObject({ sidebarWidth: 240, sidebarCollapsed: false })
 
-    savePreferences({ ...defaultPreferences, sidebarWidth: 320, sidebarCollapsed: true })
+    preferenceSetting().set({ ...defaultPreferences, sidebarWidth: 320, sidebarCollapsed: true })
 
-    expect(loadPreferences()).toMatchObject({ sidebarWidth: 320, sidebarCollapsed: true })
+    expect(preferenceSetting().value).toMatchObject({ sidebarWidth: 320, sidebarCollapsed: true })
   })
 
   it('falls back and stays usable when storage is blocked', () => {
@@ -101,8 +105,8 @@ describe('origin-local preferences', () => {
       },
     })
     try {
-      expect(loadPreferences()).toEqual(defaultPreferences)
-      expect(() => savePreferences(defaultPreferences)).not.toThrow()
+      expect(preferenceSetting().value).toEqual(defaultPreferences)
+      expect(() => preferenceSetting().set(defaultPreferences)).not.toThrow()
     } finally {
       vi.unstubAllGlobals()
     }

@@ -239,6 +239,6 @@ func writeNextAgent(w io.Writer, issueRef string, issue readyIssueForCLI, suffix
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(w, " title=%s%s\n", cli.AgentValue(issue.Title), suffix)
+	_, err := fmt.Fprintf(w, " title=%s%s\n", cli.AgentText(issue.Title), suffix)
 	return err
 }

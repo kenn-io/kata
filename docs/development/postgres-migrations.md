@@ -832,3 +832,55 @@ pre-upgrade backup and matching older binary.
 
 SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 75: several quarantines in one project
+
+The 74→75 migration replaces the unique index
+`uniq_federation_quarantine_active`. It now covers the project, the direction,
+and the first event, so a direct spoke can hold each task the hub refused in its
+own [quarantine](../operations/federation.md#quarantine). Existing rows satisfy
+the new index, because earlier schemas allowed one active quarantine for each
+project and direction. The migration changes no data.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 75. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 76: issue status history index
+
+The 75→76 migration adds the partial index `idx_events_issue_status` on
+`events(issue_uid, id)`. It covers creates, closes, reopens, moves, snapshots,
+and updates that set the status or closing time. Kata uses it to find the close
+behind a closed issue without reading the issue's other edits.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner before starting the matching
+binary. Building the index reads every `events` row once and blocks event writes
+until it finishes. The migration adds no tables or columns, so existing grants
+suffice. Older binaries cannot open schema 76. Rollback requires the pre-upgrade
+backup and matching older binary.
+
+SQLite builds the index
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup)
+on first start.
+
+## Schema 77: search data size
+
+PostgreSQL refuses search data over 1 MiB for one text, which a list of about
+10,500 links exceeds. The 76→77 migration replaces the function
+`kata_search_vector(text)`. A text that is too long is now saved with the
+separated words of its first 100,000 characters indexed, where the save used to
+fail with SQLSTATE 54000. If even those exceed the limit, for example because
+the server's `unaccent` rules expand the text, the text is saved without search
+data.
+
+The function returns the same result as before for every text already stored, so
+the migration rewrites no rows and rebuilds no index. It finishes at once.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Existing grants suffice.
+Older binaries cannot open schema 77. Rollback requires the pre-upgrade backup
+and matching older binary. SQLite has no such limit and only records the new
+version, [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

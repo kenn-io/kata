@@ -82,7 +82,8 @@ func parseClaimAttemptHeader(raw string) string {
 }
 
 // WithRequestBudget tracks how long a request takes against the time its
-// client allows, and logs slow ones.
+// client allows, and logs slow ones. It also marks requests that change state,
+// so other requests' slow reads can't hold up their lookups.
 func WithRequestBudget(cfg Config, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tracker := &requestBudgetTracker{
@@ -91,6 +92,9 @@ func WithRequestBudget(cfg Config, next http.Handler) http.Handler {
 			startedAt:    time.Now(),
 		}
 		ctx := context.WithValue(r.Context(), requestBudgetKey{}, tracker)
+		if IsMutation(r.Method) {
+			ctx = db.WithMutationRequest(ctx)
+		}
 		req := r.WithContext(ctx)
 		next.ServeHTTP(w, req)
 

@@ -44,7 +44,7 @@
     projectKataWorkspaceView,
     type KataCurrentView,
   } from '../lib/kata/authority'
-  import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
+  import type { BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
   import { TaskDrafts, type ChildParent } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
@@ -81,6 +81,7 @@
   import AddRepositoryDialog from './AddRepositoryDialog.svelte'
   import AgentSetupPrompt from './AgentSetupPrompt.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
+  import TaskTreeToggle from './TaskTreeToggle.svelte'
   import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
@@ -344,6 +345,11 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
+  // Name the selected remote daemon in commands the user copies, so they target
+  // that server rather than the local default.
+  let attachmentDaemonName = $derived(
+    activeConnection?.local === false ? activeConnection.id : undefined,
+  )
   // `kata init` and agent setup reach only a daemon on this machine, and only
   // when the CLI's active daemon is that one too. A server opened directly also
   // reports itself as its own local daemon.
@@ -396,6 +402,7 @@
   let mobileNavigationOpen = $state(false)
   let detailBeside = $state(false)
   let creatingProject = $state(false)
+  let projectNameDraft = $state('')
   let firstTaskSection = $state<HTMLElement>()
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
@@ -462,6 +469,7 @@
       route.filters.owner.length ||
       route.filters.label.length ||
       route.filters.relationship.length ||
+      route.filters.status.length > 1 ||
       searchFilters.status !==
         (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
     ),
@@ -577,13 +585,30 @@
   let addRepositoryOpen = $state(false)
   let linkWarning = $state<{ projectUID: string; message: string }>()
 
-  function toggleBoardColumn(columnID: BoardColumnID): void {
-    const collapsed = preferences.collapsedBoardColumns.includes(columnID)
+  let boardView = $state<{ foldableParents: () => string[] }>()
+  const boardParents = $derived(new Set(boardView?.foldableParents()))
+  const boardExpanded = $derived(
+    !preferences.collapsedBoardParents.some((uid) => boardParents.has(uid)),
+  )
+
+  function toggleAllBoardParents(): void {
+    const saved = preferences.collapsedBoardParents
     onPreferencesChange({
       ...preferences,
-      collapsedBoardColumns: collapsed
-        ? preferences.collapsedBoardColumns.filter((id) => id !== columnID)
-        : [...preferences.collapsedBoardColumns, columnID],
+      collapsedBoardParents: boardExpanded
+        ? [...saved, ...boardParents]
+        : saved.filter((uid) => !boardParents.has(uid)),
+    })
+  }
+
+  function toggleBoardFold(
+    key: 'collapsedBoardColumns' | 'collapsedBoardParents',
+    id: string,
+  ): void {
+    const collapsed = preferences[key]
+    onPreferencesChange({
+      ...preferences,
+      [key]: collapsed.includes(id) ? collapsed.filter((item) => item !== id) : [...collapsed, id],
     })
   }
 
@@ -882,19 +907,20 @@
           account || (snapshot.capabilities.auth_kind === 'static_token' ? ' ' : loadLoginID())
     },
   )
-  // New task stays open with its text through a restart or sign-in renewal.
+  // New task keeps its text through a restart or sign-in renewal, open if it was open.
   const keptTask = untrack(() => taskDrafts.form('task'))
   let captureDraft = $state(keptTask?.text ?? '')
   let captureProjectUID = $state(keptTask?.projectUID)
-  if (keptTask) captureOpen = true
+  if (keptTask && !keptTask.dismissed) captureOpen = true
   // A kept draft keeps its parent task, or none, whatever credential it returns to.
   let captureParent = $state(keptTask?.parent)
   let unsentTask = $derived(
-    captureOpen && captureDraft
+    captureDraft
       ? {
           text: captureDraft,
           projectUID: captureProjectUID ?? defaultProjectUID,
           parent: captureParent,
+          dismissed: !captureOpen,
         }
       : undefined,
   )
@@ -959,7 +985,11 @@
   async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
-    captureParent = scopedAuthority ? childParent : undefined
+    if (!captureDraft) {
+      captureParent = scopedAuthority ? childParent : undefined
+      // Text typed for one project must not move to the next one opened.
+      captureProjectUID = defaultProjectUID
+    }
     if (!scopedAuthority && projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
       openView('inbox')
@@ -1309,6 +1339,7 @@
     {searchFilters}
     {projectCreationBlockedReason}
     bind:creatingProject
+    bind:createDraft={projectNameDraft}
     {draftFenceGeneration}
     settingsActive={daemonRoute}
     onOpenSettings={openSettings}
@@ -1783,6 +1814,9 @@
         {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
+          {#if boardParents.size}
+            <TaskTreeToggle expanded={boardExpanded} onclick={toggleAllBoardParents} />
+          {/if}
           <DisplayMenu>
             <div class="display-menu__section">
               <div class="display-menu__title">Cards</div>
@@ -1821,6 +1855,7 @@
          forms, so a card typed for one project is never created in another. -->
     {#key selectedProject?.uid ?? 'all'}
       <IssueBoard
+        bind:this={boardView}
         issues={boardIssues}
         {selectedIssueUID}
         showProject={!selectedProject}
@@ -1833,6 +1868,7 @@
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
         drafts={taskDrafts}
+        cardDraftUID={selectedProject?.uid}
         {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
@@ -1859,7 +1895,10 @@
         evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
-        onToggleColumn={toggleBoardColumn}
+        onToggleColumn={(id: string) => toggleBoardFold('collapsedBoardColumns', id)}
+        {filtered}
+        foldedParents={preferences.collapsedBoardParents}
+        onToggleParent={(uid: string) => toggleBoardFold('collapsedBoardParents', uid)}
       />
     {/key}
   </div>
@@ -1910,6 +1949,7 @@
         graphOpen={route.graph}
         onCloseGraph={closeGraph}
         attachmentsEnabled={Boolean(snapshot.capabilities.attachments)}
+        daemonName={attachmentDaemonName}
         {onUploadAttachment}
         docbankMissing={docbankConnect}
         administrativeActionsAllowed={!scopedAuthority}
@@ -2327,6 +2367,15 @@
   .board-header > :global(.kit-page-header) {
     flex: 1;
     align-items: center;
+  }
+
+  /* Icon-only, the task tree button takes the Display button's size and top.
+     Scoped to the board so the list's header stays as it is. */
+  @container list (max-width: 420px) {
+    .board-header :global(.tree-action) {
+      align-self: flex-start;
+      width: 34px;
+    }
   }
 
   .layout-segment {

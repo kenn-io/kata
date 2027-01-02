@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/tui/tuiclient"
+	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -246,16 +247,18 @@ func moveDestinationContexts(projects []tuiclient.ProjectSummary) map[string]str
 	return nameContext
 }
 
-// choices are the projects whose name or context contains the filter text,
-// in any case.
+// choices matches each word against the project name or displayed context, ignoring order, case, and accents.
 func (s moveState) choices() []moveChoice {
-	query := strings.ToLower(strings.TrimSpace(s.filter.Value()))
+	words := strings.Fields(textmatch.Fold(s.filter.Value()))
 	var out []moveChoice
+projects:
 	for _, p := range s.projects {
 		extra := s.nameContext[p.UID]
-		if query != "" && !strings.Contains(strings.ToLower(p.Name), query) &&
-			!strings.Contains(strings.ToLower(extra), query) {
-			continue
+		name, detail := textmatch.Fold(p.Name), textmatch.Fold(extra)
+		for _, word := range words {
+			if !strings.Contains(name, word) && !strings.Contains(detail, word) {
+				continue projects
+			}
 		}
 		label := p.Name
 		if extra != "" {
@@ -386,7 +389,7 @@ func (m Model) handleMovePreview(msg movePreviewMsg) Model {
 		if name := s.projectNames[issue.ProjectID]; name != "" {
 			ref = name + ref
 		}
-		preview.descendants = append(preview.descendants, sanitizeForLine(ref+" "+issue.Title))
+		preview.descendants = append(preview.descendants, sanitizeForLine(ref)+" "+sanitizeProseLine(issue.Title))
 	}
 	s.preview = preview
 	m.move = s

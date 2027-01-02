@@ -51,7 +51,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 		}
 		project, projectUID, credential, hubURL := target.project, target.projectUID, target.credential, target.hubURL
 		client := &http.Client{Transport: httpurl.TransportFor(hubURL), Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		if err := (config.BearerPolicy{AllowInsecurePlaintext: credential.AllowInsecure}).ConfigureClient(client, hubURL, credential.Token); err != nil {
+		if err := credential.ConfigureBearerClient(client, false); err != nil {
 			return nil, api.NewError(400, "validation", "bridge credential target violates transport policy", "", nil)
 		}
 		if credential.Signing != nil {

@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -314,6 +315,41 @@ func TestRunner_EnvKataVars(t *testing.T) {
 	out := readRecordOut(t, got.StdoutPath)
 	if strings.TrimSpace(out) != "81237" {
 		t.Fatalf("KATA_EVENT_ID = %q, want 81237", out)
+	}
+}
+
+func TestRunnerReportsTheSameProjectNameInJSONAndEnv(t *testing.T) {
+	failing := func(context.Context, int64) (ProjectSnapshot, error) {
+		return ProjectSnapshot{}, errors.New("db down")
+	}
+	for name, tc := range map[string]struct {
+		resolver projectResolver
+		want     string
+	}{
+		"current name":                 {okProject, "kata"},
+		"event name when lookup fails": {failing, "github.com/wesm/kata"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rs := newRunnerSetup(t)
+			rs.deps.Project = tc.resolver
+			env := rs.runProbe(func(h *ResolvedHook) { h.Args = []string{"env", "KATA_PROJECT_NAME"} })
+			if got := strings.TrimSpace(readRecordOut(t, env.StdoutPath)); got != tc.want {
+				t.Fatalf("KATA_PROJECT_NAME = %q, want %q", got, tc.want)
+			}
+			stdin := rs.runProbe(func(h *ResolvedHook) { h.Args = []string{"stdin"} })
+			var envelope struct {
+				Project struct {
+					ID   int64  `json:"id"`
+					Name string `json:"name"`
+				} `json:"project"`
+			}
+			if err := json.Unmarshal([]byte(readRecordOut(t, stdin.StdoutPath)), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Project.ID != 3 || envelope.Project.Name != tc.want {
+				t.Fatalf("project = %+v, want id 3 and name %q", envelope.Project, tc.want)
+			}
+		})
 	}
 }
 

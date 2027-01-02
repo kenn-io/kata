@@ -82,8 +82,9 @@ type DiscoveredDaemon struct {
 // credential.
 //
 // DiscoverOptions.Daemon selects one catalog entry instead, as the CLI's
-// global --daemon flag does. The entry resolves token > token_file > token_env,
-// except that KATA_AUTH_TOKEN overrides it for a remote entry. Otherwise a
+// global --daemon flag does. The entry uses its certificate roots and either
+// a credential_provider or token > token_file > token_env. KATA_AUTH_TOKEN
+// overrides remote credentials without changing certificate trust. Otherwise a
 // failed selected file or an unset or empty token_env variable is an error.
 // An unknown name returns an error matching ErrDaemonNotInCatalog.
 //

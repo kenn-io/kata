@@ -1,13 +1,6 @@
 <script lang="ts">
-  import {
-    autoReposition,
-    Checkbox,
-    dismissable,
-    floatingPopoverStyle,
-    overlayScrollbars,
-  } from '@kenn-io/kit-ui'
+  import { Checkbox, Popover } from '@kenn-io/kit-ui'
   import FunnelIcon from '@lucide/svelte/icons/funnel'
-  import { tick } from 'svelte'
   import {
     KATA_LINK_RELATIONS,
     type KataLinkFilters,
@@ -20,10 +13,6 @@
   }
 
   let { filters, onChange }: Props = $props()
-  let open = $state(false)
-  let trigger = $state<HTMLButtonElement>()
-  let panel = $state<HTMLDivElement>()
-  let panelStyle = $state('')
 
   const relationLabels: Record<KataLinkRelation, string> = {
     parent: 'Parent',
@@ -31,44 +20,6 @@
     blocks: 'Blocks',
     blocked_by: 'Blocked by',
     related: 'Related',
-  }
-
-  $effect(() => {
-    if (!open) return
-    const cleanups = [
-      dismissable({
-        owners: () => [panel, trigger],
-        dismiss: close,
-        escapeFocus: () => trigger,
-      }),
-      autoReposition(() => [panel], position),
-    ]
-    return () => cleanups.forEach((cleanup) => cleanup())
-  })
-
-  function position(): void {
-    if (!trigger || !panel) return
-    panelStyle = floatingPopoverStyle({
-      trigger: trigger.getBoundingClientRect(),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      popoverWidth: panel.offsetWidth,
-      popoverHeight: panel.offsetHeight,
-      align: 'end',
-    })
-  }
-
-  function close(): void {
-    open = false
-  }
-
-  async function toggle(): Promise<void> {
-    open = !open
-    if (!open) return
-    await tick()
-    position()
-    await tick()
-    position()
   }
 
   function changeStatus(status: 'open' | 'closed', checked: boolean): void {
@@ -80,60 +31,47 @@
   }
 </script>
 
-<div class="link-filter-menu">
-  <button
-    bind:this={trigger}
-    type="button"
-    class="link-filter-trigger"
-    aria-label="Filter links"
-    aria-expanded={open}
-    onclick={toggle}
-  >
-    <FunnelIcon size={12} strokeWidth={2} aria-hidden="true" />
-    <span>Filters</span>
-  </button>
-
-  {#if open}
-    <div
-      bind:this={panel}
-      class="link-filter-panel kit-popover-card"
-      style={panelStyle}
-      role="group"
-      aria-label="Link filters"
-      {@attach overlayScrollbars({ axis: 'y' })}
-    >
-      <fieldset>
-        <legend>Task state</legend>
+<Popover
+  ariaLabel="Link filters"
+  align="end"
+  padding="none"
+  width="220px"
+  maxWidth="calc(100vw - 16px)"
+>
+  {#snippet trigger({ toggle })}
+    <button type="button" class="link-filter-trigger" aria-label="Filter links" onclick={toggle}>
+      <FunnelIcon size={12} strokeWidth={2} aria-hidden="true" />
+      <span>Filters</span>
+    </button>
+  {/snippet}
+  <div class="link-filter-panel">
+    <fieldset>
+      <legend>Task state</legend>
+      <Checkbox
+        label="Open"
+        checked={filters.statuses.open}
+        onchange={(checked) => changeStatus('open', checked)}
+      />
+      <Checkbox
+        label="Closed"
+        checked={filters.statuses.closed}
+        onchange={(checked) => changeStatus('closed', checked)}
+      />
+    </fieldset>
+    <fieldset>
+      <legend>Relationship</legend>
+      {#each KATA_LINK_RELATIONS as relation (relation)}
         <Checkbox
-          label="Open"
-          checked={filters.statuses.open}
-          onchange={(checked) => changeStatus('open', checked)}
+          label={relationLabels[relation]}
+          checked={filters.relations[relation]}
+          onchange={(checked) => changeRelation(relation, checked)}
         />
-        <Checkbox
-          label="Closed"
-          checked={filters.statuses.closed}
-          onchange={(checked) => changeStatus('closed', checked)}
-        />
-      </fieldset>
-      <fieldset>
-        <legend>Relationship</legend>
-        {#each KATA_LINK_RELATIONS as relation (relation)}
-          <Checkbox
-            label={relationLabels[relation]}
-            checked={filters.relations[relation]}
-            onchange={(checked) => changeRelation(relation, checked)}
-          />
-        {/each}
-      </fieldset>
-    </div>
-  {/if}
-</div>
+      {/each}
+    </fieldset>
+  </div>
+</Popover>
 
 <style>
-  .link-filter-menu {
-    position: relative;
-  }
-
   .link-filter-trigger {
     min-height: 26px;
     border: 1px solid var(--border-default);
@@ -150,7 +88,7 @@
   }
 
   .link-filter-trigger:hover,
-  .link-filter-trigger[aria-expanded='true'] {
+  .link-filter-trigger:global([aria-expanded='true']) {
     border-color: var(--accent-blue);
     color: var(--text-primary);
   }
@@ -161,12 +99,6 @@
   }
 
   .link-filter-panel {
-    position: fixed;
-    z-index: var(--z-popover);
-    width: 220px;
-    max-width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
-    overflow-y: auto;
     padding: 10px;
     display: grid;
     gap: var(--space-4);

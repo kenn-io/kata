@@ -72,7 +72,7 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 		if err != nil {
 			return err
 		}
-		if opts.ProjectID > 0 && (db.IsFederationLocalMetaKey(record.Key) || strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix)) {
+		if opts.ProjectID > 0 && (omitFederationLocalMeta(record.Key, selectedProjectUID) || strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
 		if opts.ProjectID > 0 && record.Key == "project_access_revision" {
@@ -206,6 +206,17 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 		return streamExport(enc, KindMCPEventSubscription, store.ExportMCPEventSubscriptions(ctx, f))
 	}
 	return nil
+}
+
+// omitFederationLocalMeta reports whether a single-project export leaves out a
+// federation row. The marks that resolve the project's own events ahead of its
+// push cursor travel with the cursor. Without them, a restored project would
+// send a change that an operator skipped.
+func omitFederationLocalMeta(key, selectedProjectUID string) bool {
+	if selectedProjectUID != "" && strings.HasPrefix(key, db.FederationAcknowledgedEventPrefix+selectedProjectUID+".") {
+		return false
+	}
+	return db.IsFederationLocalMetaKey(key)
 }
 
 // selectedExportProjectUID resolves the scoped project through ExportProjects so

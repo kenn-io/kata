@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -129,16 +130,14 @@ func newProviderRecoveryHarness(t *testing.T) *providerRecoveryHarness {
 		hubDaemon.Handler().ServeHTTP(&shortPollWaitWriter{w}, r)
 	}))
 	t.Cleanup(hubServer.Close)
-	prevTransport := http.DefaultTransport
-	http.DefaultTransport = hubServer.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = prevTransport })
+	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hubServer.Certificate().Raw}))
 
 	control := httptest.NewServer(http.HandlerFunc(h.handleControl))
 	t.Cleanup(control.Close)
 	t.Setenv("KATA_TEST_PROVIDER_CONTROL_URL", control.URL)
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	h.catalog = config.CatalogDaemonConfig{Name: "team-hub", URL: hubServer.URL}
+	h.catalog = config.CatalogDaemonConfig{Name: "team-hub", URL: hubServer.URL, Certificate: &cert}
 	h.mapping = config.FederationProjectConfig{
 		Hub: h.catalog.Name, SpokeProject: "spoke-project", HubProject: hubProject.Name,
 		Intent: federationprovider.IntentCollaborate, CredentialProvider: []string{exe, "-test.run=^TestProviderRecoveryHelperProcess$"},
@@ -438,7 +437,7 @@ func TestProviderEndedRotationRefusesDifferentActorAndUnblocksPeerPush(t *testin
 	require.NoError(t, err)
 	_, err = h.spokeDB.CreateProject(ctx, "peer-spoke")
 	require.NoError(t, err)
-	credB := config.FederationCredential{HubURL: h.catalog.URL, HubProjectID: hubB.ID, Token: grantB.Token, Actor: "Example User", Capabilities: "pull,push"}
+	credB := config.FederationCredential{HubURL: h.catalog.URL, Certificate: h.catalog.CertificatePEM(), HubProjectID: hubB.ID, Token: grantB.Token, Actor: "Example User", Capabilities: "pull,push"}
 	_, err = replica.EnsureFederationReplica(ctx, h.spokeDB, h.credentials, nil, replica.EnsureFederationReplicaParams{
 		HubURL: h.catalog.URL, HubProjectID: hubB.ID, HubProjectUID: hubB.UID,
 		ProjectName: "peer-spoke", ReplayHorizonEventID: 1, Credential: credB, PushEnabled: true, AttachEmpty: true,

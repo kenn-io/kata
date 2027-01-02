@@ -46,6 +46,10 @@ const closeWordHits = `
  FROM terms` + closeMessages + `
    AND kata_search_vector(regexp_replace(left((e.payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')) @@ terms.q`
 
+// bodyStart is the part of a long body that kata_search_vector indexes. The cut
+// must match that function, so that a word cut in two never matches.
+const bodyStart = `regexp_replace(left(i.body || ' ', 100001), '[^[:space:][:punct:]]*$', '')`
+
 // substringHits matches words inside unspaced text. Titles rank above bodies and comments.
 const substringHits = `
  UNION ALL
@@ -82,7 +86,14 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	predicateArgs := []any{string(words)}
 	bind := numberedArg(&predicateArgs)
 	var rowFilter strings.Builder
-	rowFilter.WriteString("i.project_id = " + bind(request.params.ProjectID))
+	if request.any || request.params.ProjectID != 0 {
+		rowFilter.WriteString("i.project_id = " + bind(request.params.ProjectID))
+	} else {
+		rowFilter.WriteString("i.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)")
+		if ids := request.params.AllowedProjectIDs; ids != nil {
+			rowFilter.WriteString(" AND i.project_id = ANY(" + bind(ids) + "::bigint[])")
+		}
+	}
 	if !request.params.IncludeDeleted {
 		rowFilter.WriteString("\n   AND i.deleted_at IS NULL")
 	}
@@ -153,6 +164,10 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
 	// Keep NULL until after sorting: a body match can rank zero past the position limit.
+	// OFFSET 0 builds the vectors of each result once instead of once per term.
+	// kata_search_vector can index a body with its title by the separated words at
+	// the start, but the body alone by its original words, so check the start too.
+	// Only the stored data decides whether the issue's own text matches.
 	query := fmt.Sprintf(`WITH words AS (
  SELECT %s AS q
  FROM jsonb_array_elements_text($1::jsonb)
@@ -163,6 +178,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
    AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
+        OR (length(i.body) > 100000 AND kata_search_vector(`+bodyStart+`) @@ terms.q)
         OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_close) AS in_close
@@ -176,11 +192,14 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 )
 SELECT `+issueColumns+`,
        coalesce(candidates.score, 0),
-       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       EXISTS (SELECT 1 FROM terms WHERE vectors.title @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
+       EXISTS (SELECT 1 FROM terms WHERE (stored.tsv @@ terms.q AND (vectors.body_start @@ terms.q OR vectors.body @@ terms.q)) OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
        coalesce(matched.id,0), coalesce(matched.body,''), candidates.in_close
  FROM page AS candidates
- JOIN issues i ON i.id = candidates.doc_key`+db.SearchCommentJoin+`
+ JOIN issues i ON i.id = candidates.doc_key
+ LEFT JOIN issues_search stored ON stored.issue_id = i.id
+ CROSS JOIN LATERAL (SELECT kata_search_vector(i.title) AS title, kata_search_vector(i.body) AS body,
+       CASE WHEN length(i.body) > 100000 THEN kata_search_vector(`+bodyStart+`) END AS body_start OFFSET 0) vectors`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
  ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), instantKeySQL("c", "created_at"), order)
 	rows, err := s.QueryContext(ctx, query, predicateArgs...)

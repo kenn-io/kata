@@ -18,10 +18,11 @@ const sqliteBusyTimeout = 5 * time.Second
 // Writes serialize through writeQueue, while a small retained pool lets WAL
 // readers and export snapshots run concurrently without letting startup or
 // background-worker bursts open and immediately close a dozen modernc handles
-// that each re-parse the schema under the allocator mutex.
+// that each re-parse the schema under the allocator mutex. Ordinary reads get
+// more, so a few slow searches or digests leave connections for quick reads.
 const (
-	sqliteMaxOpenConns = 4
-	sqliteMaxIdleConns = sqliteMaxOpenConns
+	sqliteMaxOpenConns     = 4
+	sqliteMaxReadOpenConns = 8
 )
 
 // writeQueue admits one in-process SQLite writer at a time, in arrival order.
@@ -109,7 +110,7 @@ func openQueuedSQLite(dsn string) (*sql.DB, error) {
 	}
 	sdb := sql.OpenDB(queuedConnector{dsn: dsn, driver: drv, queue: newWriteQueue()})
 	sdb.SetMaxOpenConns(sqliteMaxOpenConns)
-	sdb.SetMaxIdleConns(sqliteMaxIdleConns)
+	sdb.SetMaxIdleConns(sqliteMaxOpenConns)
 	return sdb, nil
 }
 
@@ -209,6 +210,13 @@ func (c *queuedConn) ExecContext(ctx context.Context, query string, args []drive
 		result, err := c.inner.ExecContext(ctx, query, args)
 		if err != nil {
 			if joined {
+				// Cancellation can hide a BEGIN that SQLite already executed.
+				// End it before releasing the writer slot or reusing the connection.
+				// An optimistic or read-only transaction can exist without a slot;
+				// a failed nested BEGIN must leave that transaction alone.
+				if !c.inTx {
+					_, _ = c.inner.ExecContext(context.WithoutCancel(ctx), "ROLLBACK", nil)
+				}
 				c.holding = false
 				c.queue.release()
 			}

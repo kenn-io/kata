@@ -9,6 +9,10 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
   return { ...original, normalizeKataUISnapshot: vi.fn(original.normalizeKataUISnapshot) }
 })
 
+// The notice posts once on load. These tests count the requests of the app itself.
+const promoNotice = vi.hoisted(() => vi.fn())
+vi.mock('./components/PromoNotice.svelte', () => ({ default: promoNotice }))
+
 import App from './App.svelte'
 import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
@@ -34,10 +38,13 @@ describe('App', () => {
     localStorage.clear()
     document.documentElement.classList.remove('dark')
     history.replaceState(null, '', '/kata')
+    // Browsers omit randomUUID on plain HTTP origins other than loopback.
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
   })
 
   afterEach(() => {
     cleanup()
+    Reflect.deleteProperty(crypto, 'randomUUID')
     document.documentElement.classList.remove('dark')
     vi.unstubAllGlobals()
     vi.useRealTimers()
@@ -3667,6 +3674,9 @@ describe('App', () => {
     expect(screen.queryByText('Reconnecting…')).toBeNull()
     expect(streams[1]?.signal.aborted).toBe(false)
 
+    await fireEvent(window, new Event('focus'))
+    expect(streams).toHaveLength(2)
+
     await setHidden(true)
     expect(streams[1]?.signal.aborted).toBe(true)
   })
@@ -4607,6 +4617,91 @@ describe('App', () => {
     expect(new URL(writes[1]!.url).pathname).toBe(`${issuePath}/actions/claim`)
   })
 
+  function boardWithFoldedParent() {
+    const data = snapshot()
+    const child = data.collection[0]!
+    const parent = {
+      ...child,
+      id: 2,
+      uid: '01J00000000000000000000003',
+      short_id: 'p1',
+      qualified_id: 'example-project#p1',
+      title: 'Parent',
+    }
+    data.collection.push(parent)
+    const link = {
+      id: 1,
+      from_issue_id: child.id,
+      from_issue_uid: child.uid,
+      from_qualified_id: child.qualified_id,
+      from_status: child.status,
+      to_issue_id: parent.id,
+      to_issue_uid: parent.uid,
+      to_qualified_id: parent.qualified_id,
+      to_status: parent.status,
+      type: 'parent',
+      author: child.author,
+      created_at: child.created_at,
+    }
+    localStorage.setItem(
+      preferencesStorageKey,
+      JSON.stringify({ collapsedBoardParents: [parent.uid] }),
+    )
+    return { data: { ...data, collection_links: [link] }, child }
+  }
+
+  it('shows matching subtasks when the board URL selects multiple statuses', async () => {
+    history.replaceState(
+      null,
+      '',
+      '/kata?scope=01J00000000000000000000002&layout=board&status=ready&status=closed#direct=1',
+    )
+    const { data, child } = boardWithFoldedParent()
+    vi.stubGlobal('fetch', async () => Response.json(data))
+
+    render(App)
+    await screen.findByRole('button', { name: 'Parent' })
+    expect(screen.queryByRole('button', { name: child.title })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^(Show|Hide) subtasks of/ })).toBeNull()
+  })
+
+  it('shows a subtask in Open when clearing attention succeeds but claiming fails', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const { data, child } = boardWithFoldedParent()
+    child.metadata = { 'work.attention': 'needs-human' }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      if (request.method === 'POST' && request.url.endsWith('/metadata')) {
+        child.metadata = { 'work.attention': 'ok' }
+        child.revision++
+        data.cursor++
+        return Response.json({ issue: child, changed: true })
+      }
+      if (request.url.endsWith('/actions/claim')) {
+        return Response.json(
+          { error: { code: 'conflict', message: 'Claim refused' } },
+          { status: 409 },
+        )
+      }
+      return Response.json(data, { headers: { ETag: `"snapshot-${data.cursor}"` } })
+    })
+
+    render(App)
+    const card = await screen.findByRole('button', { name: child.title })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+    await screen.findByText('Could not finish moving Example issue.')
+    expect(
+      screen
+        .queryByRole('button', { name: child.title })
+        ?.closest('[data-column]')
+        ?.getAttribute('data-column'),
+    ).toBe('open')
+  })
+
   it('reopens a Done card before clearing its old signals, guarded', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
@@ -5402,10 +5497,10 @@ describe('App', () => {
     )
     render(App)
     await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
-    vi.stubGlobal('confirm', () => true)
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByText('Docbank is connected. Try again.'))
     expect(put).toBe(true)
     expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull()
@@ -5414,7 +5509,6 @@ describe('App', () => {
   // Connecting Docbank restarts Kata, which ends the page's session. The first
   // request to notice is the settings poll, which bypasses the daemon switcher.
   function stubDocbankRestart(authentication: 'loopback' | 'login') {
-    vi.stubGlobal('confirm', () => true)
     history.replaceState(null, '', '/kata?view=settings&section=attachments#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5489,6 +5583,7 @@ describe('App', () => {
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByText('Docbank is connected.'))
     expect(sessions.map(({ path, body }) => [path, body.return_path])).toEqual([
       ['/api/v1/ui/session/local', '/kata?view=settings&section=attachments'],
@@ -5503,6 +5598,7 @@ describe('App', () => {
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByRole('form', { name: 'Log in' }))
     vi.useRealTimers()
     await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'example-token' } })
@@ -7320,6 +7416,7 @@ describe('App', () => {
     })
 
     it('reports app_opened once on load', async () => {
+      promoNotice.mockClear()
       let now = 0
       vi.spyOn(performance, 'now').mockImplementation(() => now)
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -7344,6 +7441,7 @@ describe('App', () => {
       render(App)
 
       expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+      expect(promoNotice).toHaveBeenCalledOnce()
       expect(telemetry).toHaveLength(1)
       expectServingDaemonPost(telemetry[0])
       await expect(telemetry[0]!.json()).resolves.toEqual({
@@ -7362,6 +7460,7 @@ describe('App', () => {
     })
 
     it('an anonymous viewer sends no app_opened', async () => {
+      promoNotice.mockClear()
       const telemetry: Request[] = []
       const anonymous = snapshot()
       anonymous.capabilities.writable = false
@@ -7390,6 +7489,8 @@ describe('App', () => {
       expect(sessionStorage.getItem('kata.web.session.v1')).toBeNull()
       window.dispatchEvent(new Event('pagehide'))
       expect(telemetry).toHaveLength(0)
+      // Its claim would be rejected and open the sign-in page.
+      expect(promoNotice).not.toHaveBeenCalled()
     })
 
     it('reports app_opened with the renewed session when the stored one is stale', async () => {

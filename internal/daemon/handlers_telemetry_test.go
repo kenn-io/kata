@@ -213,6 +213,8 @@ func TestCaptureTelemetryEventQueuesThroughEnabledReporter(t *testing.T) {
 		{"error invalid surface", `{"event":"error_shown","properties":{"surface":"unknown","kind":"issue_closed"}}`, "surface", 400},
 		{"error missing kind", `{"event":"error_shown","properties":{"surface":"web"}}`, "kind", 400},
 		{"app missing surface", `{"event":"app_opened"}`, "", 202},
+		{"beta notice shown", `{"event":"beta_notice_shown","properties":{}}`, "", 202},
+		{"beta notice clicked", `{"event":"beta_notice_clicked","properties":{}}`, "", 202},
 		{"screen missing name", `{"event":"screen_viewed"}`, "", 202},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

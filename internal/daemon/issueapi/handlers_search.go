@@ -40,9 +40,8 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method: "GET",
 		Path:   "/api/v1/projects/{project_id}/search",
 	}, func(ctx context.Context, in *api.SearchRequest) (*api.SearchResponse, error) {
-		if strings.TrimSpace(in.Query) == "" {
-			return nil, api.NewError(400, "validation",
-				"query parameter q must be non-empty", "", nil)
+		if err := validateSearchQuery(in.Query); err != nil {
+			return nil, err
 		}
 		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
@@ -149,24 +148,16 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if !direct {
 			search.MarkEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
 		}
-		if hubDegradedReason != "" {
+		if hubDegradedReason != "" && (hubDegradedReason != search.SemanticCeilingReason || !res.SemanticProbeFilled) {
 			res.Degraded, res.DegradedReason = true, "hub search: "+hubDegradedReason
 		}
-		more := len(res.Hits) > limit
-		page := api.PageMetadata{Complete: !more, Truncated: more}
-		if !stable && (res.Mode != search.ModeLexical || res.Degraded || len(res.Hits) >= 200) {
+		hits, page := searchPage(res.Hits, limit, hash)
+		if res.Degraded || res.CandidateCapReached || (res.Mode != search.ModeLexical && in.IncludeDeleted) {
 			page.Complete = false
 			page.Truncated = true
 		}
-		if more {
-			res.Hits = res.Hits[:limit]
-			if stable {
-				last := res.Hits[len(res.Hits)-1].Issue
-				page.NextCursor = pagination.Encode(pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID}, hash)
-			}
-		}
 		// A missing or edited comment must not discard the search page.
-		commentsErr := cfg.DB.SearchComments(ctx, db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, IssueScope: httpd.IssueScopeFromContext(ctx), IncludeDeleted: in.IncludeDeleted}, res.Hits)
+		commentsErr := cfg.DB.SearchComments(ctx, db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, IssueScope: httpd.IssueScopeFromContext(ctx), IncludeDeleted: in.IncludeDeleted}, hits)
 		if commentsErr != nil {
 			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
 		}
@@ -176,22 +167,13 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out.Body.Mode = string(res.Mode)
 		out.Body.Degraded = res.Degraded
 		out.Body.DegradedReason = res.DegradedReason
-		out.Body.Results = make([]api.SearchHit, 0, len(res.Hits))
+		out.Body.Results = make([]api.SearchHit, 0, len(hits))
 		names := &projectNames{store: cfg.DB, byID: map[int64]string{}}
-		localIDs := make([]int64, 0, len(res.Hits))
-		for _, c := range res.Hits {
-			if c.Issue.ID != 0 && !c.Remote {
-				localIDs = append(localIDs, c.Issue.ID)
-			}
+		relationships, err := searchRelationships(ctx, cfg.DB, hits)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
 		}
-		var relationships map[int64]db.IssueRelationships
-		if len(localIDs) > 0 {
-			relationships, err = cfg.DB.RelationshipsByIssues(ctx, localIDs)
-			if err != nil {
-				return nil, httpd.InternalAPIError(err)
-			}
-		}
-		for _, c := range res.Hits {
+		for _, c := range hits {
 			webURL := remoteURLs[c.Issue.UID]
 			var successor *api.IssueRef
 			blocked := false
@@ -216,13 +198,145 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,
 			}
-			if m := c.MatchedComment; m != nil && commentsErr == nil && m.Excerpt != "" && !slices.Contains(c.MatchedIn, "title") && !slices.Contains(c.MatchedIn, "body") && !slices.Contains(c.MatchedIn, "close_message") {
-				if suffix := commentref.Handles(m.SuffixPeerUIDs)[m.UID]; suffix != "" {
-					hit.MatchedComment = &api.SearchComment{Handle: "c:" + suffix, Excerpt: m.Excerpt}
-				}
+			if commentsErr == nil {
+				hit.MatchedComment = matchedComment(c)
 			}
 			out.Body.Results = append(out.Body.Results, hit)
 		}
 		return out, nil
 	})
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "searchAllIssues",
+		Description: "Search active projects visible to the caller, oldest issues first. Only lexical search is supported.",
+		Errors:      []int{400, 401, 403},
+		Responses:   map[string]*huma.Response{"default": {Description: "Error"}},
+		Method:      "GET",
+		Path:        "/api/v1/search",
+	}, func(ctx context.Context, in *api.SearchAllRequest) (*api.SearchAllResponse, error) {
+		if err := validateSearchQuery(in.Query); err != nil {
+			return nil, err
+		}
+		ids := normalizeProjectIDs(in.ProjectIDs)
+		ctx, err := httpd.AuthorizeHostProjectScope(ctx, ids, nil, len(ids) == 0)
+		if err != nil {
+			return nil, err
+		}
+		limit := in.Limit
+		if limit == 0 {
+			limit = 20
+		}
+		probe, err := httpd.PageProbeLimit(limit)
+		if err != nil {
+			return nil, err
+		}
+		params := db.SearchFTSParams{
+			Query: in.Query, Status: in.Status, IncludeDeleted: in.IncludeDeleted,
+			Labels: httpd.NormalizePageStrings(in.Labels, true), ExcludeLabels: httpd.NormalizePageStrings(in.ExcludeLabels, true),
+			AllowedProjectIDs: ids, StableOrder: true, CurrentProjectClosesOnly: httpd.HostAccessGoverns(ctx),
+		}
+		authorized, _ := db.AuthorizedProjects(ctx)
+		slices.Sort(authorized)
+		hash := pagination.Fingerprint(struct {
+			Operation, Instance string
+			Authorized          []string
+			Filters             db.SearchFTSParams
+		}{"global-search", cfg.DB.InstanceUID(), authorized, params})
+		params.After, err = pagination.Decode(in.Cursor, hash)
+		if err != nil {
+			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
+		params.Limit = probe
+		hits, err := cfg.DB.SearchFTS(ctx, params)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		out := &api.SearchAllResponse{}
+		hits, out.Body.PageMetadata = searchPage(hits, limit, hash)
+		// A missing or edited comment must not discard the search page.
+		commentsErr := cfg.DB.SearchComments(ctx, params, hits)
+		if commentsErr != nil {
+			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
+		}
+		out.Body.Query, out.Body.Mode = in.Query, in.Mode
+		out.Body.Results = make([]api.GlobalSearchHit, 0, len(hits))
+		names := &projectNames{store: cfg.DB}
+		relationships, err := searchRelationships(ctx, cfg.DB, hits)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		for _, hit := range hits {
+			name, err := names.name(ctx, hit.Issue.ProjectID)
+			if err != nil {
+				return nil, httpd.InternalAPIError(err)
+			}
+			successor, err := closeSuccessor(ctx, cfg.DB, names, hit.Issue)
+			if err != nil {
+				return nil, httpd.InternalAPIError(err)
+			}
+			result := api.GlobalSearchHit{
+				Issue: hit.Issue, Successor: successor, WebURL: httpd.IssueWebURL(cfg, hit.Issue.UID), Score: hit.Score, MatchedIn: hit.MatchedIn,
+				ProjectName: name, QualifiedID: httpd.QualifiedID(name, hit.Issue.ShortID), Blocked: relationships[hit.Issue.ID].ActivelyBlocked,
+			}
+			if commentsErr == nil {
+				result.MatchedComment = matchedComment(hit)
+			}
+			out.Body.Results = append(out.Body.Results, result)
+		}
+		return out, nil
+	})
+}
+
+// searchRelationships reads the relationships of the hits stored here.
+func searchRelationships(ctx context.Context, store db.Storage, hits []db.SearchCandidate) (map[int64]db.IssueRelationships, error) {
+	var ids []int64
+	for _, hit := range hits {
+		if hit.Issue.ID != 0 && !hit.Remote {
+			ids = append(ids, hit.Issue.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return store.RelationshipsByIssues(ctx, ids)
+}
+
+// matchedComment returns the comment to show for a hit found only in comments.
+func matchedComment(hit db.SearchCandidate) *api.SearchComment {
+	m := hit.MatchedComment
+	if m == nil || m.Excerpt == "" || slices.Contains(hit.MatchedIn, "title") || slices.Contains(hit.MatchedIn, "body") || slices.Contains(hit.MatchedIn, "close_message") {
+		return nil
+	}
+	suffix := commentref.Handles(m.SuffixPeerUIDs)[m.UID]
+	if suffix == "" {
+		return nil
+	}
+	return &api.SearchComment{Handle: "c:" + suffix, Excerpt: m.Excerpt}
+}
+
+func normalizeProjectIDs(ids []int64) []int64 {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+func searchPage(hits []db.SearchCandidate, limit int, hash string) ([]db.SearchCandidate, api.PageMetadata) {
+	if len(hits) <= limit {
+		return hits, api.PageMetadata{Complete: true}
+	}
+	page := api.PageMetadata{Truncated: true}
+	if hash != "" {
+		last := hits[limit-1].Issue
+		page.NextCursor = pagination.Encode(pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID}, hash)
+	}
+	return hits[:limit], page
+}
+
+func validateSearchQuery(query string) error {
+	switch {
+	case strings.TrimSpace(query) == "":
+		return api.NewError(400, "validation", "query parameter q must be non-empty", "", nil)
+	case strings.ContainsRune(query, 0):
+		return api.NewError(400, "validation", "query parameter q contains a NUL character (U+0000)", "", nil)
+	}
+	return nil
 }

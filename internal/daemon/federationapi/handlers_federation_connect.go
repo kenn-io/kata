@@ -59,13 +59,13 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg httpd.Config) {
 			}
 			return nil, api.NewError(400, "hub_credential_required", message, "", nil)
 		}
-		if token == "" {
+		if token == "" && !catalog.Transport.HasProvider() {
 			return nil, api.NewError(400, "hub_credential_required", "selected hub has no user credential", "", nil)
 		}
 		// Pin both the authorization header and secret-bearing enrollment body.
 		// No redirect is needed for the canonical root API paths.
 		httpClient := &http.Client{Transport: httpurl.TransportFor(hubURL), Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		policy := config.BearerPolicy{AllowInsecurePlaintext: catalog.AllowInsecure}
+		policy := config.BearerPolicy{CatalogTransport: catalog.Transport, AllowInsecurePlaintext: catalog.AllowInsecure}
 		if err := policy.ConfigureClient(httpClient, hubURL, token); err != nil {
 			return nil, api.NewError(400, "validation", "hub credential target violates transport policy", "", nil)
 		}
@@ -125,22 +125,26 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
+		var movedIssues []db.LocallyMovedIssue
 		if localProject.ID != 0 {
 			checkCtx := db.WithRelayConnectTarget(ctx, db.RelayConnectTarget{HubURL: hubURL, UpstreamInstanceUID: peer.InstanceUID})
 			if err := cfg.DB.CheckRelayProjectLinks(checkCtx, localProject.ID); err != nil {
 				return nil, relayProjectLinksCheckError(err)
+			}
+			if movedIssues, err = cfg.DB.LocallyMovedIssues(ctx, localProject.ID); err != nil {
+				return nil, httpd.InternalAPIError(err)
 			}
 		}
 		signing, err := federationBridgeSigningSource(ctx, cfg, in, hubURL, metadata.ProjectUID, peer.FederationSigningRequired)
 		if err != nil {
 			return nil, err
 		}
-		body := api.FederationBridgeBody{HubCatalog: catalog.Name, HubURL: hubURL, HubInstanceUID: peer.InstanceUID, HubProjectUID: metadata.ProjectUID, HubProjectID: metadata.ProjectID, ProjectName: in.Body.ProjectName, LocalAccount: actor, UpstreamAccount: peer.Auth.Actor, Direction: "bidirectional", Status: "ready", HubLinksChecked: metadata.RelayLinksChecked}
+		body := api.FederationBridgeBody{HubCatalog: catalog.Name, HubURL: hubURL, HubInstanceUID: peer.InstanceUID, HubProjectUID: metadata.ProjectUID, HubProjectID: metadata.ProjectID, ProjectName: in.Body.ProjectName, LocalAccount: actor, UpstreamAccount: peer.Auth.Actor, Direction: "bidirectional", Status: "ready", HubLinksChecked: metadata.RelayLinksChecked, MovedIssues: api.FederationMovedIssuesOut(movedIssues)}
 		if in.Body.Preflight {
 			return &api.ConnectFederationBridgeResponse{Body: body}, nil
 		}
 		credentials := cfg.FederationCredentialStore()
-		credential, err := reserveFederationBridgeCredential(ctx, cfg.DB, credentials, body, catalog.AllowInsecure, signing)
+		credential, err := reserveFederationBridgeCredential(ctx, cfg.DB, credentials, body, catalog, signing)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +271,9 @@ func federationBridgePendingCredentialCollision(
 	return nil
 }
 
-func reserveFederationBridgeCredential(ctx context.Context, store db.Storage, credentials config.FederationCredentialStore, body api.FederationBridgeBody, allowInsecure bool, signing *signingpolicy.Source) (config.FederationCredential, error) {
+func reserveFederationBridgeCredential(ctx context.Context, store db.Storage, credentials config.FederationCredentialStore, body api.FederationBridgeBody, catalog config.CatalogDaemonConfig, signing *signingpolicy.Source) (config.FederationCredential, error) {
+	allowInsecure := catalog.AllowInsecure
+	certificate := catalog.CertificatePEM()
 	if credentials == nil {
 		return config.FederationCredential{}, api.NewError(503, "federation_credentials_unavailable", "federation credential storage is unavailable", "", nil)
 	}
@@ -293,18 +299,21 @@ func reserveFederationBridgeCredential(ctx context.Context, store db.Storage, cr
 		if current.LeavePending || current.NativeLeave != nil || current.Provider != nil || current.HubURL != body.HubURL || current.HubProjectID != body.HubProjectID || current.Actor != body.UpstreamAccount || current.HubCatalog != body.HubCatalog || current.SpokeProjectName != body.ProjectName || current.RequestedActor != body.LocalAccount || current.AllowInsecure != allowInsecure || current.Capabilities != "claim,pull,push" || current.Token == "" {
 			return config.FederationCredential{}, api.NewError(409, "federation_credential_conflict", "existing project credential differs from the selected bridge", "resolve the existing binding before connecting", nil)
 		}
-		if current.Signing != nil || signing == nil {
+		replacement := current
+		replacement.Certificate = certificate
+		if replacement.Signing == nil {
+			replacement.Signing = signing
+		}
+		if current.Equal(replacement) {
 			return current, nil
 		}
-		// A retry may add the signing source the retained candidate lacked.
+		// A retry can refresh TLS trust or add a missing signing source.
 		replacer, ok := credentials.(config.FederationCredentialReplacer)
 		if !ok {
-			return config.FederationCredential{}, api.NewError(503, "federation_credentials_unavailable", "credential storage cannot add a signing source to the retained bridge credential", "", nil)
+			return config.FederationCredential{}, api.NewError(503, "federation_credentials_unavailable", "credential storage cannot update the retained bridge transport settings", "", nil)
 		}
-		replacement := current
-		replacement.Signing = signing
 		if err := replacer.ReplaceFederationCredential(ctx, config.FederationCredentialReplacement{ProjectUID: body.HubProjectUID, Expected: current, Replacement: replacement}); err != nil {
-			return config.FederationCredential{}, api.NewError(503, "federation_credentials_unavailable", "cannot retain the bridge signing source", "", nil)
+			return config.FederationCredential{}, api.NewError(503, "federation_credentials_unavailable", "cannot retain the bridge transport settings", "", nil)
 		}
 		return replacement, nil
 	}
@@ -312,7 +321,7 @@ func reserveFederationBridgeCredential(ctx context.Context, store db.Storage, cr
 	if err != nil {
 		return config.FederationCredential{}, httpd.InternalAPIError(err)
 	}
-	current = config.FederationCredential{HubURL: body.HubURL, HubProjectID: body.HubProjectID, Token: token, Capabilities: "claim,pull,push", Actor: body.UpstreamAccount, AllowInsecure: allowInsecure, HubCatalog: body.HubCatalog, RequestedActor: body.LocalAccount, SpokeProjectName: body.ProjectName, RelayEnrollmentPending: true, Signing: signing}
+	current = config.FederationCredential{HubURL: body.HubURL, HubProjectID: body.HubProjectID, Token: token, Capabilities: "claim,pull,push", Actor: body.UpstreamAccount, AllowInsecure: allowInsecure, Certificate: certificate, HubCatalog: body.HubCatalog, RequestedActor: body.LocalAccount, SpokeProjectName: body.ProjectName, RelayEnrollmentPending: true, Signing: signing}
 	if err := credentials.StoreFederationCredential(ctx, body.HubProjectUID, current); err != nil {
 		return config.FederationCredential{}, api.NewError(503, "federation_credentials_unavailable", "cannot retain enrollment retry identity", "", nil)
 	}

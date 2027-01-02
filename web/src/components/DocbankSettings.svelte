@@ -1,6 +1,13 @@
 <script lang="ts">
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
-  import { Button, CopyCommand, Disclosure, Notice, SettingsSection } from '@kenn-io/kit-ui'
+  import {
+    Button,
+    ConfirmDialog,
+    CopyCommand,
+    Disclosure,
+    Notice,
+    SettingsSection,
+  } from '@kenn-io/kit-ui'
 
   import { orvalFetch } from '../lib/api/client'
   import {
@@ -111,14 +118,10 @@
     wait()
   }
 
+  let asking = $state(false)
+
   async function connect(): Promise<void> {
     if (!page || connecting || !canConnect || !authorized || !docbank?.vault) return
-    if (
-      !confirm(
-        `${access(docbank.vault)} Connect Docbank and restart Kata? Everyone using it disconnects briefly. If you sign in with a token, you'll enter it again.`,
-      )
-    )
-      return
     lost = false
     restartDeadline = Date.now() + restartWaitMs
     const { connected, can_connect, connecting: running, vault } = docbank
@@ -201,7 +204,7 @@
         size="sm"
         label="Connect Docbank"
         disabled={connecting || !authorized}
-        onclick={() => void connect()}
+        onclick={() => (asking = true)}
       />
       {#if connecting}<span class="note" role="status">Restarting Kata…</span>{/if}
     {:else if found}
@@ -226,7 +229,7 @@
                 surface="solid"
                 label="Connect Docbank"
                 disabled={connecting || !authorized}
-                onclick={() => void connect()}
+                onclick={() => (asking = true)}
               />
               {#if connecting}<span class="settings-note" role="status">Restarting Kata…</span>{/if}
             </div>
@@ -259,6 +262,21 @@
       {/if}
     </div>
   </SettingsSection>
+{/if}
+
+{#if docbank?.vault}
+  <ConfirmDialog
+    open={asking}
+    title="Connect Docbank and restart Kata?"
+    message={`${access(docbank.vault)} Everyone using Kata disconnects briefly. If you sign in with a token, you'll enter it again.`}
+    tone="info"
+    confirmLabel="Connect and restart"
+    onconfirm={() => {
+      asking = false
+      void connect()
+    }}
+    oncancel={() => (asking = false)}
+  />
 {/if}
 
 <style>

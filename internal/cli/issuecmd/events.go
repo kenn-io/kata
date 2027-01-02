@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -29,13 +30,14 @@ import (
 // NewEventsCmd builds the `kata events` command.
 func NewEventsCmd() *cobra.Command {
 	var (
-		tail         bool
-		projectIDArg int64
-		allProjects  bool
-		afterID      int64
-		lastEventID  int64
-		limit        int
-		filter       db.EventTypeFilter
+		tail             bool
+		exitOnStdinClose bool
+		projectIDArg     int64
+		allProjects      bool
+		afterID          int64
+		lastEventID      int64
+		limit            int
+		filter           db.EventTypeFilter
 	)
 	cmd := &cobra.Command{
 		Use:   "events",
@@ -50,7 +52,8 @@ current head, one-shot mode sets reset_required and returns no events;
 reload current state, then resume with --after <reset_after_id>.
 With --tail, opens an SSE connection and emits one NDJSON envelope per
 line. The stream reconnects with exponential backoff on disconnect and
-runs until SIGINT/SIGTERM.`,
+runs until SIGINT/SIGTERM. With --exit-on-stdin-close, it also exits
+successfully when the parent closes its pipe to stdin.`,
 		Example: `  kata events --after 0 --limit 100 --agent
   kata events --tail --exclude-type cron.run. --agent`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -81,11 +84,15 @@ runs until SIGINT/SIGTERM.`,
 					return &cli.Error{Message: "--last-event-id must be a non-negative integer", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 				}
 				return runEventsTail(cmd, eventsTailOptions{
-					ProjectIDArg: projectIDArg,
-					AllProjects:  allProjects,
-					LastEventID:  lastEventID,
-					TypeFilter:   filter,
+					ExitOnStdinClose: exitOnStdinClose,
+					ProjectIDArg:     projectIDArg,
+					AllProjects:      allProjects,
+					LastEventID:      lastEventID,
+					TypeFilter:       filter,
 				})
+			}
+			if exitOnStdinClose {
+				return &cli.Error{Message: "--exit-on-stdin-close requires --tail", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if cmd.Flags().Changed("last-event-id") {
 				return &cli.Error{Message: "--last-event-id applies only to --tail mode (use --after for one-shot)", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
@@ -108,6 +115,7 @@ runs until SIGINT/SIGTERM.`,
 	cmd.Flags().StringArrayVar(&filter.Prefixes, "type", nil, "include event types with this case-sensitive prefix (repeatable)")
 	cmd.Flags().StringArrayVar(&filter.ExcludePrefixes, "exclude-type", nil, "exclude event types with this case-sensitive prefix (repeatable, overrides --type)")
 	cmd.Flags().BoolVar(&tail, "tail", false, "stream events live over SSE")
+	cmd.Flags().BoolVar(&exitOnStdinClose, "exit-on-stdin-close", false, "stop when stdin closes (--tail only)")
 	cmd.Flags().Int64Var(&projectIDArg, "project-id", 0, "scope to a specific project id")
 	cmd.Flags().BoolVar(&allProjects, "all", false, "use the cross-project endpoint")
 	cmd.Flags().Int64Var(&afterID, "after", 0, "polling cursor (one-shot mode)")
@@ -279,7 +287,8 @@ func printEventsHuman(cmd *cobra.Command, bs []byte, opts eventsPollOptions) err
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(),
 			"%-6d  %-22s  proj=%-3d  %-8s  by %s  %s\n",
-			e.EventID, e.Type, e.ProjectID, issueStr, commentAttribution(e.Actor, db.LegacyDisplayContribution(e.AttributedTeammate)), e.CreatedAt); err != nil {
+			e.EventID, textsafe.Line(e.Type), e.ProjectID, textsafe.Line(issueStr),
+			textsafe.Line(commentAttribution(e.Actor, db.LegacyDisplayContribution(e.AttributedTeammate))), e.CreatedAt); err != nil {
 			return err
 		}
 		lastDisplayed = e.EventID
@@ -342,10 +351,11 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 }
 
 type eventsTailOptions struct {
-	TypeFilter   db.EventTypeFilter
-	ProjectIDArg int64
-	AllProjects  bool
-	LastEventID  int64
+	ExitOnStdinClose bool
+	TypeFilter       db.EventTypeFilter
+	ProjectIDArg     int64
+	AllProjects      bool
+	LastEventID      int64
 }
 
 const (
@@ -377,6 +387,35 @@ var errTerminalHTTP = errors.New("terminal HTTP status")
 
 func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	ctx := cmd.Context()
+	if !opts.ExitOnStdinClose {
+		return tailEventsUntilCanceled(ctx, cmd.OutOrStdout(), opts)
+	}
+
+	// Watch the parent's pipe during daemon setup as well as streaming.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	in := cmd.InOrStdin()
+	stdinClosed := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, in)
+		close(stdinClosed)
+		cancel()
+	}()
+	err := tailEventsUntilCanceled(ctx, cmd.OutOrStdout(), opts)
+	if err == nil {
+		return nil
+	}
+	// Startup can fail before the first read, or a signal can cancel ctx
+	// first. Give the reader a short chance to report an already closed pipe.
+	select {
+	case <-stdinClosed:
+		return nil
+	case <-time.After(10 * time.Millisecond):
+		return err
+	}
+}
+
+func tailEventsUntilCanceled(ctx context.Context, out io.Writer, opts eventsTailOptions) error {
 	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return err
@@ -405,7 +444,6 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
 	mode := cli.CurrentOutputMode()
 	cursor := opts.LastEventID
 	bo := backoff.NewExponentialBackOff()
@@ -442,7 +480,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	}, backoff.WithBackOff(bo), backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(0),
 		backoff.WithNotify(func(_ error, delay time.Duration) {
 			if streamErr != nil && !cli.Flags.Quiet {
-				fmt.Fprintln(os.Stderr, "kata: stream error:", streamErr, "(reconnecting in", delay.Round(time.Second), ")")
+				fmt.Fprintln(os.Stderr, "kata: stream error:", textsafe.Line(streamErr.Error()), "(reconnecting in", delay.Round(time.Second), ")")
 			}
 		}))
 	if err != nil {
@@ -498,7 +536,7 @@ func (f *frameState) flush(out io.Writer, mode cli.OutputMode) (streamResult, er
 	if mode == cli.OutputAgent {
 		return f.flushAgentEvent(out)
 	}
-	if _, err := fmt.Fprintln(out, f.data); err != nil {
+	if _, err := fmt.Fprintln(out, cli.JSONForDisplay(out, mode, f.data)); err != nil {
 		return streamResult{}, err
 	}
 	n, _ := strconv.ParseInt(f.id, 10, 64)

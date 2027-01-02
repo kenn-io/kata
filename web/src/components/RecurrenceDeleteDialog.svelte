@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { Button, Notice } from '@kenn-io/kit-ui'
+  import { Button, ConfirmDialog } from '@kenn-io/kit-ui'
 
-  import Modal from './Modal.svelte'
   import type { KataRecurrence } from '../lib/kata/types'
   import { formatNextOccurrence, formatRRule } from '../lib/recurrence/rrule'
 
@@ -36,14 +35,19 @@
       .filter(Boolean)
       .join(' · '),
   )
-
-  function handleConfirm(): void {
-    if (disabled) return
-    onConfirm()
-  }
 </script>
 
-<Modal {open} title="Stop repeating" onClose={onCancel} width={420}>
+<ConfirmDialog
+  {open}
+  title="Stop repeating"
+  hint="Stop creating new occurrences? Existing open issues are not affected."
+  error={error || undefined}
+  confirmLabel="Stop repeating"
+  confirmDisabled={disabled}
+  maxWidth="min(420px, calc(100vw - 40px))"
+  onconfirm={onConfirm}
+  oncancel={onCancel}
+>
   <div class="rule" class:changed={!!onReviewChange}>
     <strong>{recurrence.template_title}</strong>
     <span
@@ -56,29 +60,15 @@
         >Latest task <code>{recurrence.last_materialized_uid}</code></span
       >{/if}
   </div>
-  <p class="body">Stop creating new occurrences? Existing open issues are not affected.</p>
-  {#if error}<Notice tone="error">{error}</Notice>{/if}
-  {#if onReviewChange}<div class="review">
+  {#if onReviewChange}<div>
       <Button size="sm" label="Review updated rule" onclick={onReviewChange} />
     </div>{/if}
-  {#snippet footer()}
-    <Button size="sm" label="Cancel" onclick={onCancel} />
-    <Button
-      size="sm"
-      tone="danger"
-      surface="solid"
-      label="Stop repeating"
-      {disabled}
-      onclick={handleConfirm}
-    />
-  {/snippet}
-</Modal>
+</ConfirmDialog>
 
 <style>
   .rule {
     display: grid;
     gap: 2px;
-    margin-bottom: 12px;
   }
   .rule.changed {
     border-left: 2px solid var(--accent-blue);
@@ -86,17 +76,9 @@
     border-end-start-radius: 0;
     padding-left: 8px;
   }
-  .review {
-    margin-top: 8px;
-  }
   .rule span {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
     overflow-wrap: anywhere;
-  }
-  .body {
-    color: var(--text-primary);
-    font-size: var(--font-size-md);
-    line-height: 1.45;
   }
 </style>

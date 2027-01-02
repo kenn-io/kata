@@ -23,6 +23,7 @@ type hubAuthInputs struct {
 }
 
 type hubAdminAuth struct {
+	transport     config.CatalogTransport
 	url           string
 	token         string
 	allowInsecure bool
@@ -89,6 +90,7 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 					return hubAdminAuth{}, err
 				}
 				if entryOrigin == hubOrigin {
+					out.transport = e.Transport
 					out.allowInsecure = out.allowInsecure || e.AllowInsecure
 				}
 			}
@@ -127,6 +129,7 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 			return hubAdminAuth{}, err
 		}
 		out.token = token
+		out.transport = e.Transport
 		out.allowInsecure = out.allowInsecure || e.AllowInsecure
 		return out, nil
 	}
@@ -141,6 +144,7 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 				return hubAdminAuth{}, err
 			}
 			out.token = token
+			out.transport = e.Transport
 			out.allowInsecure = out.allowInsecure || e.AllowInsecure
 			return out, nil
 		}
@@ -148,10 +152,8 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 	return out, nil
 }
 
-// selectedCatalogToken returns the admin token for a catalog entry that was
-// actively selected, resolving token > token_file > token_env. A failed selected
-// source is an error; only an entry with no configured credential yields an
-// empty token for an unauthenticated hub request.
+// selectedCatalogToken resolves static hub credentials in token > token_file >
+// token_env order. An empty token leaves any provider to the transport.
 func selectedCatalogToken(e *config.CatalogDaemonConfig) (string, error) {
 	token, err := e.ClientToken()
 	if empty, ok := errors.AsType[*config.TokenEnvError](err); ok {
@@ -275,6 +277,7 @@ func hubAdminClient(ctx context.Context, a hubAdminAuth) (*http.Client, error) {
 	hc, err := clientpkg.NewHTTPClientForTarget(ctx, a.url,
 		clientpkg.TargetAuth{
 			Token:               strings.TrimSpace(a.token),
+			Transport:           a.transport,
 			AllowInsecure:       a.allowInsecure,
 			TrustPrivateNetwork: auth.TrustPrivateNetwork,
 		}, opts)

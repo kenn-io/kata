@@ -51,6 +51,7 @@ describe('createDevChildEnvironment', () => {
       KATA_DB: '/tmp/kata-web/home/kata.db',
       KATA_WORKSPACE: '/tmp/kata-web/workspace',
       KATA_AUTHOR: 'user-a',
+      KENN_NO_PROMO: '1',
     })
   })
 })

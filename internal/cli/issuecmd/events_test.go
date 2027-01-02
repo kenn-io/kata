@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -216,6 +218,122 @@ func TestEventsTailFollowsResetRequired(t *testing.T) {
 	out, cursors := tailEvents(t, "id: 100\nevent: sync.reset_required\ndata: {\"reset_after_id\":100}\n\n", "--json")
 	assert.Equal(t, `{"reset_required":true,"reset_after_id":100}`+"\n", out)
 	assert.Equal(t, []string{"", "100"}, cursors)
+}
+
+func TestEventsTailStopsWhenStdinCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newBoundFakeDaemon(t)
+		input, parent := io.Pipe()
+		defer func() { _ = input.Close() }()
+		d.Handle("GET /api/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			_ = parent.Close()
+			<-r.Context().Done()
+		})
+		ctx, cancel := context.WithTimeout(d.Context(), 5*time.Second)
+		defer cancel()
+		clitest.ResetFlags(t)
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs([]string{"events", "--tail", "--exit-on-stdin-close"})
+		require.NoError(t, cmd.ExecuteContext(ctx))
+		require.NoError(t, ctx.Err(), "tail waited for the deadline after stdin closed")
+		require.Len(t, d.Requests(http.MethodGet, "/api/v1/events/stream"), 1)
+	})
+}
+
+func TestEventsTailStdinCloseDuringProjectLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newFakeDaemon(t)
+		input, parent := io.Pipe()
+		d.Handle("POST /api/v1/projects/resolve", func(_ http.ResponseWriter, r *http.Request) {
+			_ = parent.Close()
+			<-r.Context().Done()
+		})
+		ctx, cancel := context.WithCancel(d.Context())
+		defer cancel()
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs([]string{"events", "--project", fakeProjectName, "--tail", "--exit-on-stdin-close"})
+		done := make(chan error, 1)
+		go func() { done <- cmd.ExecuteContext(ctx) }()
+		synctest.Wait()
+		require.Len(t, d.Requests(http.MethodPost, "/api/v1/projects/resolve"), 1)
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		default:
+			t.Error("stdin closed but the tail is still waiting for project lookup")
+		}
+	})
+}
+
+func TestEventsTailStdinCloseWhileWaitingForManagedDaemon(t *testing.T) {
+	home := clitest.DeploymentHome(t)
+	t.Chdir(home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("autostart = false\n"), 0o600))
+	_, _, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "", "events", "--all", "--tail", "--exit-on-stdin-close")
+	require.NoError(t, err)
+}
+
+func TestEventsTailStdinCloseDuringGitConfigCheck(t *testing.T) {
+	clitest.DeploymentHome(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	clitest.RunGit(t, dir, "init", "-q")
+	// Git can't verify the local override once stdin cancels startup.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"),
+		[]byte("version = 1\n[server]\nurl = \"http://127.0.0.1:1\"\n"), 0o600))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, _, err := clitest.ExecuteRootCaptureWithInput(ctx, t, "", "events", "--all", "--tail", "--exit-on-stdin-close")
+	require.NoError(t, err)
+	require.NoError(t, ctx.Err())
+}
+
+func TestEventsTailStdinAlreadyClosedAtStartupError(t *testing.T) {
+	home := clitest.DeploymentHome(t)
+	t.Chdir(home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("server = [broken"), 0o600))
+	synctest.Test(t, func(t *testing.T) {
+		args := []string{"events", "--all", "--tail", "--exit-on-stdin-close"}
+		_, _, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "", args...)
+		require.NoError(t, err)
+
+		// With the parent still connected, the same error must reach the caller.
+		input, parent := io.Pipe()
+		defer func() { _ = parent.Close() }()
+		clitest.ResetFlags(t)
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs(args)
+		require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "config.toml")
+	})
+}
+
+func TestEventsTailStdinCloseAfterParentCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newFakeDaemon(t)
+		ctx, cancel := context.WithCancel(d.Context())
+		defer cancel()
+		input, parent := io.Pipe()
+		d.Handle("POST /api/v1/projects/resolve", func(_ http.ResponseWriter, _ *http.Request) {
+			cancel()
+			_ = parent.Close()
+		})
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs([]string{"events", "--project", fakeProjectName, "--tail", "--exit-on-stdin-close"})
+		require.NoError(t, cmd.ExecuteContext(ctx))
+		require.Len(t, d.Requests(http.MethodPost, "/api/v1/projects/resolve"), 1)
+	})
+}
+
+func TestEventsExitOnStdinCloseRequiresTail(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	_, _, err := d.Run("events", "--exit-on-stdin-close")
+	require.ErrorContains(t, err, "--exit-on-stdin-close requires --tail")
 }
 
 func TestEvents_TailAgentProgressUsesSSEID(t *testing.T) {

@@ -39,6 +39,15 @@ func TestAutostartIdleShutdownRequiresOwnerLocalExposure(t *testing.T) {
 			},
 		},
 		{
+			name:   "declared local hostname",
+			daemon: localDaemon,
+			web: httpd.WebEndpoint{
+				Endpoint:    localWeb.Endpoint,
+				Origin:      "http://kata.example",
+				LocalOrigin: true,
+			},
+		},
+		{
 			name:   "trusted proxy exposure",
 			daemon: localDaemon,
 			web:    localWeb,

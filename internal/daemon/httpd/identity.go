@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kit/localrequest"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 )
@@ -232,18 +234,14 @@ func WithOwnerLocalTransport(next http.Handler) http.Handler {
 // headers, preserving the Windows TUI while excluding reverse-proxy requests.
 // Missing and unknown address types fail closed.
 func ownerLocalRequest(r *http.Request) bool {
-	if requestHasForwardingHeaders(r) {
+	if !localrequest.IsDirect(r) {
 		return false
 	}
-	addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if !ok || addr == nil {
-		return false
-	}
-	switch local := addr.(type) {
+	switch local := r.Context().Value(http.LocalAddrContextKey).(type) {
 	case *net.UnixAddr:
 		return true
 	case *net.TCPAddr:
-		return local.IP.IsLoopback() && requestPeerIsLoopback(r)
+		return local.IP.IsLoopback()
 	default:
 		return false
 	}

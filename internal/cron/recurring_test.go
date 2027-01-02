@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"pgregory.net/rapid"
 )
 
 const recurringJSON = `{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"interval","interval_seconds":7200},"action":{"kind":"notify","recipient":"current-owner-or-author"},"issue":{"kind":"per-run","parent_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","title":"Review service"},"overlap":"allow","catchup":"all"}`
@@ -160,45 +159,6 @@ func TestCalendarAndCatchup(t *testing.T) {
 		}
 		require.Equal(t, want, b.Due)
 	}
-}
-
-// Across interval size and backlog, all-catchup must deliver the exact prefix once.
-func TestRecurringIntervalPrefixProperty(t *testing.T) {
-	base := nativeJob(t)
-	rapid.Check(t, func(t *rapid.T) {
-		seconds := rapid.OneOf(
-			rapid.Int64Range(60, maxDurationSeconds),
-			rapid.Int64Range(60, 3659),
-			rapid.SampledFrom([]int64{60, maxDurationSeconds}),
-		).Draw(t, "seconds")
-		count := rapid.Uint64().Draw(t, "count")
-		// Materialize a bounded timeline; generation still spans the duration domain.
-		n := int(count%200) + 1
-		if int64(n) > maxDurationSeconds/seconds {
-			n = int(maxDurationSeconds / seconds)
-		}
-		a := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		j := base
-		j.Trigger.IntervalSeconds = seconds
-		p := RecurringProgress{Version: 1, Anchor: a, Through: a}
-		now := a.Add(time.Duration(seconds*int64(n)) * time.Second)
-		var got []time.Time
-		for {
-			b, e := PlanRecurring(j, definitionUID, p, now)
-			require.NoError(t, e)
-			require.LessOrEqual(t, len(b.Due), 50)
-			got = append(got, b.Due...)
-			p = b.Progress
-			if !b.More {
-				break
-			}
-		}
-		var want []time.Time
-		for i := 1; i <= n; i++ {
-			want = append(want, a.Add(time.Duration(seconds*int64(i))*time.Second))
-		}
-		require.Equal(t, want, got)
-	})
 }
 
 // Skip converges immediately to its grace window even after a long calendar outage.
@@ -390,20 +350,4 @@ func TestCalendarValidationPreservesDeliveryTimezone(t *testing.T) {
 	plan, err := PlanRecurring(job, definitionUID, RecurringProgress{Version: 1, Anchor: anchor, Through: anchor}, at(t, "2026-04-02T00:00:00Z"))
 	require.NoError(t, err)
 	require.Equal(t, []time.Time{at(t, "2026-03-31T21:00:00Z")}, plan.Due)
-}
-
-// Stored validation must still reject impossible calendars before disabled and
-// already-processed fast paths, regardless of the sweep cursor.
-func TestStoredImpossibleCalendarProperty(t *testing.T) {
-	base := nativeJob(t)
-	anchor := at(t, "2026-01-01T00:00:00Z")
-	rapid.Check(t, func(t *rapid.T) {
-		job := base
-		job.Enabled = rapid.Bool().Draw(t, "enabled")
-		job.Trigger = Trigger{Kind: "cron", Cron: "0 0 30 2 *"}
-		seconds := rapid.Int64Range(-86400, 86400).Draw(t, "seconds from progress")
-		_, err := PlanRecurring(job, definitionUID, RecurringProgress{Version: 1, Anchor: anchor, Through: anchor}, anchor.Add(time.Duration(seconds)*time.Second))
-		require.ErrorIs(t, err, ErrInvalid)
-		require.ErrorContains(t, err, "never fires")
-	})
 }

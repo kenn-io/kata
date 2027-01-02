@@ -156,6 +156,7 @@ func (target catalogSelection) inspect(ctx context.Context, start string, keepAc
 					return DaemonSelection{}, err
 				}
 				resolved = endpoint.withRemoteTargetAuth(token, entry.AllowInsecure)
+				resolved.Transport = entry.Transport
 				resolved.SourcePath = sourcePath
 			}
 			return DaemonSelection{Resolved: resolved, credentialErr: credentialErr}, nil

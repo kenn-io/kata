@@ -136,6 +136,10 @@ attention signals, and scheduling.
 4. Do the work and comment on findings a later reader needs.
 5. If the work is verified complete, close it with `kata close <ref> --done --message "<what and how verified>" --test <cmd>`. Otherwise, leave it open, update `work.attention` and `work.attention_msg` with what remains, and add the `needs-review` label.
 
+Kata works on its own, and even better with the Kenn app, which is free and adds
+session history, background commit review, and PR triage to your coding agents.
+[Join the private beta](https://kenn.io/#waitlist).
+
 ## Quickstart
 
 ```sh
@@ -279,7 +283,8 @@ contract in long form.
 
 In Kata 0.24.0 and later, install the contract for Claude Code and Codex
 sessions that start inside a kata workspace on this machine. Setup selects
-whichever are installed:
+whichever are installed, and in releases after 0.28.0 also oh-my-pi and
+OpenCode:
 
 ```sh
 kata agent setup
@@ -289,7 +294,7 @@ For Codex, open Codex and run `/hooks` to trust the hooks.
 
 `kata agent-hook` requires Kata 0.19.0 or later. See
 [Contract in every session](docs/workflows/agents.md#contract-in-every-session)
-for all 18 targets, runtime requirements, attention capabilities and additional
+for all 19 targets, runtime requirements, attention capabilities and additional
 Codex homes. Contract and available attention hooks are enabled by default;
 use `kata agent-hook install --contract-only` to opt out of attention, or
 `kata init --agent-hooks=codex,pi` for project setup.
@@ -321,8 +326,18 @@ deduplication and the separate attention lifecycle.
 [kata-plugin](https://github.com/Dangerboi/kata-plugin) tracks agent plans
 and delegated work in Kata. Kata does not ship or support it.
 
+## Development
+
+See the [development guide](docs/development/contributing.md) for the repository
+layout and local checks (`make test`, `make lint`, `make vet`, `make nilaway`).
+
 ## Contributing
 
-See [Contributing](docs/development/contributing.md) for the repository layout
-and local checks (`make test`, `make lint`, `make vet`, `make nilaway`).
+We welcome bug reports and feature requests from everyone. To protect our users'
+security, we accept pull requests only from trusted collaborators, so please do
+not send unsolicited ones. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+report a problem, request a feature, or become a collaborator.
+
+## License
+
 Licensed under the terms in [LICENSE](LICENSE).

@@ -22,18 +22,17 @@ func TestRelayedIssueCreationHookPayloadCarriesIssue(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	relayed := dbtest.AcceptRelayedIssueCreation(t, store)
 
-	issueResolver := func(ctx context.Context, id int64) (IssueSnapshot, error) {
-		issue, err := store.IssueByID(ctx, id)
+	issueResolver := func(ctx context.Context, evt db.Event) (IssueSnapshot, error) {
+		issue, err := store.IssueByUID(ctx, *evt.IssueUID, db.IncludeDeletedYes)
 		if err != nil {
 			return IssueSnapshot{}, err
 		}
-		labels, err := store.LabelsForIssue(ctx, id)
+		labels, err := store.LabelsForIssue(ctx, issue.ID)
 		if err != nil {
 			return IssueSnapshot{}, err
 		}
 		return IssueSnapshot{UID: issue.UID, ShortID: issue.ShortID, Title: issue.Title, Status: issue.Status, Labels: labels, Author: issue.Author}, nil
 	}
-	noProject := func(context.Context, int64) (ProjectSnapshot, error) { return ProjectSnapshot{}, nil }
 	noComment := func(context.Context, int64) (CommentSnapshot, error) { return CommentSnapshot{}, nil }
 	noAlias := func(context.Context, db.Event) (AliasSnapshot, bool, error) { return AliasSnapshot{}, false, nil }
 	logged := []string{}
@@ -46,7 +45,7 @@ func TestRelayedIssueCreationHookPayloadCarriesIssue(t *testing.T) {
 		}
 	}
 	require.NotNil(t, creation)
-	raw, truncated := buildStdinJSON(t.Context(), *creation, noProject, issueResolver, noComment, noAlias, logf)
+	raw, truncated := buildStdinJSON(t.Context(), *creation, issueResolver, noComment, noAlias, logf)
 	require.False(t, truncated)
 	require.Empty(t, logged)
 	var envelope struct {
