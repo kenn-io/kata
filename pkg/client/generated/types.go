@@ -1451,6 +1451,13 @@ type CreateIssueRequestBody struct {
 	Title      string                            `json:"title" validate:"required"`
 }
 
+func (value *CreateIssueRequestBody) UnmarshalJSON(data []byte) error {
+	type plain CreateIssueRequestBody
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (c CreateIssueRequestBody) Validate() error {
 	var errors runtime.ValidationErrors
 	for i, item := range c.Links {
@@ -5316,6 +5323,13 @@ type Issue struct {
 	Verification        *IssueVerification `json:"verification,omitempty"`
 }
 
+func (value *Issue) UnmarshalJSON(data []byte) error {
+	type plain Issue
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (i Issue) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(i.Author, "required"); err != nil {
@@ -5393,6 +5407,13 @@ type IssueMetadataOut struct {
 	ShortID  string         `json:"short_id" validate:"required"`
 }
 
+func (value *IssueMetadataOut) UnmarshalJSON(data []byte) error {
+	type plain IssueMetadataOut
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (i IssueMetadataOut) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(i))
 }
@@ -5446,6 +5467,13 @@ type IssueOut struct {
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
+}
+
+func (value *IssueOut) UnmarshalJSON(data []byte) error {
+	type plain IssueOut
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 func (i IssueOut) Validate() error {
@@ -6188,6 +6216,13 @@ type ListGlobalIssueOut struct {
 	WebURL *string `json:"web_url,omitempty"`
 }
 
+func (value *ListGlobalIssueOut) UnmarshalJSON(data []byte) error {
+	type plain ListGlobalIssueOut
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (l ListGlobalIssueOut) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(l.Author, "required"); err != nil {
@@ -6473,6 +6508,13 @@ type LookalikeCandidate struct {
 	Status  string  `json:"status" validate:"required"`
 	Title   string  `json:"title" validate:"required"`
 	UID     string  `json:"uid" validate:"required"`
+}
+
+func (value *LookalikeCandidate) UnmarshalJSON(data []byte) error {
+	type plain LookalikeCandidate
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 func (l LookalikeCandidate) Validate() error {
@@ -7046,6 +7088,13 @@ type PatchIssueMetadataRequestBody struct {
 	Patch map[string]any      `json:"patch"`
 }
 
+func (value *PatchIssueMetadataRequestBody) UnmarshalJSON(data []byte) error {
+	type plain PatchIssueMetadataRequestBody
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (p PatchIssueMetadataRequestBody) Validate() error {
 	var errors runtime.ValidationErrors
 	if p.Guard != nil {
@@ -7090,6 +7139,13 @@ func (p PatchIssueMetadataResponseBody) Validate() error {
 type PatchProjectMetadataRequestBody struct {
 	Actor string         `json:"actor" validate:"required"`
 	Patch map[string]any `json:"patch"`
+}
+
+func (value *PatchProjectMetadataRequestBody) UnmarshalJSON(data []byte) error {
+	type plain PatchProjectMetadataRequestBody
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 func (p PatchProjectMetadataRequestBody) Validate() error {
@@ -7257,6 +7313,13 @@ type Project struct {
 	UID       string         `json:"uid" validate:"required"`
 }
 
+func (value *Project) UnmarshalJSON(data []byte) error {
+	type plain Project
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (p Project) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
@@ -7416,6 +7479,13 @@ type ProjectOut struct {
 	Revision  int64            `json:"revision"`
 	Stats     *ProjectStatsOut `json:"stats,omitempty"`
 	UID       string           `json:"uid" validate:"required"`
+}
+
+func (value *ProjectOut) UnmarshalJSON(data []byte) error {
+	type plain ProjectOut
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 func (p ProjectOut) Validate() error {
@@ -7735,6 +7805,13 @@ type ReachableGraphNode struct {
 	Verification        *ReachableGraphNodeVerification `json:"verification,omitempty"`
 }
 
+func (value *ReachableGraphNode) UnmarshalJSON(data []byte) error {
+	type plain ReachableGraphNode
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (r ReachableGraphNode) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(r.Author, "required"); err != nil {
@@ -7911,6 +7988,13 @@ type ReadyGlobalIssueOut struct {
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
+}
+
+func (value *ReadyGlobalIssueOut) UnmarshalJSON(data []byte) error {
+	type plain ReadyGlobalIssueOut
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 func (r ReadyGlobalIssueOut) Validate() error {
@@ -8149,6 +8233,13 @@ type Recurrence struct {
 	UpdatedAt           time.Time      `json:"updated_at" validate:"required"`
 }
 
+func (value *Recurrence) UnmarshalJSON(data []byte) error {
+	type plain Recurrence
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (r Recurrence) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
@@ -8160,6 +8251,13 @@ type RecurrenceTemplateInput struct {
 	Owner    *string        `json:"owner,omitempty"`
 	Priority *int64         `json:"priority,omitempty"`
 	Title    string         `json:"title" validate:"required"`
+}
+
+func (value *RecurrenceTemplateInput) UnmarshalJSON(data []byte) error {
+	type plain RecurrenceTemplateInput
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 func (r RecurrenceTemplateInput) Validate() error {
@@ -8175,6 +8273,13 @@ type RecurrenceTemplateUpdateInput struct {
 	Owner         *string         `json:"owner,omitempty"`
 	Priority      *int64          `json:"priority,omitempty"`
 	Title         *string         `json:"title,omitempty"`
+}
+
+func (value *RecurrenceTemplateUpdateInput) UnmarshalJSON(data []byte) error {
+	type plain RecurrenceTemplateUpdateInput
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 type RecurringChild struct {
@@ -9609,6 +9714,13 @@ type ShowIssueOut struct {
 	Verification    *ShowIssueOutVerification `json:"verification,omitempty"`
 }
 
+func (value *ShowIssueOut) UnmarshalJSON(data []byte) error {
+	type plain ShowIssueOut
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
 func (s ShowIssueOut) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(s.Author, "required"); err != nil {
@@ -10514,6 +10626,13 @@ type UIIssue struct {
 	UID                 string               `json:"uid" validate:"required"`
 	UpdatedAt           time.Time            `json:"updated_at" validate:"required"`
 	Verification        *UIIssueVerification `json:"verification,omitempty"`
+}
+
+func (value *UIIssue) UnmarshalJSON(data []byte) error {
+	type plain UIIssue
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
 }
 
 func (u UIIssue) Validate() error {

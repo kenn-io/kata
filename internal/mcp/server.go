@@ -4,6 +4,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
@@ -20,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kata/internal/mcpicon"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/searchhint"
@@ -969,6 +971,12 @@ type CreateInput struct {
 	IdempotencyKey string         `json:"idempotency_key" jsonschema:"Stable unique key for safe retries"`
 }
 
+// UnmarshalJSON preserves exact JSON number literals in metadata maps.
+func (in *CreateInput) UnmarshalJSON(data []byte) error {
+	type plain CreateInput
+	return json.Unmarshal(data, (*plain)(in), jsonutil.PreserveNumberLiterals())
+}
+
 // EditInput applies issue field and relationship deltas atomically.
 type EditInput struct {
 	TranscriptOverrideInput
@@ -994,6 +1002,12 @@ type EditInput struct {
 	RemoveBlockedBy         []string       `json:"remove_blocked_by,omitempty" jsonschema:"Issues that stop blocking this issue"`
 	AddRelated              []string       `json:"add_related,omitempty"`
 	RemoveRelated           []string       `json:"remove_related,omitempty"`
+}
+
+// UnmarshalJSON preserves exact JSON number literals in metadata maps.
+func (in *EditInput) UnmarshalJSON(data []byte) error {
+	type plain EditInput
+	return json.Unmarshal(data, (*plain)(in), jsonutil.PreserveNumberLiterals())
 }
 
 // CommentInput appends an idempotent comment.
@@ -1052,6 +1066,12 @@ type SetMetadataInput struct {
 	Ref      string         `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Patch    map[string]any `json:"patch" jsonschema:"Metadata values to set; JSON null removes a key"`
 	Revision *int64         `json:"revision,omitempty" jsonschema:"Required current issue revision for a conditional write"`
+}
+
+// UnmarshalJSON preserves exact JSON number literals in metadata patches.
+func (in *SetMetadataInput) UnmarshalJSON(data []byte) error {
+	type plain SetMetadataInput
+	return json.Unmarshal(data, (*plain)(in), jsonutil.PreserveNumberLiterals())
 }
 
 // Evidence is a typed completion proof accepted by Kata close.

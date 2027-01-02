@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
@@ -1158,7 +1159,7 @@ func streamEvent(event generated.EventEnvelope) StreamEvent {
 	}
 	if len(event.Payload) > 0 {
 		var payload any
-		if json.Unmarshal(event.Payload, &payload) == nil {
+		if json.Unmarshal(event.Payload, &payload, jsonutil.PreserveNumberLiterals()) == nil {
 			output.Payload = payload
 		}
 	}
