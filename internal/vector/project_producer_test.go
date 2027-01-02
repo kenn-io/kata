@@ -131,7 +131,8 @@ func TestEmbeddingProjectWaitsForDesignatedProducer(t *testing.T) {
 				require.Eventually(t, func() bool { return reconciler.Health().LastSuccessAt != nil }, 10*time.Second, 10*time.Millisecond)
 				cancel()
 				select {
-				case <-done:
+				case err := <-done:
+					require.ErrorIs(t, err, context.Canceled)
 				case <-time.After(10 * time.Second):
 					t.Fatal("embedding worker did not stop")
 				}
@@ -183,7 +184,8 @@ func TestEmbeddingProjectWaitsForDesignatedProducer(t *testing.T) {
 					require.Eventually(t, func() bool { return replay.Health().LastSuccessAt != nil }, 10*time.Second, 10*time.Millisecond)
 					stop()
 					select {
-					case <-replayed:
+					case err := <-replayed:
+						require.ErrorIs(t, err, context.Canceled)
 					case <-time.After(10 * time.Second):
 						t.Fatal("restarted embedding worker did not stop")
 					}

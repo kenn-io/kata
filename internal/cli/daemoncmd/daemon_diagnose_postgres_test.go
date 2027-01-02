@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -139,8 +140,12 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	t.Cleanup(func() {
 		daemonCancel()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("daemon did not stop cleanly: %v", err)
+			}
 		case <-time.After(5 * time.Second):
+			t.Error("daemon did not stop after context cancellation")
 		}
 	})
 

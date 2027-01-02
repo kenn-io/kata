@@ -20,14 +20,16 @@ import (
 // for its temp file to be removed.
 func TestRunProgramExitRemovesStalledSaveTempFile(t *testing.T) {
 	tests := []struct {
-		name string
-		exit func(t *testing.T, keys io.Writer, cancel context.CancelFunc)
+		name    string
+		exit    func(t *testing.T, keys io.Writer, cancel context.CancelFunc)
+		wantErr error
 	}{
 		{
 			name: "context cancel (SIGTERM)",
 			exit: func(_ *testing.T, _ io.Writer, cancel context.CancelFunc) {
 				cancel()
 			},
+			wantErr: context.Canceled,
 		},
 		{
 			name: "ctrl+c",
@@ -89,7 +91,8 @@ func TestRunProgramExitRemovesStalledSaveTempFile(t *testing.T) {
 
 			tt.exit(t, keys, cancel)
 			select {
-			case <-done:
+			case err := <-done:
+				require.ErrorIs(t, err, tt.wantErr)
 			case <-time.After(5 * time.Second):
 				t.Fatal("runProgram did not return after exit")
 			}

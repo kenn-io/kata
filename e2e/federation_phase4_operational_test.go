@@ -92,12 +92,11 @@ type e2eFederationStatusBody struct {
 func waitForFederatedIssueGone(t *testing.T, store *sqlitestore.Store, issueUID string, daemonStderr *safeBuffer) {
 	t.Helper()
 	var lastErr error
-	require.Eventually(t, func() bool {
-		_, err := store.IssueByUID(t.Context(), issueUID, db.IncludeDeletedYes)
-		lastErr = err
-		return federatedIssueGone(err)
-	}, 5*time.Second, 50*time.Millisecond,
-		"federated issue %s remained after reset; last lookup error: %v; daemon stderr: %s",
+	gone := waitUntil(t, 5*time.Second, 50*time.Millisecond, func() bool {
+		_, lastErr = store.IssueByUID(t.Context(), issueUID, db.IncludeDeletedYes)
+		return federatedIssueGone(lastErr)
+	})
+	require.Truef(t, gone, "federated issue %s remained after reset; last lookup error: %v; daemon stderr: %s",
 		issueUID, lastErr, daemonStderr.String())
 }
 

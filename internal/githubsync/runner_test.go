@@ -933,7 +933,8 @@ func cleanupRunner(t *testing.T, cancel context.CancelFunc, done <-chan error, r
 	}
 	synctest.Wait()
 	select {
-	case <-done:
+	case err := <-done:
+		t.Logf("runner ended after an early test exit: %v", err)
 	default:
 	}
 }

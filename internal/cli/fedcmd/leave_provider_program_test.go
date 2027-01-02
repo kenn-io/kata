@@ -23,6 +23,7 @@ func leaveProviderProgram() {
 		if err != nil {
 			os.Exit(2)
 		}
+		//nolint:kennlint // sleeptest: this process plays a slow provider; the delay is the test input.
 		time.Sleep(delay)
 	}
 	entries, err := config.ReadFederationCredentials()

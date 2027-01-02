@@ -238,9 +238,10 @@ func releaseJSON(t *testing.T, client *http.Client, method, target string, input
 
 func waitForWebRuntime(t *testing.T, home, origin string, stderr *safeBuffer) string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		matches, _ := filepath.Glob(filepath.Join(home, "runtime", "*", "daemon.*.json"))
+	var published string
+	ready := waitUntil(t, 10*time.Second, 50*time.Millisecond, func() bool {
+		matches, err := filepath.Glob(filepath.Join(home, "runtime", "*", "daemon.*.json"))
+		require.NoError(t, err)
 		for _, candidate := range matches {
 			body, err := os.ReadFile(candidate) //nolint:gosec // glob is rooted beneath the test-owned home.
 			if err != nil {
@@ -250,11 +251,12 @@ func waitForWebRuntime(t *testing.T, home, origin string, stderr *safeBuffer) st
 				Metadata map[string]string `json:"metadata"`
 			}
 			if json.Unmarshal(body, &runtime) == nil && runtime.Metadata["web_origin"] == origin {
-				return candidate
+				published = candidate
+				return true
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("web runtime did not become ready; daemon stderr: %s", stderr.String())
-	return ""
+		return false
+	})
+	require.Truef(t, ready, "web runtime did not become ready; daemon stderr: %s", stderr.String())
+	return published
 }

@@ -185,31 +185,42 @@ func runGit(t *testing.T, dir string, args ...string) {
 	require.NoErrorf(t, err, "git %v: %s%s", args, stdout, stderr)
 }
 
+// waitUntil calls ready every interval until it reports true, and reports false
+// if timeout passes first.
+func waitUntil(t *testing.T, timeout, interval time.Duration, ready func() bool) bool {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
+		if ready() {
+			return true
+		}
+		time.Sleep(interval) //nolint:kennlint // sleeptest: the daemon is another process; its files and responses can only be polled
+	}
+	return false
+}
+
 // postJSON sends a request through the bounded testenv client so a hung
 // handler fails the test fast instead of stalling on the global timeout.
 func postJSON(t *testing.T, client *http.Client, url string, body any) *http.Response {
 	t.Helper()
 	bs, err := json.Marshal(body)
 	require.NoError(t, err)
-	deadline := time.Now().Add(5 * time.Second)
-	for attempt := 0; ; attempt++ {
+	var resp *http.Response
+	waitUntil(t, 5*time.Second, 50*time.Millisecond, func() bool {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(bs))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req) //nolint:gosec // G704: test-only loopback, caller-controlled URL
+		resp, err = client.Do(req) //nolint:gosec // G704: test-only loopback, caller-controlled URL
 		require.NoError(t, err)
 		if resp.StatusCode != http.StatusInternalServerError {
-			return resp
+			return true
 		}
 		raw, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		require.NoError(t, err)
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
-		if !isSQLiteBusyMessage(string(raw)) || time.Now().After(deadline) {
-			return resp
-		}
-		time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
-	}
+		return !isSQLiteBusyMessage(string(raw))
+	})
+	return resp
 }
 
 func isSQLiteBusyMessage(msg string) bool {

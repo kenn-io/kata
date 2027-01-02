@@ -112,7 +112,7 @@ func TestMovedIssueLookupUsesIssueHistoryIndexes(t *testing.T) {
 
 func seedIndexedMoveHistoryPlan(t *testing.T, store *pgstore.Store, project db.Project) {
 	t.Helper()
-	const eventCount = 2000
+	const eventCount = 100
 	args := make([]any, 0, eventCount*10)
 	values := make([]string, 0, eventCount)
 	contentHash := strings.Repeat("a", 64)

@@ -171,7 +171,9 @@ func TestStoreStaysOwnedAfterCutoverThroughSymlink(t *testing.T) {
 	}()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			require.ErrorIs(t, err, context.Canceled)
+		}
 	})
 	select {
 	case <-started:

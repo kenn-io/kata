@@ -368,7 +368,8 @@ func TestRunnerRelayRefusalBackoff(t *testing.T) {
 
 	if !t.Run("reset refusal", func(t *testing.T) {
 		select {
-		case <-outcomes:
+		case err := <-outcomes:
+			require.Error(t, err)
 		case <-time.After(10 * time.Second):
 			t.Fatal("runner did not complete a pass")
 		}

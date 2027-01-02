@@ -54,8 +54,8 @@ func runHookprobe() {
 		}
 		os.Exit(n)
 	case "sleep":
-		if len(os.Args) != 3 {
-			fmt.Fprintln(os.Stderr, "usage: hookprobe sleep DURATION")
+		if len(os.Args) != 3 && len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "usage: hookprobe sleep DURATION [READY_ADDR]")
 			os.Exit(2)
 		}
 		d, err := time.ParseDuration(os.Args[2])
@@ -63,7 +63,11 @@ func runHookprobe() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		time.Sleep(d)
+		if len(os.Args) == 4 {
+			conn := reportReady(os.Args[3])
+			defer func() { _ = conn.Close() }()
+		}
+		stayAlive(d)
 	case "term-delay":
 		if len(os.Args) != 3 {
 			fmt.Fprintln(os.Stderr, "usage: hookprobe term-delay DURATION")
@@ -77,26 +81,16 @@ func runHookprobe() {
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, syscall.SIGTERM)
 		<-ch
-		time.Sleep(d)
+		stayAlive(d)
 	case "term-ignore":
 		signal.Ignore(syscall.SIGTERM)
 		var readyAddr string
 		if len(os.Args) >= 4 {
 			readyAddr = os.Args[3]
 		}
-		var readyConn net.Conn
 		if readyAddr != "" {
-			var err error
-			readyConn, err = new(net.Dialer).DialContext(context.Background(), "tcp", readyAddr)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
-			defer func() { _ = readyConn.Close() }()
-			if _, err := fmt.Fprintf(readyConn, "%d\n", os.Getpid()); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
+			conn := reportReady(readyAddr)
+			defer func() { _ = conn.Close() }()
 		}
 		if len(os.Args) >= 3 {
 			d, err := time.ParseDuration(os.Args[2])
@@ -104,14 +98,14 @@ func runHookprobe() {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
-			time.Sleep(d)
+			stayAlive(d)
 			return
 		}
 		// No-arg fallback: stay alive until SIGKILL. A bare select{}
 		// can trip Go's deadlock detector ("all goroutines are asleep -
 		// deadlock"); a timer-backed loop keeps the runtime busy.
 		for {
-			time.Sleep(time.Hour)
+			stayAlive(time.Hour)
 		}
 	case "spawn-orphan":
 		if len(os.Args) != 3 && len(os.Args) != 4 {
@@ -132,4 +126,24 @@ func runHookprobe() {
 		fmt.Fprintf(os.Stderr, "unknown subcommand: %q\n", os.Args[1]) //nolint:gosec // G705: diagnostic echo in test helper
 		os.Exit(2)
 	}
+}
+
+// reportReady sends this process's PID to the test listening on addr. The
+// connection stays open for as long as the process lives.
+func reportReady(addr string) net.Conn {
+	conn, err := new(net.Dialer).DialContext(context.Background(), "tcp", addr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if _, err := fmt.Fprintf(conn, "%d\n", os.Getpid()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	return conn
+}
+
+// stayAlive keeps this process running for d, unless its runner kills it first.
+func stayAlive(d time.Duration) {
+	time.Sleep(d) //nolint:kennlint // sleeptest: this is the hook process, not a test; how long it runs is the test input
 }

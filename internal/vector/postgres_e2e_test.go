@@ -59,13 +59,15 @@ func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() { done <- reconciler.Run(reconcileCtx) }()
+	//nolint:kennlint // sleeptest: the worker reports progress only through its health and the database, over real I/O.
 	require.Eventually(t, func() bool {
 		health := reconciler.Health()
 		return health.LastSuccessAt != nil && health.Backlog == 0 && health.Embedded == 2
 	}, 5*time.Second, 10*time.Millisecond, "PostgreSQL reconciler did not finish pgvector backfill")
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
 		require.FailNow(t, "PostgreSQL reconciler did not stop")
 	}
@@ -155,6 +157,7 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 	firstCtx, cancelFirst := context.WithCancel(ctx)
 	firstDone := make(chan error, 1)
 	go func() { firstDone <- first.Run(firstCtx) }()
+	//nolint:kennlint // sleeptest: the worker reports progress only through its health and the database, over real I/O.
 	require.Eventually(t, func() bool {
 		return first.Health().LastSuccessAt != nil && firstCalls.Load() > 0
 	}, 5*time.Second, 10*time.Millisecond)
@@ -162,21 +165,25 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 	secondCtx, cancelSecond := context.WithCancel(ctx)
 	secondDone := make(chan error, 1)
 	go func() { secondDone <- second.Run(secondCtx) }()
+	//nolint:kennlint // sleeptest: absence window; the standby must not embed, so nothing can signal.
 	assert.Never(t, func() bool { return secondCalls.Load() != 0 },
 		300*time.Millisecond, 10*time.Millisecond, "standby reconciler submitted embedding work")
 
 	cancelFirst()
 	select {
-	case <-firstDone:
+	case err := <-firstDone:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
 		require.FailNow(t, "leader reconciler did not stop")
 	}
+	//nolint:kennlint // sleeptest: the worker reports progress only through its health and the database, over real I/O.
 	require.Eventually(t, func() bool {
 		return second.Health().LastSuccessAt != nil && secondCalls.Load() > 0
 	}, 5*time.Second, 10*time.Millisecond, "standby did not take over after leader stopped")
 	cancelSecond()
 	select {
-	case <-secondDone:
+	case err := <-secondDone:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(time.Second):
 		require.FailNow(t, "successor reconciler did not stop")
 	}

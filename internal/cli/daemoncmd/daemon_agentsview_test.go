@@ -101,7 +101,8 @@ func TestAgentsViewDaemonStartupAndReloadLogs(t *testing.T) {
 			t.Cleanup(func() {
 				_ = process.Process.Kill()
 				select {
-				case <-done:
+				case err := <-done:
+					t.Logf("daemon exit after kill: %v", err)
 				case <-time.After(10 * time.Second):
 					t.Error("daemon did not exit")
 				}

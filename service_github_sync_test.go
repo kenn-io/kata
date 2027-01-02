@@ -133,6 +133,7 @@ func TestServiceRunProcessesEnabledGitHubSyncBinding(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.Fail(t, "GitHub sync worker did not process the enabled binding")
 	}
+	//nolint:kennlint // sleeptest: Run records sync status only in the store, over real I/O.
 	require.Eventually(t, func() bool {
 		status, statusErr := syncfixture.SingleIssueSyncStatus(t.Context(), service.store, project.ID)
 		return statusErr == nil && status.LastSuccessAt != nil

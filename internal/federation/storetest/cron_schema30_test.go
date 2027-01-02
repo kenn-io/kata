@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
@@ -64,10 +65,11 @@ func TestCronSchema30ExecutableCompatibility(t *testing.T) {
 	t.Cleanup(func() {
 		_ = process.Process.Signal(os.Interrupt)
 		select {
-		case <-done:
+		case err := <-done:
+			assert.NoError(t, err, "daemon must exit cleanly on interrupt")
 		case <-time.After(5 * time.Second):
 			_ = process.Process.Kill()
-			<-done
+			t.Logf("daemon exit after kill: %v", <-done)
 		}
 		_ = log.Close()
 	})

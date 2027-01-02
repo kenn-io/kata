@@ -1460,7 +1460,8 @@ func connectServerSession(t *testing.T, server *sdkmcp.Server, clientOptions *sd
 		_ = session.Close()
 		cancel()
 		select {
-		case <-serverDone:
+		case err := <-serverDone:
+			t.Logf("MCP server ended: %v", err) // The close and the cancel race, so the error varies.
 		case <-time.After(time.Second):
 			t.Error("MCP server did not stop")
 		}

@@ -1,11 +1,13 @@
 package fakeconnector
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,13 +88,16 @@ func TestStateLockHonorsContextWhileOwnerIsLive(t *testing.T) {
 
 func TestStateUpdateDoesNotStealLiveLockAndRecoversAfterKill(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "state.json")
-	readyPath := filepath.Join(t.TempDir(), "ready")
 	if err := os.WriteFile(statePath, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// t.Cleanup owns this process; t.Context() would kill it before that runs.
 	command := exec.CommandContext(context.WithoutCancel(t.Context()), os.Args[0], "-test.run=^TestKilledStateUpdateProbe$") // #nosec G204,G702 -- the current test executable is fixed by the Go test runner.
-	command.Env = append(os.Environ(), "KATA_FAKE_STATE_PROBE="+statePath, "KATA_FAKE_READY_PROBE="+readyPath)
+	command.Env = append(os.Environ(), "KATA_FAKE_STATE_PROBE="+statePath)
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -103,17 +108,11 @@ func TestStateUpdateDoesNotStealLiveLockAndRecoversAfterKill(t *testing.T) {
 		_ = command.Wait()
 	})
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := os.Stat(readyPath); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("state update probe did not acquire its lock")
-		}
-		time.Sleep(5 * time.Millisecond)
+	timeout := time.AfterFunc(30*time.Second, func() { _ = command.Process.Kill() })
+	defer timeout.Stop()
+	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
+		t.Fatalf("state update probe did not acquire its lock: %v", err)
 	}
-	time.Sleep(350 * time.Millisecond)
 	secondResult := make(chan error, 1)
 	go func() {
 		secondResult <- Update(statePath, func(current *State) error {
@@ -159,14 +158,11 @@ func TestStateUpdateDoesNotStealLiveLockAndRecoversAfterKill(t *testing.T) {
 
 func TestKilledStateUpdateProbe(t *testing.T) {
 	statePath := os.Getenv("KATA_FAKE_STATE_PROBE")
-	readyPath := os.Getenv("KATA_FAKE_READY_PROBE")
-	if statePath == "" || readyPath == "" {
+	if statePath == "" {
 		t.Skip("subprocess probe")
 	}
 	if err := Update(statePath, func(*State) error {
-		if err := os.WriteFile(readyPath, []byte("ready\n"), 0o600); err != nil { // #nosec G703 -- readyPath is a test-owned subprocess synchronization file.
-			return err
-		}
+		fmt.Println("ready")
 		<-time.After(24 * time.Hour)
 		return nil
 	}); err != nil {
