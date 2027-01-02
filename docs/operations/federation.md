@@ -3353,10 +3353,11 @@ resets and [only some of the skipped work stays](#what-a-reset-keeps).
 
 A skipped task that stays local never reaches the hub, and neither do later
 changes to it. To share it, create it again as a new task. A move sends the
-task's comments and links to the hub, so the spoke refuses to move a task with
-surviving skipped work (or linked to one) with `federated_move_unsupported`.
-Move that task on the hub instead; unrelated tasks in the project can still move
-unless the project holds rejoin local-only work.
+task's own comments and links to the hub, so the spoke refuses to move a task
+with surviving skipped work, or either end of a skipped link, with
+`federated_move_unsupported`. Move that task on the hub instead; unrelated
+tasks in the project can still move unless the project holds rejoin local-only
+work.
 
 If you moved the task to another shared project, fix the cause and retry instead
 of skipping. When you skip a comment edit, the hub never gets it, so that task
