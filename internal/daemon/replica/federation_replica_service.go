@@ -2414,9 +2414,9 @@ func ensureReplicaBinding(
 	replayHorizon := p.ReplayHorizonEventID
 	cursor := max(replayHorizon-1, 0)
 	pushEnabled, pushTurnedOff := false, false
-	pushCursor := int64(0)
 	existing, err := store.FederationBindingByProject(ctx, project.ID)
-	if err == nil {
+	attached := err == nil
+	if attached {
 		if details := replicaBindingConflictDetails(existing, p); len(details) > 0 {
 			return ensuredReplicaBinding{}, NewFederationReplicaError(
 				ErrFederationReplicaBindingConflict,
@@ -2425,7 +2425,7 @@ func ensureReplicaBinding(
 			)
 		}
 		if !p.drained && (p.StopPush || p.PushEnabled && !existing.PushEnabled) {
-			return ensuredReplicaBinding{}, NewFederationReplicaError(ErrFederationReplicaBindingConflict, "another join changed this project at the same time", "run the join again")
+			return ensuredReplicaBinding{}, concurrentJoinReplicaError()
 		}
 		if existing.PushEnabled && p.StopPush {
 			if existing.RelayConfig != nil {
@@ -2439,10 +2439,6 @@ func ensureReplicaBinding(
 		} else if err := validateExistingReplicaCredentialCapabilities(existing, p); err != nil {
 			return ensuredReplicaBinding{}, err
 		}
-		replayHorizon = existing.ReplayHorizonEventID
-		cursor = existing.PullCursorEventID
-		pushEnabled = existing.PushEnabled && !pushTurnedOff
-		pushCursor = existing.PushCursorEventID
 	} else if !errors.Is(err, db.ErrNotFound) {
 		return partial,
 			fmt.Errorf("read federation replica binding: %w", err)
@@ -2477,7 +2473,7 @@ func ensureReplicaBinding(
 		}
 	}
 
-	binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+	next := db.FederationBinding{
 		ProjectID:            project.ID,
 		Role:                 db.FederationRoleSpoke,
 		HubURL:               p.HubURL,
@@ -2486,11 +2482,21 @@ func ensureReplicaBinding(
 		ReplayHorizonEventID: replayHorizon,
 		PullCursorEventID:    cursor,
 		PushEnabled:          pushEnabled,
-		PushCursorEventID:    pushCursor,
 		Actor:                p.Credential.Actor,
 		AllowInsecure:        p.Credential.AllowInsecure,
 		Enabled:              true,
-	})
+	}
+	var binding db.FederationBinding
+	if attached {
+		// A sync or another daemon can have moved the progress or stopped push
+		// since the read above, so this leaves both as stored.
+		binding, err = store.RefreshFederationBinding(ctx, next, p.StopPush)
+		if errors.Is(err, db.ErrNotFound) || err == nil && p.PushEnabled && existing.PushEnabled && !binding.PushEnabled {
+			return ensuredReplicaBinding{}, concurrentJoinReplicaError()
+		}
+	} else {
+		binding, err = store.UpsertFederationBinding(ctx, next)
+	}
 	if err != nil {
 		if errors.Is(err, db.ErrIssueSyncFederationBinding) {
 			return partial, NewFederationReplicaError(
@@ -2513,6 +2519,10 @@ func ensureReplicaBinding(
 			fmt.Errorf("upsert federation replica binding: %w", err)
 	}
 	return ensuredReplicaBinding{Project: project, Binding: binding, CreatedEvent: createdEvent, PushTurnedOff: pushTurnedOff}, nil
+}
+
+func concurrentJoinReplicaError() *FederationReplicaError {
+	return NewFederationReplicaError(ErrFederationReplicaBindingConflict, "another join changed this project at the same time", "run the join again")
 }
 
 func externalRootFederationReplicaError() *FederationReplicaError {

@@ -2333,3 +2333,33 @@ func TestEnsureFederationReplicaPushOffWaitsForRunningSync(t *testing.T) {
 		})
 	}
 }
+
+// stopBeforeRefreshStore turns push off after the join read the binding, as a
+// second daemon on the same database can.
+type stopBeforeRefreshStore struct {
+	db.Storage
+}
+
+func (s stopBeforeRefreshStore) RefreshFederationBinding(ctx context.Context, b db.FederationBinding, stopPush bool) (db.FederationBinding, error) {
+	if _, err := s.Storage.RefreshFederationBinding(ctx, b, true); err != nil {
+		return db.FederationBinding{}, err
+	}
+	return s.Storage.RefreshFederationBinding(ctx, b, stopPush)
+}
+
+func TestEnsureFederationReplicaRefreshKeepsConcurrentStop(t *testing.T) {
+	store := daemontest.OpenReplicaServiceStore(t)
+	credentials := daemontest.NewReplicaCredentialStore()
+	params := daemontest.ReplicaServiceParams()
+	params.PushEnabled = true
+	joined, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+	require.NoError(t, err)
+	require.True(t, joined.Binding.PushEnabled)
+
+	// The caller asked for push, so it must hear that push is off.
+	_, err = replica.EnsureFederationReplica(t.Context(), stopBeforeRefreshStore{store}, credentials, nil, params)
+	require.ErrorIs(t, err, replica.ErrFederationReplicaBindingConflict)
+	binding, err := store.FederationBindingByProject(t.Context(), joined.Project.ID)
+	require.NoError(t, err)
+	assert.False(t, binding.PushEnabled)
+}

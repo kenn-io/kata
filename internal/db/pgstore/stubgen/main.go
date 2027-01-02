@@ -211,6 +211,7 @@ var alreadyImplemented = map[string]bool{
 	"RevokeFederationEnrollment":           true, // federation_control.go
 	"SkipFederationQuarantine":             true, // federation_quarantine.go
 	"UpsertFederationBinding":              true, // federation_control.go
+	"RefreshFederationBinding":             true, // federation_control.go
 	"AliasByID":                            true, // aliases.go
 	"AliasByIdentity":                      true, // aliases.go
 	"AddLabel":                             true, // labels.go

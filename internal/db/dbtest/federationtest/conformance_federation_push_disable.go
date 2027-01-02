@@ -394,6 +394,44 @@ func checkFederationPushOffReset(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+// A token refresh writes what it read earlier. A sync that moved the progress
+// and a join that stopped push in between must both win.
+func checkFederationRefreshKeepsProgress(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	stale := db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke,
+		HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID,
+		ReplayHorizonEventID: 9, PullCursorEventID: 8, PushEnabled: true,
+		Actor: "bound-agent", Enabled: true,
+	}
+	_, err = store.RefreshFederationBinding(ctx, stale, false)
+	require.ErrorIs(t, err, db.ErrNotFound, "a refresh must not attach a project that left")
+	moved := stale
+	moved.ReplayHorizonEventID, moved.PullCursorEventID, moved.PushCursorEventID = 20, 30, 12
+	_, err = store.UpsertFederationBinding(ctx, moved)
+	require.NoError(t, err)
+
+	stale.AllowInsecure = true
+	refreshed, err := store.RefreshFederationBinding(ctx, stale, false)
+	require.NoError(t, err)
+	assert.True(t, refreshed.AllowInsecure)
+	assert.True(t, refreshed.PushEnabled)
+	assert.Equal(t, []int64{20, 30, 12}, []int64{refreshed.ReplayHorizonEventID, refreshed.PullCursorEventID, refreshed.PushCursorEventID})
+
+	stopped, err := store.RefreshFederationBinding(ctx, stale, true)
+	require.NoError(t, err)
+	assert.False(t, stopped.PushEnabled)
+	_, err = store.RefreshFederationBinding(ctx, stale, false)
+	require.NoError(t, err)
+	stored, err := store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.False(t, stored.PushEnabled, "push stays off")
+	assert.Equal(t, int64(12), stored.PushCursorEventID)
+	return nil
+}
+
 // A destination that still owes a move needs its source project to push. The
 // source keeps pushing, or every later push of the destination would fail.
 func checkFederationPushStopRefusesOwedMove(t *testing.T, store db.Storage) error {
