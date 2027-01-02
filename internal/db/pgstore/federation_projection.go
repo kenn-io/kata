@@ -197,6 +197,9 @@ func (s *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 		if err := feddb.ClearDisplacedRelayReceipts(ctx, tx, project.UID); err != nil {
 			return err
 		}
+		if err := feddb.ClearFederationImportMappings(ctx, tx, projectID); err != nil {
+			return err
+		}
 		if err := feddb.ClearFederationProjectIdentityDependencies(ctx, tx, project.UID); err != nil {
 			return mapSQLError(err, nil)
 		}

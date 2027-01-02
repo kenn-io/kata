@@ -94,7 +94,10 @@ func (b relayResetBackend) InsertRelayResetEvent(ctx context.Context, projectID 
 }
 
 func (b relayResetBackend) MaterializeFederatedProject(ctx context.Context, projectID int64) error {
-	return b.d.materializeFederatedProjectTx(ctx, b.tx, projectID, true, nil, nil)
+	if err := b.d.materializeFederatedProjectTx(ctx, b.tx, projectID, true, nil, nil); err != nil {
+		return err
+	}
+	return feddb.CompleteFederationImportMappings(ctx, b.tx, projectID)
 }
 
 func (b relayResetBackend) DeleteOrphanRelayArtifacts(ctx context.Context, projectUID string) error {

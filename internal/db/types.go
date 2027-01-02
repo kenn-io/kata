@@ -139,6 +139,7 @@ type FederationBinding struct {
 	HubProjectID         int64
 	HubProjectUID        string
 	ReplayHorizonEventID int64
+	ReplayGeneration     int64 `json:"-"`
 	PullCursorEventID    int64
 	PushEnabled          bool
 	PushCursorEventID    int64

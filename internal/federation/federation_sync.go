@@ -1084,8 +1084,11 @@ func pullDirectSpoke(
 		if resetErr != nil {
 			return recordPullError(resetErr)
 		}
-		binding.ReplayHorizonEventID = meta.ReplayHorizonEventID
-		binding.PullCursorEventID = cursor
+		reloaded, err := store.FederationBindingByProject(ctx, binding.ProjectID)
+		if err != nil {
+			return recordPullError(err)
+		}
+		binding = reloaded
 		body, err = client.PollProjectEvents(ctx, hubProjectID, binding.PullCursorEventID, federationPollLimit)
 		if err != nil {
 			return recordPullError(err)
@@ -1100,6 +1103,7 @@ func pullDirectSpoke(
 			return err
 		}
 	}
+	rawPageLen := len(body.Events)
 	body.Events, err = backfillFederationMoveHistory(ctx, client, hubProjectID, body)
 	if err != nil {
 		return recordPullError(err)
@@ -1114,6 +1118,14 @@ func pullDirectSpoke(
 		if err != nil {
 			return err
 		}
+		if currentBinding.ReplayHorizonEventID != binding.ReplayHorizonEventID || currentBinding.ReplayGeneration != binding.ReplayGeneration {
+			return ErrFederationResetRequired
+		}
+		guard := db.FederationReplayGuard{
+			ReplayHorizonEventID: binding.ReplayHorizonEventID,
+			ReplayGeneration:     binding.ReplayGeneration,
+		}
+		horizonCtx := db.WithFederationReplayGuard(ctx, guard)
 		shouldDeliverPage := len(body.Events) > 0 && body.NextAfterID > currentBinding.PullCursorEventID
 		recovery := newPulledDuplicateRecovery(store, currentBinding, body.Events, resumePull)
 		localInstanceUID := store.InstanceUID()
@@ -1215,8 +1227,11 @@ func pullDirectSpoke(
 				}
 				batch[j] = remote
 			}
-			inserted, err := store.InsertRemoteEvents(db.WithFederationHubPulled(ctx), binding.ProjectID, batch)
+			inserted, err := store.InsertRemoteEvents(db.WithFederationHubPulled(horizonCtx), binding.ProjectID, batch)
 			if err != nil {
+				if errors.Is(err, db.ErrFederationReplayHorizonChanged) {
+					return ErrFederationResetRequired
+				}
 				return err
 			}
 			for j, i := range pending {
@@ -1315,7 +1330,23 @@ func pullDirectSpoke(
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		return store.AdvanceFederationPullCursor(ctx, binding.ProjectID, body.NextAfterID)
+		cursorCtx := horizonCtx
+		if rawPageLen < federationPollLimit {
+			completion := db.FederationBaselineCompletion{
+				ReplayHorizonEventID: binding.ReplayHorizonEventID,
+				ReplayGeneration:     binding.ReplayGeneration,
+				ExpectedCursor:       binding.PullCursorEventID,
+				RequireCursorMatch:   len(body.Events) == 0,
+			}
+			cursorCtx = db.WithFederationBaselineComplete(horizonCtx, completion)
+		}
+		if err := store.AdvanceFederationPullCursor(cursorCtx, binding.ProjectID, body.NextAfterID); err != nil {
+			if errors.Is(err, db.ErrFederationReplayHorizonChanged) {
+				return ErrFederationResetRequired
+			}
+			return err
+		}
+		return nil
 	}); err != nil {
 		return recordPullError(err)
 	}

@@ -352,18 +352,25 @@ func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, p
 		if err != nil {
 			return err
 		}
-		binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, projectID))
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return err
+		var role string
+		var rawRelayConfig *string
+		err = tx.QueryRowContext(ctx, `SELECT role, relay_config FROM federation_bindings WHERE project_id=$1`, projectID).Scan(&role, &rawRelayConfig)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return mapSQLError(err, nil)
 		}
 		// Retain local write intent while transport is paused or revoked.
 		// Emission and acceptance still require the current upstream grant.
-		if err == nil && binding.Role == db.FederationRoleSpoke && binding.RelayConfig != nil {
-			c := binding.RelayConfig
-			if err := c.Validate(instanceUID); err != nil {
+		if err == nil && db.FederationRole(role) == db.FederationRoleSpoke {
+			c, err := db.DecodeRelayBindingConfig(rawRelayConfig)
+			if err != nil {
 				return err
 			}
-			grants = append(grants, db.FederationEnrollment{ProjectID: &projectID, RelayBindingUID: c.BindingUID, RelayProtocolVersion: c.ProtocolVersion, RelayResetEpoch: c.ResetEpoch, SpokeInstanceUID: c.UpstreamInstanceUID})
+			if c != nil {
+				if err := c.Validate(instanceUID); err != nil {
+					return err
+				}
+				grants = append(grants, db.FederationEnrollment{ProjectID: &projectID, RelayBindingUID: c.BindingUID, RelayProtocolVersion: c.ProtocolVersion, RelayResetEpoch: c.ResetEpoch, SpokeInstanceUID: c.UpstreamInstanceUID})
+			}
 		}
 	}
 	if len(grants) == 0 {

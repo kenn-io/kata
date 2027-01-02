@@ -270,6 +270,11 @@ func (s *Store) importReplayRecord(
 			return replayLinkInserted, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindMCPEventSubscription)
 		}
 		return replayLinkInserted, pgReplayError(db.ImportKindMCPEventSubscription, mcpevent.ReplayMCPEventSubscription(ctx, tx, rec))
+	case *db.FederationResetImportMappingExport:
+		if opts.MergeProject {
+			return replayLinkInserted, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindFederationResetImportMapping)
+		}
+		return replayLinkInserted, pgReplayError(db.ImportKindFederationResetImportMapping, feddb.ReplayFederationResetImportMapping(ctx, tx, rec, opts.PreserveIssueSyncBindingEnabled))
 	case *db.MetaKV:
 		return replayLinkInserted, pgReplayMeta(ctx, tx, rec, opts, s.instanceUID)
 	case *db.EmbeddingArtifactExport:

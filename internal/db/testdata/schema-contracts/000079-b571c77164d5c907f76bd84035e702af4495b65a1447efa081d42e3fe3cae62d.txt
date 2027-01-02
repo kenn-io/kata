@@ -1,0 +1,1 @@
+Add federation_reset_import_mappings table and federation_bindings.replay_generation column.

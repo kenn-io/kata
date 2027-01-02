@@ -515,6 +515,11 @@ func importRecord(ctx context.Context, tx *sql.Tx, r db.ImportRecord, opts db.Im
 			return linkSkipNone, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindMCPEventSubscription)
 		}
 		return linkSkipNone, wrapImportErr(db.ImportKindMCPEventSubscription, mcpevent.ReplayMCPEventSubscription(ctx, tx, rec))
+	case *db.FederationResetImportMappingExport:
+		if opts.MergeProject {
+			return linkSkipNone, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindFederationResetImportMapping)
+		}
+		return linkSkipNone, wrapImportErr(db.ImportKindFederationResetImportMapping, feddb.ReplayFederationResetImportMapping(ctx, tx, rec, opts.PreserveIssueSyncBindingEnabled))
 	case *db.MetaKV:
 		return linkSkipNone, importMeta(ctx, tx, rec, opts)
 	case *db.EmbeddingArtifactExport:

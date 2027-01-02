@@ -94,7 +94,7 @@ func TestEventLinkRefsTriggersAndUpgrade77To78(t *testing.T) {
 	require.Empty(t, refsFor(d, changedID))
 
 	// Rewind to schema 77 and verify in-place upgrade backfills identical rows.
-	_, err = d.ExecContext(ctx, `DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP TABLE event_link_refs; DROP INDEX idx_events_project_events; UPDATE meta SET value='77' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `DROP TABLE federation_reset_import_mappings; ALTER TABLE federation_bindings DROP COLUMN replay_generation; DROP TRIGGER events_ai_link_refs; DROP TRIGGER events_au_link_refs; DROP TRIGGER events_ad_link_refs; DROP TABLE event_link_refs; DROP INDEX idx_events_project_events; UPDATE meta SET value='77' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 

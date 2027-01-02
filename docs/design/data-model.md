@@ -322,6 +322,10 @@ link-bearing event endpoints (`event_link_refs` in SQLite; `kata_event_link_uids
 and `idx_events_link_uids` in PostgreSQL) so scoped federation apply scales with
 the batch instead of project or binding-group history.
 
+Schema 79 adds `federation_reset_import_mappings` (and its
+`idx_federation_reset_import_mappings_owner` index) plus
+`federation_bindings.replay_generation` so a spoke preserves external import
+mappings across hub purge resets.
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

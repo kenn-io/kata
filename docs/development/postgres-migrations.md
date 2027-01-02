@@ -864,7 +864,6 @@ backup and matching older binary.
 SQLite builds the index
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup)
 on first start.
-
 ## Schema 77: search data size
 
 PostgreSQL refuses search data over 1 MiB for one text, which a list of about
@@ -910,3 +909,18 @@ SQLite upgrades
 it adds `idx_events_project_events`, the derived `event_link_refs` lookup table
 and its triggers on `events`, and backfills existing link-bearing events in the
 same transaction.
+
+## Schema 79: federation reset import mappings
+
+The 78→79 migration adds `federation_reset_import_mappings` (with
+`idx_federation_reset_import_mappings_owner`) and
+`federation_bindings.replay_generation` so a spoke keeps external import
+mappings across a hub purge reset instead of losing them when the local
+projection is cleared. The table starts empty and changes no existing data.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Apply the
+[runtime role grants](../operations/postgres.md) to the new table if default
+privileges did not cover it. Older binaries cannot open schema 79. Rollback
+requires the pre-upgrade backup and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

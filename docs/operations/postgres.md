@@ -276,6 +276,11 @@ Schema 76 adds the partial index `idx_events_issue_status` for reading closed
 issues; see the
 [schema 76 migration requirements](../development/postgres-migrations.md#schema-76-issue-status-history-index).
 
+Schema 79 adds `federation_reset_import_mappings` so external import mappings
+survive federation resets. Apply the runtime grants below if default privileges
+did not cover the new table. See
+[schema 79 migration requirements](../development/postgres-migrations.md#schema-79-federation-reset-import-mappings).
+
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
 

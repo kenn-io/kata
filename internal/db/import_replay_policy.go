@@ -288,6 +288,11 @@ func validateImportRecord(record ImportRecord) error {
 			return errors.New("nil mcp event subscription")
 		}
 		return ValidateMCPEventSubscription(rec.Subscription())
+	case *FederationResetImportMappingExport:
+		if rec == nil {
+			return errors.New("nil federation reset import mapping")
+		}
+		return ValidateFederationResetImportMappingExport(*rec)
 	case nil:
 		return errors.New("nil record")
 	case *EmbeddingArtifactExport:
