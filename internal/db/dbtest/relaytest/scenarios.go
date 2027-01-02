@@ -180,7 +180,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.CheckWithBackend("RelayRootCheckpointLaterBoundary", runWithBackend(RunRelayRootCheckpointLaterBoundary)),
 	dbtest.Check("RelayUpstreamLocalAuthority", run(RunRelayUpstreamLocalAuthority)),
 	dbtest.Check("ResetFederatedProjectIgnoresRejectedPendingClaims", run(RunFederationResetIgnoresRejectedPendingClaims)),
-	dbtest.Check("ResetFederatedProjectKeepsImportMappings", run(RunFederationResetKeepsImportMappings)),
+	dbtest.Check("ResetFederatedProjectKeepsImportMappings", run(RunFederationResetKeepsImportMappings), "ExportFederationResetImportMappings"),
 	dbtest.Check("ResetFederatedProjectKeepsRecurrence", run(RunFederationResetKeepsRecurrence)),
 	dbtest.Check("RootKeyRepin", run(RunRootKeyRepin)),
 	dbtest.Check("RootKeyRotationReplicaAuthority", run(RunRootKeyRotationReplicaAuthority)),
