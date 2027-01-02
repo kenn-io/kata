@@ -1677,7 +1677,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 			scope = append(scope, uid)
 		}
 		for _, decision := range decisions {
-			if decision.IssueUID != "" {
+			if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
 				scope = append(scope, decision.IssueUID)
 			}
 		}
@@ -1697,7 +1697,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 				extraLinkScope = append(extraLinkScope, uid)
 			}
 			for _, decision := range decisions {
-				if decision.IssueUID != "" {
+				if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
 					extraLinkScope = append(extraLinkScope, decision.IssueUID)
 				}
 			}
@@ -1782,6 +1782,10 @@ func scopedDestinationIssueUIDs(ctx context.Context, tx *sql.Tx, destProjectID i
 	return out, nil
 }
 
+func decisionNeedsMoveApply(projectID int64, d db.FederatedMoveDecision) bool {
+	return !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.TargetID != projectID || d.Park || !d.Active
+}
+
 func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecision, destinations []int64) bool {
 	for _, pid := range destinations {
 		if pid != projectID {
@@ -1789,7 +1793,7 @@ func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecisio
 		}
 	}
 	for _, d := range decisions {
-		if !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.Park || !d.Active {
+		if decisionNeedsMoveApply(projectID, d) {
 			return true
 		}
 	}

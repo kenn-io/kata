@@ -969,6 +969,87 @@ func TestPGScopedLinkReplayEdgeCases(t *testing.T) {
 		require.Equal(t, oldParent.UID, restored.ToIssueUID, "deleting parent snapshot with incoming parent must restore child's earlier parent")
 	})
 
+	t.Run("editing previously moved popular parent alongside unrelated link change skips child replay", func(t *testing.T) {
+		store, dsn := openConformanceStore(t)
+		t.Cleanup(func() { require.NoError(t, store.Close()) })
+		src, err := store.CreateProject(ctx, "pg-settled-move-src")
+		require.NoError(t, err)
+		dest, err := store.CreateProject(ctx, "pg-settled-move-dest")
+		require.NoError(t, err)
+		for _, proj := range []db.Project{src, dest} {
+			_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+				ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+				HubProjectID: proj.ID, HubProjectUID: proj.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+			})
+			require.NoError(t, err)
+		}
+		popularParent, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: src.ID, Title: "popular", Author: "tester"})
+		require.NoError(t, err)
+		origin, err := katauid.New()
+		require.NoError(t, err)
+		moveEv := pgScopedRemoteEvent(t, dest, origin, popularParent.UID, "issue.moved",
+			fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T11:00:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"popular","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z"}}`,
+				popularParent.UID, src.UID, popularParent.ShortID, dest.UID, popularParent.ShortID, popularParent.UID, popularParent.ShortID),
+			9_000_000_000_100)
+		_, err = store.InsertRemoteEvents(ctx, dest.ID, []db.RemoteEvent{moveEv})
+		require.NoError(t, err)
+		require.NoError(t, db.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(ctx, []string{moveEv.EventUID}), store, dest.ID, []string{moveEv.EventUID}))
+
+		movedParent, err := store.IssueByUID(ctx, popularParent.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.Equal(t, dest.ID, movedParent.ProjectID)
+
+		childUIDs := make([]string, 30)
+		for i := range childUIDs {
+			c, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: fmt.Sprintf("child-%d", i), Author: "tester"})
+			require.NoError(t, err)
+			childUIDs[i] = c.UID
+			_, _, err = store.CreateLinkAndEvent(ctx,
+				db.CreateLinkParams{FromIssueID: c.ID, ToIssueID: movedParent.ID, Type: "parent", Author: "tester"},
+				db.LinkEventParams{EventType: "issue.linked", EventIssueID: c.ID, FromUID: c.UID, FromShortID: c.ShortID, ToUID: movedParent.UID, ToShortID: movedParent.ShortID, Actor: "tester"})
+			require.NoError(t, err)
+		}
+		xIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "X", Author: "tester"})
+		require.NoError(t, err)
+		yIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "Y", Author: "tester"})
+		require.NoError(t, err)
+
+		editParent := pgScopedRemoteEvent(t, dest, origin, movedParent.UID, "issue.updated",
+			fmt.Sprintf(`{"uid":%q,"title":"popular-edited","updated_at":"2026-05-23T12:00:00.000Z"}`, movedParent.UID),
+			9_000_000_000_200)
+		linkXY := pgScopedRemoteEvent(t, dest, origin, xIssue.UID, "issue.linked",
+			fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"blocks"}`, xIssue.UID, xIssue.UID, yIssue.UID),
+			9_000_000_000_201)
+		_, err = store.InsertRemoteEvents(ctx, dest.ID, []db.RemoteEvent{editParent, linkXY})
+		require.NoError(t, err)
+
+		recorder := pgstore.AttachQueryRecorderForTest(t, store, dsn, conformanceConfig())
+		pulled := []string{editParent.EventUID, linkXY.EventUID}
+		require.NoError(t, db.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(recorder.Context(ctx), pulled), store, dest.ID, pulled))
+
+		for _, q := range recorder.Queries() {
+			if !strings.Contains(q.SQL, "kata_event_link_uids") {
+				continue
+			}
+			for _, arg := range q.Args {
+				if uids, ok := arg.([]string); ok {
+					require.NotContains(t, uids, movedParent.UID, "settled historical move must not expand popularParent into FullScope")
+					for _, childUID := range childUIDs {
+						require.NotContains(t, uids, childUID, "settled historical move must not replay unrelated child histories")
+					}
+				}
+			}
+		}
+
+		updatedParent, err := store.IssueByUID(ctx, movedParent.UID, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.Equal(t, "popular-edited", updatedParent.Title)
+		links, err := store.LinksByIssue(ctx, xIssue.ID)
+		require.NoError(t, err)
+		require.Len(t, links, 1)
+		require.Equal(t, yIssue.UID, links[0].ToIssueUID)
+	})
+
 	t.Run("relay root link peers deduplicates matched snapshot events before unnesting", func(t *testing.T) {
 		store, _ := openConformanceStore(t)
 		t.Cleanup(func() { require.NoError(t, store.Close()) })

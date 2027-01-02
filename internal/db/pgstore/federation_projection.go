@@ -1095,7 +1095,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			}
 		}
 		for _, decision := range decisions {
-			if decision.IssueUID != "" {
+			if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
 				scope = append(scope, decision.IssueUID)
 			}
 		}
@@ -1125,7 +1125,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 				}
 			}
 			for _, decision := range decisions {
-				if decision.IssueUID != "" {
+				if decision.IssueUID != "" && decisionNeedsMoveApply(projectID, decision) {
 					extraLinkScope = append(extraLinkScope, decision.IssueUID)
 				}
 			}
@@ -1183,6 +1183,10 @@ WHERE id=$2 AND metadata IS DISTINCT FROM $1`, string(metadata), projectID)
 	return nil
 }
 
+func decisionNeedsMoveApply(projectID int64, d db.FederatedMoveDecision) bool {
+	return !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.TargetID != projectID || d.Park || !d.Active
+}
+
 func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecision, destinations []int64) bool {
 	for _, pid := range destinations {
 		if pid != projectID {
@@ -1190,7 +1194,7 @@ func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecisio
 		}
 	}
 	for _, d := range decisions {
-		if !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.Park || !d.Active {
+		if decisionNeedsMoveApply(projectID, d) {
 			return true
 		}
 	}

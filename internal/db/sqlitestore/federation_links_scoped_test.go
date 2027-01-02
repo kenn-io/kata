@@ -894,6 +894,119 @@ func TestScopedLinkReplayMatchesFullRebuildEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, oldParent.UID, restored.ToIssueUID, "deleting parent snapshot with incoming parent must restore child's earlier parent")
 	})
+
+	t.Run("editing previously moved popular parent alongside unrelated link change skips child replay", func(t *testing.T) {
+		measureSettledMovePages := func(t *testing.T, childCount int) int {
+			t.Helper()
+			d, src, popularParent := incrementalTestStore(t)
+			dest, err := d.CreateProject(ctx, "settled-move-dest")
+			require.NoError(t, err)
+			_, err = d.EnableProjectFederation(ctx, dest.ID, "tester")
+			require.NoError(t, err)
+			for _, proj := range []db.Project{src, dest} {
+				_, err = d.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID: proj.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+					HubProjectID: proj.ID, HubProjectUID: proj.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+				})
+				require.NoError(t, err)
+			}
+			moveEv := incrementalRemoteEvent(t, dest, popularParent.UID, "issue.moved",
+				fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T11:00:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"popular","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z"}}`,
+					popularParent.UID, src.UID, popularParent.ShortID, dest.UID, popularParent.ShortID, popularParent.UID, popularParent.ShortID),
+				9_000_000_000_100)
+			_, err = d.InsertRemoteEvents(ctx, dest.ID, []db.RemoteEvent{moveEv})
+			require.NoError(t, err)
+			require.NoError(t, d.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(ctx, []string{moveEv.EventUID}), dest.ID, []string{moveEv.EventUID}))
+
+			movedParent, err := d.IssueByUID(ctx, popularParent.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			require.Equal(t, dest.ID, movedParent.ProjectID)
+
+			tx, err := d.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			for i := range childCount {
+				uid := fmt.Sprintf("01C%023d", i+1)
+				shortID := strings.ToLower(uid[18:])
+				res, err := tx.ExecContext(ctx, `INSERT INTO issues(uid,short_id,project_id,title,body,status,author,metadata,created_at,updated_at) VALUES(?,?,?,?,'','open','tester','{}','2026-05-23T10:00:00.000Z','2026-05-23T10:00:00.000Z')`,
+					uid, shortID, dest.ID, fmt.Sprintf("child-%d", i))
+				require.NoError(t, err)
+				childID, err := res.LastInsertId()
+				require.NoError(t, err)
+				_, err = tx.ExecContext(ctx, `INSERT INTO links(from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author,created_at) VALUES(?,?,?,?,'parent','tester','2026-05-23T10:00:00.000Z')`,
+					childID, movedParent.ID, uid, movedParent.UID)
+				require.NoError(t, err)
+				evUID := fmt.Sprintf("01D%023d", i+1)
+				_, err = tx.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,created_at,content_hash) VALUES(?,?,?,?,?,?,'issue.linked','tester',?,?,0,'2026-05-23T10:00:00.000Z',?)`,
+					evUID, d.InstanceUID(), dest.ID, dest.Name, childID, uid,
+					fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"parent"}`, uid, uid, movedParent.UID), int64(50000+i), strings.Repeat("c", 64))
+				require.NoError(t, err)
+			}
+			require.NoError(t, tx.Commit())
+
+			xIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "X", Author: "tester"})
+			require.NoError(t, err)
+			yIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "Y", Author: "tester"})
+			require.NoError(t, err)
+			otherIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "M", Author: "tester"})
+			require.NoError(t, err)
+
+			editParent := incrementalRemoteEvent(t, dest, movedParent.UID, "issue.updated",
+				fmt.Sprintf(`{"uid":%q,"title":"popular-edited","updated_at":"2026-05-23T12:00:00.000Z"}`, movedParent.UID),
+				9_000_000_000_200)
+			linkXY := incrementalRemoteEvent(t, dest, xIssue.UID, "issue.linked",
+				fmt.Sprintf(`{"issue_uid":%q,"from_uid":%q,"to_uid":%q,"type":"blocks"}`, xIssue.UID, xIssue.UID, yIssue.UID),
+				9_000_000_000_201)
+			// Include an unrelated move so SQLite enters materializeFederatedProjectScopedTx.
+			moveOther := incrementalRemoteEvent(t, src, otherIssue.UID, "issue.moved",
+				fmt.Sprintf(`{"issue_uid":%q,"from_project_uid":%q,"from_short_id":%q,"to_project_uid":%q,"to_short_id":%q,"updated_at":"2026-05-23T12:01:00.000Z","snapshot":{"uid":%q,"short_id":%q,"title":"M","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:30:00.000Z"}}`,
+					otherIssue.UID, dest.UID, otherIssue.ShortID, src.UID, otherIssue.ShortID, otherIssue.UID, otherIssue.ShortID),
+				9_000_000_000_202)
+			_, err = d.InsertRemoteEvents(ctx, dest.ID, []db.RemoteEvent{editParent, linkXY, moveOther})
+			require.NoError(t, err)
+
+			d.SetMaxOpenConns(1)
+			pages := func(reset bool) int {
+				conn, err := d.Conn(ctx)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, conn.Close()) }()
+				total := 0
+				require.NoError(t, conn.Raw(func(raw any) error {
+					for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
+						n, _, err := raw.(*queuedConn).inner.(sqlite.DBStatus).Status(op, reset)
+						if err != nil {
+							return err
+						}
+						total += n
+					}
+					return nil
+				}))
+				return total
+			}
+
+			pulled := []string{editParent.EventUID, linkXY.EventUID, moveOther.EventUID}
+			pages(true)
+			require.NoError(t, d.MaterializeFederatedEvents(db.WithFederationPulledEventUIDs(ctx, pulled), dest.ID, pulled))
+			used := pages(false)
+
+			updatedParent, err := d.IssueByUID(ctx, movedParent.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			require.Equal(t, "popular-edited", updatedParent.Title)
+			links, err := d.LinksByIssue(ctx, xIssue.ID)
+			require.NoError(t, err)
+			require.Len(t, links, 1)
+			require.Equal(t, yIssue.UID, links[0].ToIssueUID)
+			movedOther, err := d.IssueByUID(ctx, otherIssue.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			require.Equal(t, src.ID, movedOther.ProjectID)
+			return used
+		}
+
+		smallPages := measureSettledMovePages(t, 20)
+		largePages := measureSettledMovePages(t, 300)
+		t.Logf("settled move parent edit + link pages: small(20 children)=%d large(300 children)=%d", smallPages, largePages)
+		require.LessOrEqual(t, largePages, smallPages+150, "editing a previously moved parent alongside an unrelated link change must not replay every child's parent history")
+	})
 }
 
 func TestScopedLinkApplyPageBudgetFlatWithGroupGrowth(t *testing.T) {
