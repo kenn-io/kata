@@ -164,6 +164,8 @@ WHERE c.project_id IN (SELECT id FROM target_projects)
 	return query, []any{projectIDs, uids}
 }
 
+type scopedLinkEventFetchObserverKey struct{}
+
 func federationScopedLinkEventsByUIDs(ctx context.Context, tx *sql.Tx, projectIDs []int64, uids []string) ([]db.FoldEvent, error) {
 	if len(projectIDs) == 0 || len(uids) == 0 {
 		return nil, nil
@@ -173,7 +175,14 @@ func federationScopedLinkEventsByUIDs(ctx context.Context, tx *sql.Tx, projectID
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
-	return scanFederationFoldEventsRaw(rows)
+	events, err := scanFederationFoldEventsRaw(rows)
+	if err != nil {
+		return nil, err
+	}
+	if observe, _ := ctx.Value(scopedLinkEventFetchObserverKey{}).(func([]string, int)); observe != nil {
+		observe(uids, len(events))
+	}
+	return events, nil
 }
 
 func federationScopedLinkBaselineEventsQuery(projectIDs []int64, uids []string) (string, []any) {
