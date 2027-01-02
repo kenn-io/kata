@@ -497,6 +497,7 @@ func TestKindForExit(t *testing.T) {
 		cli.ExitConflict:      cli.KindConflict,
 		cli.ExitConfirm:       cli.KindConfirm,
 		cli.ExitDaemonUnavail: cli.KindDaemonUnavail,
+		cli.ExitAuth:          cli.KindAuth,
 	}
 	for code, want := range cases {
 		assert.Equalf(t, want, cli.KindForExit(code),
@@ -508,10 +509,157 @@ func TestKindForExit(t *testing.T) {
 // APIErrFromBody when the daemon returns an error envelope).
 func TestKindForStatus(t *testing.T) {
 	assert.Equal(t, cli.KindValidation, cli.KindForStatus(400))
+	assert.Equal(t, cli.KindAuth, cli.KindForStatus(401))
+	assert.Equal(t, cli.KindAuth, cli.KindForStatus(403))
 	assert.Equal(t, cli.KindNotFound, cli.KindForStatus(404))
 	assert.Equal(t, cli.KindConflict, cli.KindForStatus(409))
 	assert.Equal(t, cli.KindConfirm, cli.KindForStatus(412))
 	assert.Equal(t, cli.KindInternal, cli.KindForStatus(500))
+}
+
+func TestAuthStatusErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		body      string
+		wantCode  string
+		wantAgent string
+	}{
+		{
+			name:      "revoked or wrong token",
+			status:    http.StatusForbidden,
+			body:      `{"error":{"code":"token_invalid","message":"token invalid"}}`,
+			wantCode:  "token_invalid",
+			wantAgent: "ERR list auth: token invalid\n",
+		},
+		{
+			name:      "missing auth",
+			status:    http.StatusUnauthorized,
+			body:      `{"error":{"code":"auth_required","message":"authentication required"}}`,
+			wantCode:  "auth_required",
+			wantAgent: "ERR list auth: authentication required\n",
+		},
+		{
+			name:      "scoped token forbidden",
+			status:    http.StatusForbidden,
+			body:      `{"error":{"code":"scoped_operation_forbidden","message":"operation is outside token scope"}}`,
+			wantCode:  "scoped_operation_forbidden",
+			wantAgent: "ERR list auth: operation is outside token scope\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := cli.APIErrFromBody(tc.status, []byte(tc.body))
+			assert.Equal(t, cli.KindAuth, err.Kind)
+			assert.Equal(t, cli.ExitAuth, err.ExitCode)
+			assert.Equal(t, tc.wantCode, err.Code)
+
+			var jsonBuf bytes.Buffer
+			cli.EmitErrorForMode(&jsonBuf, err, cli.OutputJSON, true)
+			got := clitest.ParseErrorEnvelope(t, jsonBuf.Bytes())
+			assert.Equal(t, string(cli.KindAuth), got.Error.Kind)
+			assert.Equal(t, tc.wantCode, got.Error.Code)
+			assert.Equal(t, cli.ExitAuth, got.Error.ExitCode)
+
+			var agentBuf bytes.Buffer
+			cli.ErrorCommandName = "list"
+			t.Cleanup(func() { cli.ErrorCommandName = "" })
+			cli.EmitErrorForMode(&agentBuf, err, cli.OutputAgent, true)
+			assert.Equal(t, tc.wantAgent, agentBuf.String())
+		})
+	}
+
+	plain := cli.ExternalCLIResponseError(http.StatusUnauthorized, []byte("unauthorized"), nil)
+	ce := clitest.RequireCLIError(t, plain, cli.ExitAuth)
+	assert.Equal(t, cli.KindAuth, ce.Kind)
+}
+
+func TestBlankProjectFlagIsRefused(t *testing.T) {
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	for _, command := range [][]string{
+		{"create", "Renew the contract"},
+		{"list"},
+		{"cron", "pause"},
+	} {
+		for _, value := range []string{"", "   "} {
+			args := append([]string{"--project", value}, command...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Equal(t, cli.KindValidation, ce.Kind)
+			assert.Contains(t, ce.Message, "--project must not be empty")
+		}
+	}
+}
+
+func TestInvalidUTF8ArgumentsAreRefused(t *testing.T) {
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	bad := "caf\xe9"
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wantMsg string
+	}{
+		{
+			name:    "create title",
+			args:    []string{"create", bad},
+			wantMsg: "argument is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "create body",
+			args:    []string{"create", "Valid title", "--body", bad},
+			wantMsg: "--body is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "comment body",
+			args:    []string{"comment", "abc4", "--body", bad},
+			wantMsg: "--body is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "assign owner",
+			args:    []string{"assign", "abc4", bad},
+			wantMsg: "argument is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "global as",
+			args:    []string{"--as", bad, "list"},
+			wantMsg: "--as is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "edit title",
+			args:    []string{"edit", "abc4", "--title", bad},
+			wantMsg: "--title is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "meta set value",
+			args:    []string{"meta", "set", "abc4", "note", bad},
+			wantMsg: "argument is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "close message",
+			args:    []string{"close", "abc4", "--done", "--message", bad},
+			wantMsg: "--message is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+		{
+			name:    "slice flag",
+			args:    []string{"list", "--label", bad},
+			wantMsg: "--label is not valid UTF-8; convert it to UTF-8 and try again",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), tc.args...)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Equal(t, cli.KindValidation, ce.Kind)
+			assert.Equal(t, tc.wantMsg, ce.Message)
+
+			var stderr bytes.Buffer
+			code := cli.ExecuteRootCmd(t.Context(), NewRootCmd(), append(append([]string{}, tc.args...), "--json"), &stderr)
+			assert.Equal(t, cli.ExitValidation, code)
+			got := clitest.ParseErrorEnvelope(t, stderr.Bytes())
+			assert.Equal(t, string(cli.KindValidation), got.Error.Kind)
+			assert.Equal(t, tc.wantMsg, got.Error.Message)
+		})
+	}
 }
 
 // TestHealth_DoesNotAutoStartDaemon covers hammer-test finding #1:

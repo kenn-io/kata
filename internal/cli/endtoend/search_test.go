@@ -101,16 +101,19 @@ func TestSearchAll(t *testing.T) {
 
 func TestSearchAllValidation(t *testing.T) {
 	ctx := t.Context()
-	for _, args := range [][]string{
-		{}, {"--lexical", "--project", "kata"}, {"--lexical", "--workspace", t.TempDir()},
-		{"--lexical", "--project="}, {"--lexical", "--project=  "}, {"--lexical", "--workspace="},
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "--all requires --lexical"},
+		{[]string{"--lexical", "--project", "kata"}, "--all is mutually exclusive"},
+		{[]string{"--lexical", "--workspace", t.TempDir()}, "--all is mutually exclusive"},
+		{[]string{"--lexical", "--workspace="}, "--all is mutually exclusive"},
+		{[]string{"--lexical", "--project="}, "--project must not be empty"},
+		{[]string{"--lexical", "--project=  "}, "--project must not be empty"},
 	} {
-		_, _, err := clitest.ExecuteRootCapture(t, ctx, append([]string{"search", "history", "--all"}, args...)...)
-		if len(args) > 1 {
-			require.ErrorContains(t, err, "--all is mutually exclusive")
-		} else {
-			require.ErrorContains(t, err, "--all requires --lexical")
-		}
+		_, _, err := clitest.ExecuteRootCapture(t, ctx, append([]string{"search", "history", "--all"}, tc.args...)...)
+		require.ErrorContains(t, err, tc.want)
 	}
 }
 

@@ -30,6 +30,8 @@ const (
 	ExitConflict      = 5
 	ExitConfirm       = 6
 	ExitDaemonUnavail = 7
+	// Exit code 8 is ExitWaitTimeout in internal/cli/issuecmd/wait.go.
+	ExitAuth = 9
 )
 
 // BodySources is the parsed --body / --body-file / --body-stdin trio. The
@@ -103,6 +105,9 @@ func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 	}
 	switch {
 	case b.BodySet:
+		if !utf8.ValidString(b.Body) {
+			return "", invalidUTF8Error("--body")
+		}
 		return b.Body, nil
 	case b.FileSet:
 		//nolint:gosec // user-supplied path is the whole point of --body-file
@@ -144,9 +149,17 @@ func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 	}
 }
 
+func invalidUTF8Error(source string) *Error {
+	return &Error{
+		Message:  fmt.Sprintf("%s is not valid UTF-8; convert it to UTF-8 and try again", source),
+		Kind:     KindValidation,
+		ExitCode: ExitValidation,
+	}
+}
+
 func decodeBody(source string, data []byte) (string, error) {
 	if !utf8.Valid(data) {
-		return "", &Error{Message: fmt.Sprintf("%s is not valid UTF-8; convert it to UTF-8 and try again", source), Kind: KindValidation, ExitCode: ExitValidation}
+		return "", invalidUTF8Error(source)
 	}
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	return strings.TrimRight(text, "\n"), nil

@@ -103,6 +103,14 @@ func TestResolveBody(t *testing.T) {
 			kind:    cli.KindValidation, code: cli.ExitValidation,
 		},
 		{
+			name: "Latin-1 --body flag",
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Body: "caf\xe9", BodySet: true}, nil
+			},
+			wantErr: "--body is not valid UTF-8; convert it to UTF-8 and try again",
+			kind:    cli.KindValidation, code: cli.ExitValidation,
+		},
+		{
 			name: "two sources is error",
 			setup: func(*testing.T) (cli.BodySources, io.Reader) {
 				return cli.BodySources{Body: "x", BodySet: true, Stdin: true}, nil

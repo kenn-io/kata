@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2027-01-01
+last_edited: 2027-01-02
 ---
 
 # CLI reference
@@ -57,7 +57,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | Flag | Meaning |
 | --- | --- |
 | `--workspace <path>` | Resolve project context from a specific workspace. |
-| `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
+| `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. Every command refuses an empty value, as from an unset shell variable. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. Every command refuses an empty value, as from an unset shell variable. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
 | `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. Overrides `KATA_TEAMMATE`. An empty value also disables [automatic session attribution](#session-attribution). |
@@ -136,6 +136,7 @@ Kata writes errors to stderr in your selected output mode.
 | 6 | Confirmation required. |
 | 7 | Daemon unavailable, federation offline, claim pending, or server busy. |
 | 8 | Wait timeout. |
+| 9 | Authentication or authorization error (missing, expired, revoked, invalid, or insufficiently scoped credential). |
 | 130 | The caller canceled `kata wait`, including via SIGINT (Ctrl-C) or SIGTERM. |
 
 If you cancel `kata wait`, `--agent` reports `ERR wait canceled` and `--json`
@@ -226,12 +227,12 @@ range of lines to check. Review the sidecar before replacing the original file.
 
 Kata refuses a symlinked `AGENTS.md` before reading it; replace it with a
 regular file before using `--with-agents`. Kata skips a symlinked `CLAUDE.md`.
-If Kata finds malformed, orphaned, reversed, or duplicate Kata markers, it
-reports a guidance warning, leaves the affected file untouched, and still
-updates the other file. It never overwrites existing migration sidecars, and
-project binding still succeeds. With `--json`, the warning appears in
-`agent_guidance_warning`; with `--agent`, Kata adds an `agent_guidance_warning`
-line.
+If Kata finds a non-UTF-8 file or malformed, orphaned, reversed, or duplicate
+Kata markers, it reports a guidance warning, leaves the affected file untouched,
+and still updates the other file. It never overwrites existing migration
+sidecars, and project binding still succeeds. With `--json`, the warning appears
+in `agent_guidance_warning`; with `--agent`, Kata adds an
+`agent_guidance_warning` line.
 
 To install the `work.attention` lifecycle hooks from the
 [agent orchestration recipe](../operations/agent-orchestration.md#keep-attention-truthful-with-hooks)
@@ -1421,7 +1422,8 @@ kata edit <issue-ref> \
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
 
-On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
+Every command also requires valid UTF-8 in all CLI arguments and flags. On
+`kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
 `--body-file` and `--body-stdin` accept only UTF-8 text and drop a leading
 byte order mark. In Windows PowerShell 5.1, `>` writes UTF-16, so convert
 that file to UTF-8 first. Pass the converted file with `--body-file`, because
@@ -1866,9 +1868,10 @@ temporary, pass `--ttl` with a whole number of seconds from one minute through
 
 If the same actor repeats a temporary claim, Kata renews its expiry. Repeating a
 permanent claim keeps an existing temporary expiry; to create a permanent
-assignment, omit `--ttl` when claiming an unassigned issue. Once a timed
-assignment expires, `ready` and `next` treat the issue as unassigned even before
-the cleanup worker records `issue.assignment_expired`.
+assignment, omit `--ttl` when claiming an unassigned issue. Once a timed assignment expires, `ready` and `next` (including `next --full`)
+treat the issue as unassigned even before the cleanup worker records
+`issue.assignment_expired`. `kata list --owner` and `kata list --unowned`
+filter on the stored owner until the cleanup worker clears an expired claim.
 When that worker
 expires the claim on an open issue whose `work.attention` is `ok`, it sets
 `work.attention` to `needs-human` and `work.attention_msg` to

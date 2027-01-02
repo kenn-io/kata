@@ -78,6 +78,15 @@ type showRunOptions struct {
 	Comments string
 	// Comment is --comment: a comment reference or "last".
 	Comment string
+	// EffectiveOwner carries the effective ownership evaluated by `kata ready`
+	// so `kata next --full` agrees with compact `kata next` when an expired
+	// timed claim has not been swept yet.
+	EffectiveOwner *effectiveOwnerOverride
+}
+
+type effectiveOwnerOverride struct {
+	Owner               *string
+	AssignmentExpiresOn *string
 }
 
 // showView is what a show prints beyond the issue's own fields.
@@ -206,6 +215,11 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 		packet, err = buildBrief(ctx, apiClient, bs, displayProject)
 		if err != nil {
+			return err
+		}
+	}
+	if opts.EffectiveOwner != nil {
+		if bs, err = withShowEffectiveOwner(bs, opts.EffectiveOwner); err != nil {
 			return err
 		}
 	}
@@ -1253,6 +1267,48 @@ func verificationSummary(v db.Verification) string {
 }
 
 // Keep unrecognized daemon fields when enriching the raw show response.
+func withShowEffectiveOwner(showBody []byte, owner *effectiveOwnerOverride) ([]byte, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(showBody, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		return showBody, nil
+	}
+	var issue map[string]jsontext.Value
+	if err := json.Unmarshal(fields["issue"], &issue); err != nil {
+		return nil, err
+	}
+	if issue == nil {
+		return showBody, nil
+	}
+	if owner.Owner == nil || *owner.Owner == "" {
+		delete(issue, "owner")
+		delete(issue, "assignment_expires_on")
+	} else {
+		encodedOwner, err := json.Marshal(*owner.Owner)
+		if err != nil {
+			return nil, err
+		}
+		issue["owner"] = encodedOwner
+		if owner.AssignmentExpiresOn != nil && *owner.AssignmentExpiresOn != "" {
+			encodedExpiry, err := json.Marshal(*owner.AssignmentExpiresOn)
+			if err != nil {
+				return nil, err
+			}
+			issue["assignment_expires_on"] = encodedExpiry
+		} else {
+			delete(issue, "assignment_expires_on")
+		}
+	}
+	encodedIssue, err := json.Marshal(issue, json.Deterministic(true))
+	if err != nil {
+		return nil, err
+	}
+	fields["issue"] = encodedIssue
+	return json.Marshal(fields, json.Deterministic(true))
+}
+
 func withShowContext(showBody []byte, rec *recurrenceView, packet *brief.Context) ([]byte, error) {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(showBody, &fields); err != nil {

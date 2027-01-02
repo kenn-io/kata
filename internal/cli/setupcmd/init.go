@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/atomicfile"
@@ -728,6 +729,9 @@ func applyAgentGuidanceFile(path string, exists bool, block string) (bool, error
 		return false, err
 	}
 	exists = exists && readExists
+	if exists && (!utf8.ValidString(content) || strings.IndexByte(content, 0) >= 0) {
+		return false, errors.New("not valid UTF-8; convert it to UTF-8 and try again")
+	}
 	if stripped := stripBeadsBlocks(content); exists && stripped != content {
 		err := writeMigrationProposal(path, stripped, block)
 		if err != nil {
