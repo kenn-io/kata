@@ -13,14 +13,14 @@ func (d *Store) FormerInstanceUIDs(ctx context.Context) ([]string, error) {
 }
 
 // ListFederationSpokeNames reads this hub's local display labels.
-func (s *Store) ListFederationSpokeNames(ctx context.Context) (map[string]string, error) {
-	return db.ReadFederationSpokeNames(ctx, s)
+func (d *Store) ListFederationSpokeNames(ctx context.Context) (map[string]string, error) {
+	return db.ReadFederationSpokeNames(ctx, d)
 }
 
 // SetFederationSpokeName atomically sets or clears a unique hub-local label.
-func (s *Store) SetFederationSpokeName(ctx context.Context, uid, name string) error {
-	return s.RetryTransient(ctx, func() error {
-		tx, err := s.BeginTx(ctx, nil)
+func (d *Store) SetFederationSpokeName(ctx context.Context, uid, name string) error {
+	return d.RetryTransient(ctx, func() error {
+		tx, err := d.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}

@@ -542,6 +542,7 @@ func readUIProjectNames(ctx context.Context, tx *sql.Tx) (map[int64]string, erro
 func readUIProjectStats(ctx context.Context, tx *sql.Tx) (map[int64]db.ProjectStats, error) {
 	args := []any{db.SystemProjectName}
 	predicate := authorizedProjectPredicate(ctx, "p.uid", &args)
+	// #nosec G202 -- The predicate has only fixed SQL and generated placeholders; every identity is a bound value.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT p.id,
 			COUNT(i.id) FILTER (WHERE i.status = 'open'),

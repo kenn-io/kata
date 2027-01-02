@@ -4,16 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 )
 
 // openClawRecordNative plays kata for OpenClaw. It records each call and gives the
 // answers that the test prepared.
 func openClawRecordNative(args []string) int {
-	root := os.Getenv("OPENCLAW_TEST_ROOT")
+	root, err := os.OpenRoot(os.Getenv("OPENCLAW_TEST_ROOT"))
+	if err != nil {
+		return 1
+	}
+	defer func() { _ = root.Close() }()
 	cwd, err := os.Getwd()
-	if err != nil || root == "" {
+	if err != nil {
 		return 1
 	}
 	entry := struct {
@@ -27,7 +30,7 @@ func openClawRecordNative(args []string) int {
 	if err != nil {
 		return 1
 	}
-	file, err := os.OpenFile(filepath.Join(root, "calls.jsonl"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	file, err := root.OpenFile("calls.jsonl", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {
 		return 1
 	}
@@ -39,17 +42,17 @@ func openClawRecordNative(args []string) int {
 	if len(args) == 0 {
 		return 2
 	}
-	exists := func(name string) bool { _, err := os.Stat(filepath.Join(root, name)); return err == nil }
+	exists := func(name string) bool { _, err := root.Stat(name); return err == nil }
 	switch args[0] {
 	case "agent-hook":
 		if isOpenClawAttentionCall(args, "start", "retry-parent-session") && exists("fail-parent-start") {
 			return 1
 		}
 		if isOpenClawAttentionCall(args, "start", "parent-session") && exists("slow-parent-start") {
-			time.Sleep(250 * time.Millisecond)
+			time.Sleep(250 * time.Millisecond) //nolint:kennlint // sleeptest: this process plays a slow kata for Node; the delay is the test input
 		}
 		if len(args) > 3 && args[3] == "start" && exists("slow-attention") {
-			time.Sleep(5 * time.Second)
+			time.Sleep(5 * time.Second) //nolint:kennlint // sleeptest: this process plays a kata that outlasts the hook timeout; the delay is the test input
 		}
 	case "agent-contract-hook":
 		if exists("fail-contract") {
@@ -62,7 +65,7 @@ func openClawRecordNative(args []string) int {
 			return 0
 		}
 		text := ""
-		content, err := os.ReadFile(filepath.Join(root, "contract"))
+		content, err := root.ReadFile("contract")
 		if err != nil {
 			return 1
 		}
@@ -74,7 +77,7 @@ func openClawRecordNative(args []string) int {
 		if exists("fail-inbox") {
 			return 1
 		}
-		content, err := os.ReadFile(filepath.Join(root, "inbox"))
+		content, err := root.ReadFile("inbox")
 		if err != nil {
 			return 1
 		}
@@ -91,7 +94,7 @@ func openClawRecordNative(args []string) int {
 		if err != nil {
 			return 1
 		}
-		file, err := os.OpenFile(filepath.Join(root, "attention-completions.jsonl"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+		file, err := root.OpenFile("attention-completions.jsonl", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 		if err != nil {
 			return 1
 		}

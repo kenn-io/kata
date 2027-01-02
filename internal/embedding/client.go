@@ -17,6 +17,7 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 )
 
+// Config selects the embedding endpoint, model and input recipe.
 type Config struct {
 	API                 embedconfig.API
 	Endpoint            func(context.Context) (string, error)
@@ -35,6 +36,7 @@ type Config struct {
 	TrustPrivateNetwork bool
 }
 
+// Client embeds text and tracks the health of its credential.
 type Client struct {
 	endpoint           func(context.Context) (string, error)
 	options            embedclient.Options
@@ -55,6 +57,7 @@ const (
 	defaultTimeout   = 30 * time.Second
 )
 
+// New validates cfg and returns a client. It sends no request.
 func New(cfg Config) (*Client, error) {
 	dims := cfg.Dims
 	if dims <= 0 {
@@ -139,6 +142,7 @@ func (c *Client) Space() embedmodel.Descriptor { return c.space }
 // excluded so moving a host or port never forces re-embedding.
 func (c *Client) Generation() kitvec.Generation { return c.generation }
 
+// EncodeFunc adapts Embed for kit and returns an encoder panic as an error.
 func (c *Client) EncodeFunc() kitvec.EncodeFunc {
 	return func(ctx context.Context, texts []string) (vectors [][]float32, err error) {
 		defer func() {
