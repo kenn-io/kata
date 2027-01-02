@@ -13,6 +13,32 @@ import (
 
 const readyPriorityOrderBy = ` ORDER BY COALESCE(i.priority, 5), i.updated_at DESC, i.id DESC`
 
+func appendExcludeOtherLeasesPostgres(query *strings.Builder, args *[]any, filter db.ReadyIssuesFilter, at time.Time) {
+	if filter.Owner != "" || filter.ExcludeOtherLeases == nil || filter.ExcludeOtherLeases.HolderInstanceUID == "" {
+		return
+	}
+	addArg := func(value any) string {
+		*args = append(*args, value)
+		return fmt.Sprintf("$%d", len(*args))
+	}
+	caller := filter.ExcludeOtherLeases
+	query.WriteString(` AND NOT EXISTS (
+     SELECT 1
+       FROM issue_claims c
+      WHERE c.issue_uid = i.uid
+        AND c.released_at IS NULL
+        AND (c.claim_kind != 'timed' OR c.expires_at IS NULL OR c.expires_at > ` + addArg(formatStoredTime(at)) + `)
+        AND NOT (c.holder_instance_uid = ` + addArg(caller.HolderInstanceUID))
+	if caller.Holder != "" {
+		query.WriteString(` AND c.holder = ` + addArg(caller.Holder))
+	}
+	if caller.AuthenticatedHost {
+		query.WriteString(` AND c.client_kind = ` + addArg(caller.ClientKind))
+	}
+	query.WriteString(`)
+   )`)
+}
+
 func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.ReadyIssuesFilter, at time.Time) (string, []any) {
 	args := []any{projectID}
 	var query strings.Builder
@@ -45,6 +71,7 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 	} else if filter.Owner != "" {
 		query.WriteString(` AND i.owner = ` + addArg(filter.Owner) + ` AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ` + addArg(formatStoredTime(at)) + `)`)
 	}
+	appendExcludeOtherLeasesPostgres(&query, &args, filter, at)
 	for _, label := range filter.Labels {
 		query.WriteString(` AND EXISTS (
           SELECT 1 FROM issue_labels il
@@ -140,6 +167,7 @@ func buildReadyIssuesGlobalQuery(ctx context.Context, filter db.ReadyIssuesFilte
 	} else if filter.Owner != "" {
 		query.WriteString(` AND i.owner = ` + addArg(filter.Owner) + ` AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ` + addArg(formatStoredTime(at)) + `)`)
 	}
+	appendExcludeOtherLeasesPostgres(&query, &args, filter, at)
 	for _, label := range filter.Labels {
 		query.WriteString(` AND EXISTS (
           SELECT 1 FROM issue_labels il

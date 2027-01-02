@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -351,6 +352,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_bridge_unbind",
 		"kata_checklist",
 		"kata_claim",
+		"kata_claim_next",
 		"kata_close",
 		"kata_comment",
 		"kata_connector_field_map",
@@ -475,6 +477,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_federation_bridge_connect": true, "kata_federation_bridge_disconnect": true, "kata_federation_bridge_status": true,
 		"kata_project_access_set": true, "kata_project_access_show": true,
 		"kata_audit_closes": true,
+		"kata_claim_next":   true,
 		"kata_create":       true, "kata_digest": true, "kata_events": true,
 		"kata_federation_leave": true, "kata_federation_quarantine": true, "kata_federation_rebind": true,
 		"kata_federation_root_key_repin": true,
@@ -589,12 +592,13 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 		"kata_cron_workflow_create": true, "kata_cron_workflow_restore": true,
 		"kata_cron_job_create": true, "kata_cron_job_restore": true,
 		"kata_team_create": true,
-		"kata_comment":     true, "kata_create": true,
+		"kata_claim_next":  true, "kata_comment": true, "kata_create": true,
 		"kata_project_create": true, "kata_project_restore": true,
 		"kata_restore": true, "kata_token_create": true,
 	}
 	nonIdempotentTools := map[string]bool{
 		"kata_checklist":    true, // Each add mints a new item ID.
+		"kata_claim_next":   true, // Without idempotency_key each call can claim another issue.
 		"kata_cron_new_uid": true,
 		"kata_team_create":  true,
 		// Without request_uid each call mints a new runtime request.
@@ -731,6 +735,10 @@ func TestCreateAndCommentRequireIdempotencyKeys(t *testing.T) {
 	claimProperties := schemaObject(t, byName["kata_claim"].InputSchema)["properties"].(map[string]any)
 	require.EqualValues(t, 60, claimProperties["ttl_seconds"].(map[string]any)["minimum"])
 	require.EqualValues(t, 86400, claimProperties["ttl_seconds"].(map[string]any)["maximum"])
+	claimNextProperties := schemaObject(t, byName["kata_claim_next"].InputSchema)["properties"].(map[string]any)
+	require.EqualValues(t, 60, claimNextProperties["ttl_seconds"].(map[string]any)["minimum"])
+	require.EqualValues(t, 86400, claimNextProperties["ttl_seconds"].(map[string]any)["maximum"])
+	require.EqualValues(t, 1, claimNextProperties["idempotency_key"].(map[string]any)["minLength"])
 
 	closeProperties := schemaObject(t, byName["kata_close"].InputSchema)["properties"].(map[string]any)
 	require.ElementsMatch(t, []any{"done", "wontfix", "duplicate", "superseded", "audit-no-change"}, closeProperties["reason"].(map[string]any)["enum"])
@@ -865,7 +873,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 		if request.URL.Path == "/api/v1/health" {
 			requests <- capturedRequest{Method: request.Method, Path: request.URL.Path, Query: request.URL.RawQuery}
 			writer.Header().Set("Content-Type", "application/json")
-			_, _ = writer.Write([]byte(`{"ok":true,"api_schema_version":"0.28.0"}`))
+			_, _ = writer.Write([]byte(`{"ok":true,"api_schema_version":"` + api.NextClaimAPIVersion + `"}`))
 			return
 		}
 		body, err := io.ReadAll(request.Body)
@@ -906,6 +914,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 		{name: "edit", tool: "kata_edit", arguments: map[string]any{"ref": "abc1", "title": "Updated title", "add_related": []string{"spoke-project#def2"}}, wantMethod: http.MethodPatch, wantPath: "/api/v1/projects/42/issues/abc1", wantActor: true, wantMatch: "abc1"},
 		{name: "comment", tool: "kata_comment", arguments: map[string]any{"ref": "abc1", "body": "Progress note", "idempotency_key": "comment-1"}, wantMethod: http.MethodPost, wantPath: "/api/v1/projects/42/issues/abc1/comments", wantActor: true, wantKey: "comment-1", wantMatch: "Progress note"},
 		{name: "claim", tool: "kata_claim", arguments: map[string]any{"ref": "abc1"}, wantMethod: http.MethodPost, wantPath: "/api/v1/projects/42/issues/abc1/actions/claim", wantActor: true, wantMatch: "abc1"},
+		{name: "claim next", tool: "kata_claim_next", arguments: map[string]any{"ttl_seconds": 3600, "idempotency_key": "next-1"}, wantMethod: http.MethodPost, wantPath: "/api/v1/projects/42/ready/actions/claim", wantActor: true, wantKey: "next-1", wantMatch: "abc1"},
 		{name: "set deadline", tool: "kata_set_deadline", arguments: map[string]any{"ref": "abc1", "deadline": "2026-09-01T09:30", "revision": 7}, wantMethod: http.MethodPost, wantPath: "/api/v1/projects/42/issues/abc1/metadata", wantActor: true, wantMatch: "abc1"},
 		{name: "set schedule", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1", "schedule": "2026-09-01T09:30", "revision": 7}, wantMethod: http.MethodPost, wantPath: "/api/v1/projects/42/issues/abc1/metadata", wantActor: true, wantMatch: "abc1"},
 		{name: "add label", tool: "kata_set_label", arguments: map[string]any{"ref": "abc1", "label": "bug", "present": true}, wantMethod: http.MethodPost, wantPath: "/api/v1/projects/42/issues/abc1/labels", wantActor: true, wantMatch: "abc1"},
@@ -936,7 +945,7 @@ func TestToolsUseBoundDaemonProjectAndActor(t *testing.T) {
 			require.Equal(t, "spoke-project", project["name"])
 			require.Contains(t, string(mustJSON(t, structured)), tt.wantMatch)
 			assertSummaryHydration(t, tt.tool, structured)
-			if tt.tool == "kata_brief" || tt.tool == "kata_search" || tt.tool == "kata_list" {
+			if tt.tool == "kata_brief" || tt.tool == "kata_search" || tt.tool == "kata_list" || tt.tool == "kata_claim_next" {
 				probe := <-requests
 				require.Equal(t, http.MethodGet, probe.Method)
 				require.Equal(t, "/api/v1/health", probe.Path)
@@ -1167,6 +1176,10 @@ func assertSummaryHydration(t *testing.T, tool string, structured map[string]any
 		issue := structured["issue"].(map[string]any)
 		require.Contains(t, issue, "labels")
 		require.NotContains(t, issue, "blocked")
+	case "kata_claim_next":
+		issue := structured["issue"].(map[string]any)
+		require.Contains(t, issue, "labels")
+		require.Contains(t, issue, "blocked")
 	case "kata_labels":
 		return
 	default:
@@ -1503,6 +1516,8 @@ func daemonResponse(request *http.Request) []byte {
 		return mustJSONBytes(map[string]any{"labels": []any{map[string]any{"label": "bug", "count": 1}}})
 	case strings.HasSuffix(path, "/comments"):
 		return mustJSONBytes(map[string]any{"changed": true, "issue": issue, "event": event, "comment": map[string]any{"id": 2, "uid": "01ARZ3NDEKTSV4RRFFQ69G5FAY", "issue_id": 1, "author": "example-agent", "body": "Progress note", "created_at": "2026-08-08T00:00:00Z"}})
+	case strings.HasSuffix(path, "/ready/actions/claim"):
+		return mustJSONBytes(map[string]any{"changed": true, "held": true, "issue": issue})
 	case strings.HasSuffix(path, "/actions/claim"):
 		return mustJSONBytes(map[string]any{"changed": true, "issue": issue, "event": event})
 	case strings.HasSuffix(path, "/metadata"):

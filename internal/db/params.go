@@ -329,6 +329,10 @@ type ReadyIssuesFilter struct {
 	DefaultTimezone string
 	AllowedIssueIDs []int64
 	IssueScope      *APITokenScope
+	// ExcludeOtherLeases, when set and Owner is empty, omits issues that have
+	// a live lease held by a different principal. When Holder is empty, any
+	// lease held by HolderInstanceUID counts as the caller's own.
+	ExcludeOtherLeases *ClaimPrincipal
 }
 
 // SearchFTSParams parameterizes full-text search candidate retrieval. The

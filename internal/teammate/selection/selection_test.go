@@ -20,6 +20,9 @@ func TestEditRequestIssueScopeAndCanonicalOrigin(t *testing.T) {
 		{"token create", "http://example.com/api/v1/tokens", "http://example.com", "bad/handle", "", false},
 		{"issue create", "http://example.com/api/v1/projects/1/issues", "http://example.com", "bad/handle", "", true},
 		{"claim", "http://example.com/api/v1/projects/1/issues/abc/lease/actions/acquire", "http://example.com", "worker", "worker", false},
+		{"ready claim", "http://example.com/api/v1/projects/1/ready/actions/claim", "http://example.com", "worker", "worker", false},
+		{"ready claim invalid", "http://example.com/api/v1/projects/1/ready/actions/claim", "http://example.com", "bad/handle", "", true},
+		{"ready claim cross-origin", "http://other.example/api/v1/projects/1/ready/actions/claim", "http://example.com", "worker", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, tc.target, nil)

@@ -34,8 +34,10 @@ SELECT printf('%026d', n), CASE WHEN n <= 100 THEN ? ELSE ? END, printf('%06d', 
 			}{
 				{name: "all", filter: db.ReadyIssuesFilter{PriorityFirst: true}, wantID: 100},
 				{name: "unowned", filter: db.ReadyIssuesFilter{PriorityFirst: true, Unowned: true}, wantID: 90},
+				{name: "unowned-exclude-leases", filter: db.ReadyIssuesFilter{PriorityFirst: true, Unowned: true, ExcludeOtherLeases: &db.ClaimPrincipal{HolderInstanceUID: "local-instance"}}, wantID: 90},
 				{name: "updated", wantID: 102},
 				{name: "updated-unowned", filter: db.ReadyIssuesFilter{Unowned: true}, wantID: 99},
+				{name: "updated-exclude-leases", filter: db.ReadyIssuesFilter{Unowned: true, ExcludeOtherLeases: &db.ClaimPrincipal{HolderInstanceUID: "local-instance"}}, wantID: 99},
 			} {
 				if scope == "project" && !tc.filter.PriorityFirst {
 					continue

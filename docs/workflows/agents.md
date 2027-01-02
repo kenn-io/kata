@@ -932,7 +932,7 @@ handles idle runtimes.
 When a response needs ownership, a separate branch, or tracked completion,
 a comment-sized task becomes a child issue. Create it with `--parent <ref>`
 and an idempotency key, then have its worker claim the child with
-`kata claim <child> --ttl 2h`. Comments
+`kata claim <child> --if-unowned --ttl 2h`. Comments
 record findings and replies; child issues record accountable work. Parent links
 group that work without gating readiness.
 

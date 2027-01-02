@@ -221,6 +221,29 @@ func refreshSpokeClaimStatusForGate(
 	return nil
 }
 
+// RefreshCachedClaimStatus fetches the hub's current claim status for one issue
+// using an already-opened forward client and caches it locally.
+func RefreshCachedClaimStatus(
+	ctx context.Context,
+	cfg httpd.Config,
+	remote *ClaimHubClient,
+	hubProjectID int64,
+	localProjectID int64,
+	issueUID string,
+) error {
+	refreshCtx, cancel := context.WithTimeout(ctx, mutationClaimStatusRefreshTimeout)
+	defer cancel()
+	resp, err := remote.ClaimStatus(refreshCtx, hubProjectID, issueUID)
+	if err != nil {
+		return err
+	}
+	resp, err = remapCachedClaimStatus(refreshCtx, cfg.DB, localProjectID, issueUID, resp)
+	if err != nil {
+		return err
+	}
+	return cfg.DB.ApplyClaimStatus(refreshCtx, localProjectID, issueUID, claimStatusFromAPI(resp))
+}
+
 func isPendingSpokePushClaimStatusMiss(
 	ctx context.Context,
 	cfg httpd.Config,

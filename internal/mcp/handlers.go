@@ -1019,6 +1019,51 @@ func (h toolHandlers) claim(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	return result, output, nil
 }
 
+func (h toolHandlers) claimNext(ctx context.Context, _ *sdkmcp.CallToolRequest, input ClaimNextInput) (*sdkmcp.CallToolResult, ClaimNextOutput, error) {
+	if input.TTLSeconds < 60 || input.TTLSeconds > 86400 {
+		return nil, ClaimNextOutput{}, errors.New("ttl_seconds must be between 60 and 86400")
+	}
+	if err := h.requireDaemonAPI(ctx, api.NextClaimAPIVersion, "claim next ready issue"); err != nil {
+		return nil, ClaimNextOutput{}, err
+	}
+	project, err := h.createTarget(ctx, input.Project)
+	if err != nil {
+		return nil, ClaimNextOutput{}, err
+	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
+	var headers *generated.ClaimNextReadyIssueHeaders
+	if input.IdempotencyKey != "" {
+		key := strings.TrimSpace(input.IdempotencyKey)
+		if key == "" {
+			return nil, ClaimNextOutput{}, errors.New("idempotency_key must not be blank")
+		}
+		headers = &generated.ClaimNextReadyIssueHeaders{IdempotencyKey: &key}
+	}
+	response, err := h.options.Client.ClaimNextReadyIssue(ctx, &generated.ClaimNextReadyIssueRequestOptions{
+		PathParams: &generated.ClaimNextReadyIssuePath{ProjectID: project.ID},
+		Header:     headers,
+		Body: &generated.ClaimNextReadyIssueBody{
+			Actor:         optionalString(h.options.Actor),
+			TTLSeconds:    input.TTLSeconds,
+			Labels:        compactStrings(input.Labels),
+			ExcludeLabels: compactStrings(input.ExcludeLabels),
+		},
+	})
+	if err != nil {
+		return nil, ClaimNextOutput{}, err
+	}
+	output := ClaimNextOutput{
+		Project: project,
+		Changed: response.Changed,
+		Held:    response.Held,
+	}
+	if response.Issue != nil {
+		summary := h.summaryFromIssueOut(project, *response.Issue)
+		output.Issue = &summary
+	}
+	return successResult(), output, nil
+}
+
 func (h toolHandlers) setLabel(ctx context.Context, _ *sdkmcp.CallToolRequest, input SetLabelInput) (*sdkmcp.CallToolResult, MutationOutput, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
 	if err != nil {

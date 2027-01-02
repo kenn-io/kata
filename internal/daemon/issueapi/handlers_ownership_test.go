@@ -833,3 +833,55 @@ func TestClaim_HonorsTrustedProxyActor(t *testing.T) {
 		})
 	}
 }
+
+func TestClaim_RefusesClosedIssueAndPreservesOwner(t *testing.T) {
+	env := testenv.New(t)
+	pid, n := daemontest.SetupOneIssue(t, env)
+
+	// Claim and close the issue so it is owned and closed with no expiry.
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
+		map[string]any{"actor": "agent-a", "if_unowned": true, "ttl_seconds": 3600}, nil)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(raw))
+	_, _, _, err := env.DB.CloseIssue(t.Context(), n, "done", "agent-a", "finished", nil)
+	require.NoError(t, err)
+
+	beforeRev, err := env.DB.IssueByID(t.Context(), n)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "late ttl renewal by owner", body: map[string]any{"actor": "agent-a", "ttl_seconds": 3600}},
+		{name: "same owner without ttl", body: map[string]any{"actor": "agent-a"}},
+		{name: "force claim", body: map[string]any{"actor": "agent-b", "force": true, "ttl_seconds": 3600}},
+		{name: "if_unowned claim", body: map[string]any{"actor": "agent-b", "if_unowned": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"), tc.body, nil)
+			require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", string(raw))
+			assert.Contains(t, string(raw), `"code":"issue_closed"`)
+			assert.Contains(t, string(raw), `"status":"closed"`)
+		})
+	}
+
+	// Late renewal must not re-attach an expiry that a later sweep would clear.
+	expired, err := env.DB.ExpireAssignments(t.Context(), db.ExpireAssignmentsParams{
+		ProjectID: pid, Now: time.Now().UTC().Add(2 * time.Hour),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, expired)
+
+	after, err := env.DB.IssueByID(t.Context(), n)
+	require.NoError(t, err)
+	assert.Equal(t, beforeRev.Revision, after.Revision)
+	require.NotNil(t, after.Owner)
+	assert.Equal(t, "agent-a", *after.Owner)
+	assert.Nil(t, after.AssignmentExpiresOn)
+
+	// Explicit assign still works on a closed issue.
+	assignResp, assignOut := daemontest.PostAssign(t, env, pid, n, "maintainer", "agent-b")
+	require.Equal(t, http.StatusOK, assignResp.StatusCode)
+	require.NotNil(t, assignOut.Issue.Owner)
+	assert.Equal(t, "agent-b", *assignOut.Issue.Owner)
+}

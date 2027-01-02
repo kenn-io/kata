@@ -1793,3 +1793,102 @@ func checkConcurrentExpectedOwnerUnassign(t *testing.T, store db.Storage) error 
 	assert.Equal(t, ownerB, *current.Owner)
 	return nil
 }
+
+func checkClaimOwnerRefusesClosedIssue(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "closed-claim-project")
+	if err != nil {
+		return fmt.Errorf("create project: %w", err)
+	}
+	base := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+
+	owned, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "finished work", Author: "agent-a",
+	})
+	if err != nil {
+		return fmt.Errorf("create owned issue: %w", err)
+	}
+	if _, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{
+		IssueID: owned.ID, Actor: "agent-a", TTL: time.Hour, Now: base,
+	}); err != nil {
+		return fmt.Errorf("initial claim: %w", err)
+	}
+	closedOwned, _, _, err := store.CloseIssue(ctx, owned.ID, "done", "agent-a", "completed", nil)
+	if err != nil {
+		return fmt.Errorf("close owned issue: %w", err)
+	}
+	assert.Nil(t, closedOwned.AssignmentExpiresOn)
+
+	unowned, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "unowned finished work", Author: "agent-a",
+	})
+	if err != nil {
+		return fmt.Errorf("create unowned issue: %w", err)
+	}
+	if _, _, _, err := store.CloseIssue(ctx, unowned.ID, "done", "agent-a", "completed", nil); err != nil {
+		return fmt.Errorf("close unowned issue: %w", err)
+	}
+
+	beforeEvents, err := store.MaxEventID(ctx)
+	if err != nil {
+		return fmt.Errorf("max event id before: %w", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		params db.ClaimOwnerParams
+	}{
+		{name: "late renewal with ttl", params: db.ClaimOwnerParams{IssueID: owned.ID, Actor: "agent-a", TTL: time.Hour, Now: base.Add(10 * time.Minute)}},
+		{name: "same owner without ttl", params: db.ClaimOwnerParams{IssueID: owned.ID, Actor: "agent-a", Now: base.Add(10 * time.Minute)}},
+		{name: "force on closed owned", params: db.ClaimOwnerParams{IssueID: owned.ID, Actor: "agent-b", Force: true, TTL: time.Hour, Now: base.Add(10 * time.Minute)}},
+		{name: "if_unowned on closed owned", params: db.ClaimOwnerParams{IssueID: owned.ID, Actor: "agent-b", IfUnowned: true, Now: base.Add(10 * time.Minute)}},
+		{name: "claim unowned closed", params: db.ClaimOwnerParams{IssueID: unowned.ID, Actor: "agent-b", IfUnowned: true, TTL: time.Hour, Now: base.Add(10 * time.Minute)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, claimErr := store.ClaimOwner(ctx, tc.params)
+			require.ErrorIs(t, claimErr, db.ErrIssueClosed)
+			assert.False(t, res.Changed)
+			assert.Empty(t, res.Events)
+		})
+	}
+
+	afterEvents, err := store.MaxEventID(ctx)
+	if err != nil {
+		return fmt.Errorf("max event id after: %w", err)
+	}
+	assert.Equal(t, beforeEvents, afterEvents, "refused claims on closed issues must not emit events")
+
+	expired, err := store.ExpireAssignments(ctx, db.ExpireAssignmentsParams{
+		ProjectID: project.ID, Now: base.Add(3 * time.Hour),
+	})
+	if err != nil {
+		return fmt.Errorf("expire assignments: %w", err)
+	}
+	assert.Empty(t, expired)
+
+	storedOwned, err := store.IssueByID(ctx, owned.ID)
+	if err != nil {
+		return fmt.Errorf("reload owned issue: %w", err)
+	}
+	require.NotNil(t, storedOwned.Owner)
+	assert.Equal(t, "agent-a", *storedOwned.Owner)
+	assert.Nil(t, storedOwned.AssignmentExpiresOn)
+
+	storedUnowned, err := store.IssueByID(ctx, unowned.ID)
+	if err != nil {
+		return fmt.Errorf("reload unowned issue: %w", err)
+	}
+	assert.Nil(t, storedUnowned.Owner)
+	assert.Nil(t, storedUnowned.AssignmentExpiresOn)
+
+	reassignedOwner := "agent-b"
+	reassigned, _, changed, err := store.UpdateOwner(ctx, owned.ID, &reassignedOwner, "maintainer")
+	if err != nil {
+		return fmt.Errorf("assign closed issue: %w", err)
+	}
+	assert.True(t, changed)
+	require.NotNil(t, reassigned.Owner)
+	assert.Equal(t, reassignedOwner, *reassigned.Owner)
+	return nil
+}

@@ -173,8 +173,13 @@ Use returned web_url values for links rather than constructing URLs.
 `, true
 	case "claiming":
 		return "# Pick up and own work\n\n" + scope + `
-Inspect an issue before claiming. ` + MCPBriefRule + `If needed, load kata_load_issue_discovery for
-next/ready/show/brief and kata_load_issue_mutation for claim.
+To pick and claim the highest-priority unowned issue in one step (so two agents
+cannot choose the same one), call kata_claim_next with ttl_seconds and an
+idempotency_key. Start work only when held is true, then call kata_brief on the
+claimed issue before editing code.
+` + call("kata_claim_next", `{"project":"spoke-project","ttl_seconds":7200,"idempotency_key":"next-work-1"}`) + `
+When claiming a specific known issue, inspect it first. ` + MCPBriefRule + `If needed, load kata_load_issue_discovery for
+next/ready/show/brief and kata_load_issue_mutation for claim and claim_next.
 ` + call("kata_next", `{"project":"spoke-project","unowned":true}`) +
 			call("kata_claim", `{"ref":"spoke-project#abc4","if_unowned":true,"ttl_seconds":7200}`) + `
 A current owner conflict is not permission to force takeover. if_unowned is an

@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate/selection"
 )
 
@@ -65,4 +66,23 @@ func TestTeammateInferenceScope(t *testing.T) {
 			require.Equal(t, tc.want, request)
 		})
 	}
+}
+
+func TestNextClaimRecordsTeammateAndRejectsInvalid(t *testing.T) {
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "Ready task")
+
+	_, err := realdaemon.RunCLICapture(t, env, dir, "--teammate=bad/handle", "next", "--claim", "--ttl", "1h")
+	require.ErrorContains(t, err, "teammate")
+	unchanged := realdaemon.FetchIssueViaHTTPWithComments(t, env, pid, ref)
+	require.Nil(t, unchanged.Issue.Owner)
+
+	realdaemon.RunCLI(t, env, dir, "--teammate=worker-1", "next", "--claim", "--ttl", "1h")
+	got := realdaemon.FetchIssueViaHTTPWithComments(t, env, pid, ref)
+	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{
+		IssueUID: got.Issue.UID, Types: []string{"issue.assigned"}, Limit: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Contains(t, events[0].Payload, `"attributed_teammate":"worker-1"`)
 }
