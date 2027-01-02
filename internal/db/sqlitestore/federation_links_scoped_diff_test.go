@@ -83,7 +83,7 @@ func TestSQLiteLinkEndpointParserParity(t *testing.T) {
 	require.Equal(t, firstLinkedWant, restored, "UPDATE trigger must restore exact refs")
 
 	// Capture all trigger-populated event_link_refs across the entire 150-event
-	// corpus, rewind to schema 76, run the 76->77 in-place backfill, and assert
+	// corpus, rewind to schema 77, run the 77->78 in-place backfill, and assert
 	// byte-for-byte parity between triggers and backfill.
 	readAllRefs := func(store *Store) [][2]string {
 		rows, err := store.QueryContext(ctx, `
@@ -111,7 +111,7 @@ func TestSQLiteLinkEndpointParserParity(t *testing.T) {
 		DROP TRIGGER events_ad_link_refs;
 		DROP INDEX idx_events_project_events;
 		DROP TABLE event_link_refs;
-		UPDATE meta SET value='76' WHERE key='schema_version'`)
+		UPDATE meta SET value='77' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -119,7 +119,7 @@ func TestSQLiteLinkEndpointParserParity(t *testing.T) {
 	upgraded, err := Open(ctx, dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-	require.Equal(t, wantAllRefs, readAllRefs(upgraded), "76->77 backfill must match triggers across full 150-event corpus")
+	require.Equal(t, wantAllRefs, readAllRefs(upgraded), "77->78 backfill must match triggers across full 150-event corpus")
 }
 
 func TestSQLiteScopedFederationRandomizedDifferential(t *testing.T) {
