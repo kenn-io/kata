@@ -125,12 +125,7 @@
       "description": [
         "Each fastgcl release, pinned in mise.toml, supports one golangci-lint version, pinned in .custom-gcl.yml."
       ],
-      "matchPackageNames": ["github.com/golangci/golangci-lint/v2"],
-      "groupName": "golangci-lint",
-      "groupSlug": "golangci-lint"
-    },
-    {
-      "matchDepNames": ["go:go.kenn.io/fastgcl"],
+      "matchDepNames": ["github.com/golangci/golangci-lint/v2", "go:go.kenn.io/fastgcl"],
       "groupName": "golangci-lint",
       "groupSlug": "golangci-lint"
     },

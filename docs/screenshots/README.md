@@ -32,8 +32,8 @@ Playwright Web UI capture. To write somewhere else, run:
 mise -C docs/screenshots run generate -- --out /tmp/kata-docs-screenshots
 ```
 
-Pass `--out` and `--source` an absolute path. mise runs these tasks in
-`docs/screenshots`, so a relative path starts there.
+mise runs the `freeze`, `generate` and `update-assets-branch` tasks in
+`docs/screenshots`, so give `-o`, `--out` and `--source` an absolute path.
 
 With `DOCS_SCREENSHOTS_OUTPUT` set, `make docs-screenshots` runs the same
 generator inside `docs/screenshots/Dockerfile` and writes the complete

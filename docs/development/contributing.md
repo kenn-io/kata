@@ -128,9 +128,11 @@ make lint
 make nilaway
 ```
 
-A tool in your global mise config that no lockfile covers stops every `mise run`
-here, even if it is installed. Run `mise settings set locked_scopes project` once
-to exempt your own tools.
+`make lint`, `make api-check` and the commit hooks use `mise run`. It fails here
+if your global mise config lists a tool with no lockfile entry, even if the tool
+is installed. To exempt your own tools, run
+`mise settings set locked_scopes project` once. This changes your global mise
+settings, so it applies in every repository.
 
 `make lint` and `make nilaway` build a custom golangci-lint, `custom-gcl`, with
 [fastgcl](https://github.com/kenn-io/fastgcl) and the plugins listed in
