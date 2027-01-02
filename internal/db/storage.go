@@ -617,6 +617,14 @@ type Storage interface {
 	RecordRelayCheckpointOmissions(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, checkpointReceiptUIDs map[string]struct{}) (bool, error)
 	RecordRelayPendingReplacementRootEpoch(ctx context.Context, projectUID string, minRootEpoch int64) error
 	RelayPendingReplacementRootEpoch(ctx context.Context, projectUID string) (int64, error)
+
+	// federation: per-task relay push holds
+	ActiveRelayPushHolds(ctx context.Context, bindingUID string) ([]RelayPushHold, error)
+	HoldRelayPushQuarantine(ctx context.Context, p HoldRelayPushQuarantineParams) (FederationQuarantine, RelayPushHold, error)
+	AbsorbHeldRelayOutboxEvents(ctx context.Context, projectID int64, bindingUID string, epoch int64) (int, error)
+	HasSendableRelayOutboxEvents(ctx context.Context, bindingUID string, epoch int64) (bool, error)
+	ReopenedRelayIssuesAfter(ctx context.Context, bindingUID string, epoch int64, afterSeq int64, closedIssues []string) (RelayTrailingReopenSpan, error)
+	DeferRelayOutboxGroup(ctx context.Context, bindingUID string, epoch int64, seedSubjects []string) (int, error)
 }
 
 // ParentLinkReplacementStorage is implemented by native stores that can swap

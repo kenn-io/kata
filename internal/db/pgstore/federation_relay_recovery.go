@@ -116,7 +116,15 @@ func (s *Store) RelayPendingReplacementRootEpoch(ctx context.Context, projectUID
 	return pending, err
 }
 
-func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID string, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]feddb.RelayPreservedEvent, []feddb.RelayPreservedArtifact, bool, error) {
+func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID string, bindingUID string, epoch int64, originUID string, allowForwarded, ignoreHeld bool) ([]feddb.RelayPreservedEvent, []feddb.RelayPreservedArtifact, bool, error) {
+	var heldUIDs map[string]bool
+	if ignoreHeld {
+		var err error
+		heldUIDs, err = feddb.HeldRelaySourceUIDsTx(ctx, b.tx, bindingUID)
+		if err != nil {
+			return nil, nil, false, mapSQLError(err, nil)
+		}
+	}
 	var otherStream bool
 	if err := b.tx.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM federation_relay_outbox WHERE binding_uid=$1 AND reset_epoch<=$2 AND acknowledged=0 AND stream NOT IN ($3,$4))`,
@@ -144,6 +152,9 @@ func (b relayResetBackend) RelayPendingLocalEvents(ctx context.Context, projectI
 		if err := rows.Scan(&row.uid, &row.envelope); err != nil {
 			_ = rows.Close()
 			return nil, nil, false, mapSQLError(err, nil)
+		}
+		if heldUIDs[row.uid] {
+			continue
 		}
 		pending = append(pending, row)
 	}

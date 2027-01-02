@@ -195,6 +195,11 @@ skipped_by=$2,skip_reason=$3 WHERE id=$4 AND project_id=$5 AND skipped_at IS NUL
 		if err != nil {
 			return mapSQLError(err, nil)
 		}
+		if relay && quarantine.Direction == db.FederationQuarantineDirectionPush {
+			if err := s.releaseRelayPushHoldTx(ctx, tx, input.ProjectID, input.ID); err != nil {
+				return err
+			}
+		}
 		output, err = scanFederationQuarantine(tx.QueryRowContext(ctx,
 			federationQuarantineSelect+` WHERE id=$1 AND project_id=$2`, input.ID, input.ProjectID))
 		return err

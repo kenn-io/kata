@@ -91,7 +91,7 @@ func deleteRelayBindingStateTx(ctx context.Context, tx *sql.Tx, bindingUID strin
 			return mapSQLError(err, nil)
 		}
 	}
-	return nil
+	return mapSQLError(feddb.DeleteRelayPushHoldsByBindingTx(ctx, tx, bindingUID), nil)
 }
 
 func (b relayResetBackend) DeleteRelayBindingState(ctx context.Context, bindingUID string) error {
@@ -108,35 +108,78 @@ func (b relayResetBackend) RelayBinding(ctx context.Context, projectID int64) (d
 	return scanFederationBinding(b.tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1 FOR UPDATE`, projectID))
 }
 
-func (b relayResetBackend) RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string) (bool, error) {
-	var owed bool
-	err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_outbox o
+func (b relayResetBackend) RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string, ignoreHeld bool) (bool, error) {
+	if !ignoreHeld {
+		var owed bool
+		err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_outbox o
 WHERE o.project_uid=$1 AND o.binding_uid=$2 AND o.acknowledged=0)`, projectUID, bindingUID).Scan(&owed)
-	return owed, err
+		if err != nil || owed {
+			return owed, mapSQLError(err, nil)
+		}
+		holds, err := feddb.ActiveRelayPushHoldsTx(ctx, b.tx, bindingUID)
+		return len(holds) > 0, mapSQLError(err, nil)
+	}
+	heldUIDs, err := feddb.HeldRelaySourceUIDsTx(ctx, b.tx, bindingUID)
+	if err != nil {
+		return false, mapSQLError(err, nil)
+	}
+	if len(heldUIDs) == 0 {
+		var owed bool
+		err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_outbox o
+WHERE o.project_uid=$1 AND o.binding_uid=$2 AND o.acknowledged=0)`, projectUID, bindingUID).Scan(&owed)
+		return owed, mapSQLError(err, nil)
+	}
+	rows, err := b.tx.QueryContext(ctx, `SELECT o.stream, o.source_uid FROM federation_relay_outbox o
+WHERE o.project_uid=$1 AND o.binding_uid=$2 AND o.acknowledged=0`, projectUID, bindingUID)
+	if err != nil {
+		return false, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var stream, sourceUID string
+		if err := rows.Scan(&stream, &sourceUID); err != nil {
+			return false, mapSQLError(err, nil)
+		}
+		if stream != db.RelayStreamEvent || !heldUIDs[sourceUID] {
+			return true, nil
+		}
+	}
+	return false, mapSQLError(rows.Err(), nil)
 }
 
-func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]feddb.RelayEventRef, error) {
+func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string, ignoreHeld bool) ([]feddb.RelayEventRef, error) {
+	var heldUIDs map[string]bool
+	if ignoreHeld {
+		var err error
+		heldUIDs, err = feddb.HeldRelaySourceUIDsTx(ctx, b.tx, bindingUID)
+		if err != nil {
+			return nil, mapSQLError(err, nil)
+		}
+	}
 	rows, err := b.tx.QueryContext(ctx, `SELECT o.source_uid,o.source_hash FROM federation_relay_outbox o
 WHERE o.project_uid=$1 AND o.binding_uid=$2 AND o.reset_epoch=$3 AND o.stream='events'
   AND o.envelope::jsonb->'path'->>0=$4
   AND NOT EXISTS(SELECT 1 FROM federation_event_provenance r WHERE r.project_uid=o.project_uid AND r.event_uid=o.source_uid AND r.content_hash=o.source_hash)
 ORDER BY o.id`, projectUID, bindingUID, epoch, originUID)
 	if err != nil {
-		return nil, err
+		return nil, mapSQLError(err, nil)
 	}
 	defer func() { _ = rows.Close() }()
 	var refs []feddb.RelayEventRef
 	for rows.Next() {
 		var ref feddb.RelayEventRef
 		if err := rows.Scan(&ref.EventUID, &ref.ContentHash); err != nil {
-			return nil, err
+			return nil, mapSQLError(err, nil)
+		}
+		if heldUIDs[ref.EventUID] {
+			continue
 		}
 		refs = append(refs, ref)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, mapSQLError(err, nil)
 	}
-	return refs, rows.Close()
+	return refs, mapSQLError(rows.Close(), nil)
 }
 
 func (b relayResetBackend) PendingClaimRequestsOpen(ctx context.Context, projectID int64) (bool, error) {

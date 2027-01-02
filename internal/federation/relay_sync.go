@@ -259,11 +259,11 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		return syncRelayStreams(ctx, store, binding, remoteProjectID, client, hasCursors, onPulledEvents, validateLease, turn)
 	}
 
-	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+	holdState, err := loadRelayPushHoldState(ctx, store, binding)
 	if err != nil {
 		return err
 	}
-	obs.HasQuarantine = len(quarantines) > 0
+	obs.HasQuarantine = holdState.hasBlockingQuarantine()
 	if handshake.ResetEpoch == c.ResetEpoch && hasCursors {
 		local, err := store.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
 		if err != nil {
@@ -294,6 +294,9 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			}
 			n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, handshake.AcceptedEventThrough)
 			if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
+				if holdState.hasPushHolds() {
+					return errors.Join(lost, formatRelayPushHoldError(ctx, store, holdState.holds))
+				}
 				return lost
 			}
 		}
@@ -673,15 +676,12 @@ func relayLostAcknowledgements(n int) error {
 
 // Drain the previous namespace before activating a checkpoint after restore.
 func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, hasCursors bool, validateLease func(context.Context) error, turn *relaySyncTurn) error {
-	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+	holdState, err := loadRelayPushHoldState(ctx, store, binding)
 	if err != nil {
 		return err
 	}
-	for _, q := range quarantines {
-		if q.Direction == db.FederationQuarantineDirectionPull {
-			return db.ErrFederationPullQuarantined
-		}
-		return db.ErrFederationPushQuarantined
+	if holdState.hasBlockingQuarantine() {
+		return holdState.blockingError()
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
@@ -703,7 +703,7 @@ func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.Fe
 			return err
 		}
 	}
-	previous := db.WithRelayRequestedEpoch(ctx, epoch)
+	previous := db.WithRelaySkipActiveHolds(db.WithRelayRequestedEpoch(ctx, epoch))
 	for batches := 1; ; batches++ {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
@@ -767,15 +767,12 @@ func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.Fe
 // emitted-prefix ACK checks, at most the turn budget per stream and direction.
 func syncRelayStreams(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, hasCursors bool, onPulledEvents func(int64, []db.Event), validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	c := binding.RelayConfig
-	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+	holdState, err := loadRelayPushHoldState(ctx, store, binding)
 	if err != nil {
 		return err
 	}
-	for _, q := range quarantines {
-		if q.Direction == db.FederationQuarantineDirectionPull {
-			return db.ErrFederationPullQuarantined
-		}
-		return db.ErrFederationPushQuarantined
+	if holdState.hasBlockingQuarantine() {
+		return holdState.blockingError()
 	}
 	if err := syncRelayPushEvents(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
@@ -823,22 +820,31 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if err := syncRelayArtifacts(ctx, store, binding, remoteProjectID, client, hasCursors, validateLease, turn); err != nil {
 		return relayArtifactFailure(err)
 	}
-	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
+	if err := store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
+		return err
+	}
+	if !turn.remaining {
+		holds, err := store.ActiveRelayPushHolds(ctx, c.BindingUID)
+		if err != nil {
+			return err
+		}
+		if len(holds) > 0 {
+			return formatRelayPushHoldError(ctx, store, holds)
+		}
+	}
+	return nil
 }
 
 // syncRelayPushBeforeReset retains local event and artifact intent without
 // applying upstream deliveries against a projection that the signed baseline
 // has not installed yet.
 func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, hasCursors bool, validateLease func(context.Context) error, turn *relaySyncTurn) error {
-	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+	holdState, err := loadRelayPushHoldState(ctx, store, binding)
 	if err != nil {
 		return err
 	}
-	for _, q := range quarantines {
-		if q.Direction == db.FederationQuarantineDirectionPull {
-			return db.ErrFederationPullQuarantined
-		}
-		return db.ErrFederationPushQuarantined
+	if holdState.hasBlockingQuarantine() {
+		return holdState.blockingError()
 	}
 	if err := syncRelayPushEvents(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
@@ -854,103 +860,337 @@ func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, binding db.
 
 func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	c := binding.RelayConfig
-	for _, stream := range []string{db.RelayStreamEvent, db.RelayStreamReceipt} {
-		for batches := 1; ; batches++ {
-			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-				return err
-			}
-			pending, err := store.PendingRelayDeliveries(ctx, c.BindingUID, stream, relaySyncBatchLimit)
+	holdState, err := loadRelayPushHoldState(ctx, store, binding)
+	if err != nil {
+		return err
+	}
+	activeHolds := len(holdState.holds)
+	skipCtx := db.WithRelaySkipActiveHolds(ctx)
+	through := db.FederationPushThrough(ctx)
+
+	// Event stream: supports per-task push holds, close/reopen atomicity across
+	// pages, safe claim cutoffs, and lost-ACK reconciliation.
+	for batches := 1; ; batches++ {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if activeHolds > 0 {
+			sendable, err := store.HasSendableRelayOutboxEvents(ctx, c.BindingUID, c.ResetEpoch)
 			if err != nil {
 				return err
 			}
-			// A claim must not drain writes that arrived after it started. Relay
-			// sequence numbers belong to the outbox, not the local event log.
-			if through := db.FederationPushThrough(ctx); stream == db.RelayStreamEvent && through > 0 && len(pending) > 0 {
-				uids := make([]string, len(pending))
-				for i, envelope := range pending {
-					uids[i] = envelope.SourceUID
-				}
-				events, err := store.EventsByUIDs(ctx, binding.ProjectID, uids)
-				if err != nil {
-					return err
-				}
-				if i := slices.IndexFunc(events, func(event db.Event) bool { return event.ID > through }); i >= 0 {
-					pending = pending[:i]
-				}
-			}
-			if len(pending) == 0 {
+			if !sendable {
 				break
 			}
-			var after int64
-			if stream == db.RelayStreamEvent {
-				var err error
-				after, err = store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, stream)
-				if err != nil {
-					return err
-				}
-			}
-			pending, err = nextRelayPushBatchEnvelopes(stream, after, pending)
+			local, err := store.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
 			if err != nil {
 				return err
 			}
-			batch := db.RelayBatch{Stream: stream, After: after, Envelopes: pending}
-			accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
-			if err != nil {
-				status, ok := errors.AsType[*HubStatusError](err)
-				if ok && status.StatusCode == http.StatusBadRequest && stream == db.RelayStreamEvent {
-					_, body, parsed := api.ParsePrefixedErrorEnvelope(status.Body)
-					if parsed && body.Code == "relay_invalid" {
-						probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
-						if probeErr != nil {
-							return probeErr
-						}
-						if after > 0 && probe.Through < after {
-							if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
-								return leaseErr
-							}
-							n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, probe.Through)
-							if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
-								return lost
-							}
-						}
-						local, cErr := store.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
-						if cErr != nil {
-							return cErr
-						}
-						behind := probe.Through > local.EventEmitted
-						if !behind && probe.Through > 0 && probe.Digest != "" {
-							localDigest, found, dErr := store.RelayOutboxDigestAt(ctx, c.BindingUID, stream, c.ResetEpoch, probe.Through)
-							if dErr != nil {
-								return dErr
-							}
-							if !found || localDigest != probe.Digest {
-								behind = true
-							}
-						}
-						if behind {
-							if _, recErr := recoverRelaySpokeBehindHub(ctx, store, binding, remoteProjectID, client, db.RelayResetInstallOptions{PreserveLocal: true}, validateLease); recErr != nil {
-								return recErr
-							}
-							return errRelayRecoveredNewEpoch
-						}
-					}
+			if local.EventEmitted > local.EventAcknowledged {
+				advanced, recErr := reconcileRelayHubAcceptedCursor(ctx, store, binding, remoteProjectID, client, c.ResetEpoch, validateLease)
+				if recErr != nil {
+					return recErr
 				}
-				return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, batch, err, validateLease)
+				if advanced {
+					continue
+				}
 			}
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
-			// Native ACK validation resolves the exact retained emitted endpoint,
-			// including a previously emitted prefix after a lost response.
-			if err := store.AckRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, stream, accepted.Through, accepted.Digest); err != nil {
+			absorbed, err := store.AbsorbHeldRelayOutboxEvents(ctx, binding.ProjectID, c.BindingUID, c.ResetEpoch)
+			if err != nil {
 				return err
 			}
+			if absorbed > 0 {
+				sendable, err = store.HasSendableRelayOutboxEvents(ctx, c.BindingUID, c.ResetEpoch)
+				if err != nil {
+					return err
+				}
+				if !sendable {
+					break
+				}
+			}
+		}
+		if through > 0 {
+			local, err := store.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
+			if err != nil {
+				return err
+			}
+			if local.EventEmitted > local.EventAcknowledged {
+				advanced, recErr := reconcileRelayHubAcceptedCursor(ctx, store, binding, remoteProjectID, client, c.ResetEpoch, validateLease)
+				if recErr != nil {
+					return recErr
+				}
+				if advanced {
+					continue
+				}
+			}
+		}
+
+		maxAccept := db.RelayMaxAcceptEnvelopes()
+		batchLimit := min(relaySyncBatchLimit, maxAccept)
+		pending, err := store.PendingRelayDeliveries(skipCtx, c.BindingUID, db.RelayStreamEvent, batchLimit)
+		if err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			break
+		}
+		after, err := store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamEvent)
+		if err != nil {
+			return err
+		}
+		ready, deferred, err := prepareRelayEventPushBatch(ctx, skipCtx, store, binding, remoteProjectID, client, pending, after, through, maxAccept, validateLease)
+		if err != nil {
+			return err
+		}
+		if deferred {
 			if turn.spent(batches) {
 				break
 			}
+			continue
+		}
+		if len(ready) == 0 {
+			break
+		}
+
+		batch := db.RelayBatch{Stream: db.RelayStreamEvent, After: after, Envelopes: ready}
+		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
+		if err != nil {
+			isoErr := isolateRefusedRelayPushBatch(ctx, store, binding, remoteProjectID, client, batch, err, activeHolds, validateLease)
+			if errors.Is(isoErr, errRelayPushBatchAdvanced) {
+				if turn.spent(batches) {
+					break
+				}
+				continue
+			}
+			if isoErr != nil {
+				return isoErr
+			}
+			activeHolds++
+			if turn.spent(batches) {
+				break
+			}
+			continue
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if err := store.AckRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamEvent, accepted.Through, accepted.Digest); err != nil {
+			return err
+		}
+		if turn.spent(batches) {
+			break
+		}
+	}
+
+	// Receipt stream: unchanged linear emission and acknowledgement.
+	for batches := 1; ; batches++ {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		pending, err := store.PendingRelayDeliveries(ctx, c.BindingUID, db.RelayStreamReceipt, relaySyncBatchLimit)
+		if err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			break
+		}
+		pending, err = nextRelayPushBatchEnvelopes(db.RelayStreamReceipt, 0, pending)
+		if err != nil {
+			return err
+		}
+		batch := db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: pending}
+		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
+		if err != nil {
+			return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, batch, err, validateLease)
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if err := store.AckRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, db.RelayStreamReceipt, accepted.Through, accepted.Digest); err != nil {
+			return err
+		}
+		if turn.spent(batches) {
+			break
 		}
 	}
 	return nil
+}
+
+// prepareRelayEventPushBatch enforces close/reopen atomicity across page
+// boundaries, wire byte caps, and interactive claim cutoffs. It never defers
+// pre-cutoff events during a claim, and always fetches extended spans through
+// PendingRelayDeliveries so emitted_through stays ahead of acknowledged_through.
+func prepareRelayEventPushBatch(
+	ctx, skipCtx context.Context,
+	store db.Storage,
+	binding db.FederationBinding,
+	remoteProjectID int64,
+	client *Client,
+	pending []db.RelayEnvelope,
+	after, through int64,
+	maxAccept int,
+	validateLease func(context.Context) error,
+) (ready []db.RelayEnvelope, deferred bool, err error) {
+	c := binding.RelayConfig
+	unitEvents, err := relayPushUnitEventsFromEnvelopes(pending)
+	if err != nil {
+		return pending, false, nil
+	}
+	units := partitionRelayPushUnits(unitEvents)
+	fitPrefix, err := nextRelayPushBatchEnvelopes(db.RelayStreamEvent, after, pending)
+	if err != nil {
+		return nil, false, err
+	}
+
+	in := relayBatchPrepInput{
+		BatchLen:          len(pending),
+		MaxBatchEnvelopes: maxAccept,
+		FitPrefixLen:      len(fitPrefix),
+		HasClaimCutoff:    through > 0,
+		ClaimCutIdx:       len(pending),
+		Units:             units,
+		TrailingSpanStart: -1,
+	}
+
+	if through > 0 {
+		uids := make([]string, len(pending))
+		for i, env := range pending {
+			uids[i] = env.SourceUID
+		}
+		events, err := store.EventsByUIDs(ctx, binding.ProjectID, uids)
+		if err != nil {
+			return nil, false, err
+		}
+		if i := slices.IndexFunc(events, func(ev db.Event) bool { return ev.ID > through }); i >= 0 {
+			in.ClaimCutIdx = i
+		}
+	}
+
+	closedScope := unitEvents
+	if through > 0 && in.ClaimCutIdx < len(unitEvents) {
+		closedScope = unitEvents[:in.ClaimCutIdx]
+	}
+	closedIssues, earliestOpen := unmatchedClosedRelayIssues(closedScope)
+	var trailingSpan db.RelayTrailingReopenSpan
+	if len(closedIssues) > 0 {
+		trailingSpan, err = store.ReopenedRelayIssuesAfter(ctx, c.BindingUID, c.ResetEpoch, pending[len(pending)-1].Sequence, closedIssues)
+		if err != nil {
+			return nil, false, err
+		}
+		if trailingSpan.LastSequence > 0 {
+			in.TrailingExtra = trailingSpan.ExtraCount
+			in.TrailingIssues = trailingSpan.IssueUIDs
+			for _, issueUID := range trailingSpan.IssueUIDs {
+				if idx, ok := earliestOpen[issueUID]; ok && (in.TrailingSpanStart < 0 || idx < in.TrailingSpanStart) {
+					in.TrailingSpanStart = idx
+				}
+			}
+			if through > 0 {
+				if in.ClaimCutIdx < len(pending) {
+					in.TrailingCrossesClaim = true
+				} else if trailingSpan.LastSourceUID != "" {
+					lastEvents, evErr := store.EventsByUIDs(ctx, binding.ProjectID, []string{trailingSpan.LastSourceUID})
+					if evErr != nil || len(lastEvents) == 0 || lastEvents[0].ID > through {
+						in.TrailingCrossesClaim = true
+					}
+				}
+			}
+		}
+	}
+
+	decision := planRelayBatchPrep(in)
+	switch decision.Action {
+	case relayBatchStopClaim:
+		return nil, false, fmt.Errorf("claim push stopped safely: a close/reopen sequence crosses the claim cutoff or single-batch limit; run normal federation sync first")
+	case relayBatchTrim:
+		return pending[:decision.Count], false, nil
+	case relayBatchSend:
+		return pending[:decision.Count], false, nil
+	case relayBatchExtend:
+		extended, err := store.PendingRelayDeliveries(skipCtx, c.BindingUID, db.RelayStreamEvent, decision.Count)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(extended) == 0 {
+			return nil, false, nil
+		}
+		if through > 0 {
+			uids := make([]string, len(extended))
+			for i, env := range extended {
+				uids[i] = env.SourceUID
+			}
+			events, err := store.EventsByUIDs(ctx, binding.ProjectID, uids)
+			if err != nil {
+				return nil, false, err
+			}
+			if slices.ContainsFunc(events, func(ev db.Event) bool { return ev.ID > through }) {
+				return nil, false, fmt.Errorf("claim push stopped safely: a close/reopen sequence crosses the claim cutoff; run normal federation sync first")
+			}
+		}
+		fitExt, err := nextRelayPushBatchEnvelopes(db.RelayStreamEvent, after, extended)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(fitExt) < len(extended) {
+			if through > 0 {
+				return nil, false, fmt.Errorf("claim push stopped safely: a close/reopen sequence exceeds the single-batch byte limit; run normal federation sync first")
+			}
+			return nil, true, deferRelaySpanToTail(ctx, store, binding, remoteProjectID, client, trailingSpan.IssueUIDs, validateLease)
+		}
+		return extended, false, nil
+	case relayBatchDefer:
+		subjects := decision.DeferSubjects
+		if len(subjects) == 0 && len(units) > 0 {
+			subjectSet := map[string]bool{}
+			for i := units[0].Start; i < units[0].End; i++ {
+				if unitEvents[i].Type == "issue.closed" || unitEvents[i].Type == "issue.reopened" {
+					if unitEvents[i].IssueUID != "" {
+						subjectSet[unitEvents[i].IssueUID] = true
+					}
+				}
+			}
+			for s := range subjectSet {
+				subjects = append(subjects, s)
+			}
+			slices.Sort(subjects)
+		}
+		return nil, true, deferRelaySpanToTail(ctx, store, binding, remoteProjectID, client, subjects, validateLease)
+	default:
+		return pending, false, nil
+	}
+}
+
+func deferRelaySpanToTail(
+	ctx context.Context,
+	store db.Storage,
+	binding db.FederationBinding,
+	remoteProjectID int64,
+	client *Client,
+	seedSubjects []string,
+	validateLease func(context.Context) error,
+) error {
+	c := binding.RelayConfig
+	local, err := store.RelayBindingCursorState(ctx, c.BindingUID, c.ResetEpoch)
+	if err != nil {
+		return err
+	}
+	if local.EventEmitted > local.EventAcknowledged {
+		advanced, recErr := reconcileRelayHubAcceptedCursor(ctx, store, binding, remoteProjectID, client, c.ResetEpoch, validateLease)
+		if recErr != nil {
+			return recErr
+		}
+		if advanced {
+			return nil
+		}
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	_, err = store.DeferRelayOutboxGroup(ctx, c.BindingUID, c.ResetEpoch, seedSubjects)
+	return err
 }
 
 // syncRelayPullReceiptsBeforeReset records root proof for local events already

@@ -92,7 +92,7 @@ func deleteRelayBindingStateTx(ctx context.Context, tx *sql.Tx, bindingUID strin
 			return fmt.Errorf("delete relay binding state: %w", err)
 		}
 	}
-	return nil
+	return feddb.DeleteRelayPushHoldsByBindingTx(ctx, tx, bindingUID)
 }
 
 func (b relayResetBackend) DeleteRelayBindingState(ctx context.Context, bindingUID string) error {
@@ -109,14 +109,54 @@ func (b relayResetBackend) RelayBinding(ctx context.Context, projectID int64) (d
 	return scanFederationBinding(b.tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, projectID))
 }
 
-func (b relayResetBackend) RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string) (bool, error) {
-	var owed bool
-	err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_outbox o
+func (b relayResetBackend) RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string, ignoreHeld bool) (bool, error) {
+	if !ignoreHeld {
+		var owed bool
+		err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_outbox o
 WHERE o.project_uid=? AND o.binding_uid=? AND o.acknowledged=0)`, projectUID, bindingUID).Scan(&owed)
-	return owed, err
+		if err != nil || owed {
+			return owed, err
+		}
+		holds, err := feddb.ActiveRelayPushHoldsTx(ctx, b.tx, bindingUID)
+		return len(holds) > 0, err
+	}
+	heldUIDs, err := feddb.HeldRelaySourceUIDsTx(ctx, b.tx, bindingUID)
+	if err != nil {
+		return false, err
+	}
+	if len(heldUIDs) == 0 {
+		var owed bool
+		err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_outbox o
+WHERE o.project_uid=? AND o.binding_uid=? AND o.acknowledged=0)`, projectUID, bindingUID).Scan(&owed)
+		return owed, err
+	}
+	rows, err := b.tx.QueryContext(ctx, `SELECT o.stream, o.source_uid FROM federation_relay_outbox o
+WHERE o.project_uid=? AND o.binding_uid=? AND o.acknowledged=0`, projectUID, bindingUID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var stream, sourceUID string
+		if err := rows.Scan(&stream, &sourceUID); err != nil {
+			return false, err
+		}
+		if stream != db.RelayStreamEvent || !heldUIDs[sourceUID] {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
-func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]feddb.RelayEventRef, error) {
+func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string, ignoreHeld bool) ([]feddb.RelayEventRef, error) {
+	var heldUIDs map[string]bool
+	if ignoreHeld {
+		var err error
+		heldUIDs, err = feddb.HeldRelaySourceUIDsTx(ctx, b.tx, bindingUID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rows, err := b.tx.QueryContext(ctx, `SELECT o.source_uid,o.source_hash FROM federation_relay_outbox o
 WHERE o.project_uid=? AND o.binding_uid=? AND o.reset_epoch=? AND o.stream='events'
   AND json_extract(o.envelope,'$.path[0]')=?
@@ -131,6 +171,9 @@ ORDER BY o.id`, projectUID, bindingUID, epoch, originUID)
 		var ref feddb.RelayEventRef
 		if err := rows.Scan(&ref.EventUID, &ref.ContentHash); err != nil {
 			return nil, err
+		}
+		if heldUIDs[ref.EventUID] {
+			continue
 		}
 		refs = append(refs, ref)
 	}

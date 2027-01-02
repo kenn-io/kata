@@ -27,7 +27,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 	if len(batch.Artifacts) != 0 {
 		return db.RelayAcceptance{}, db.ErrFederationIngestValidation
 	}
-	if batch.After < 0 || len(batch.Envelopes) > 1024 || (batch.Stream != db.RelayStreamEvent && batch.Stream != db.RelayStreamReceipt) {
+	if batch.After < 0 || len(batch.Envelopes) > db.RelayMaxAcceptEnvelopes() || (batch.Stream != db.RelayStreamEvent && batch.Stream != db.RelayStreamReceipt) {
 		return db.RelayAcceptance{}, fmt.Errorf("%w: invalid relay batch", db.ErrFederationIngestValidation)
 	}
 	total := 0

@@ -36,9 +36,7 @@ func (d *Store) relayReset(tx *sql.Tx) feddb.RelayResetProtocol {
 }
 
 func (b relayResetBackend) RelayQuarantineOpen(ctx context.Context, projectID int64) (bool, error) {
-	var open bool
-	err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_quarantine WHERE project_id=? AND skipped_at IS NULL)`, projectID).Scan(&open)
-	return open, err
+	return feddb.HasNonHoldRelayQuarantineTx(ctx, b.tx, projectID)
 }
 
 func (b relayResetBackend) ExternalRootBindingExists(ctx context.Context, projectID int64) (bool, error) {

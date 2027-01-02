@@ -2,8 +2,12 @@ package sqlitestore
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // A hop ACK is delivery, not root acceptance. Retained source intent survives
@@ -25,6 +29,23 @@ WHERE json_extract(o.envelope,'$.path[0]')=? AND p.id=? AND r.event_uid IS NULL 
 	err = d.QueryRowContext(ctx, query, args...).Scan(&configured, &count, &highWater)
 	if err != nil {
 		return 0, 0, false, err
+	}
+	if configured > 0 {
+		var projectUID, rawCfg string
+		if err := d.QueryRowContext(ctx, `SELECT p.uid, b.relay_config FROM projects p JOIN federation_bindings b ON b.project_id=p.id WHERE p.id=? AND b.role='spoke' AND b.relay_config IS NOT NULL`, projectID).Scan(&projectUID, &rawCfg); err == nil {
+			var cfg db.RelayBindingConfig
+			if json.Unmarshal([]byte(rawCfg), &cfg) == nil && cfg.BindingUID != "" {
+				tx, txErr := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+				if txErr == nil {
+					extra, extraErr := feddb.CountUnaccountedRelayPushHoldEnvelopesTx(ctx, tx, projectUID, cfg.BindingUID, cfg.ResetEpoch, originInstanceUID)
+					_ = tx.Rollback()
+					if extraErr != nil && !errors.Is(extraErr, sql.ErrNoRows) {
+						return 0, 0, false, extraErr
+					}
+					count += extra
+				}
+			}
+		}
 	}
 	return count, highWater, configured > 0, nil
 }

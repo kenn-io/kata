@@ -116,12 +116,17 @@ var alreadyImplemented = map[string]bool{
 	"SetCronAccessPolicy":      true, // cron_access.go
 	"CronActorAccess":          true, // cron_access.go
 
+	"AbsorbHeldRelayOutboxEvents":            true, // federation_relay_push_holds.go
 	"AcceptRelayDeliveries":                  true, // native relay storage
 	"AckRelayDeliveries":                     true, // native relay storage
+	"ActiveRelayPushHolds":                   true, // federation_relay_push_holds.go
 	"CheckRelayProjectLinks":                 true, // native relay storage
 	"CreateRelayEnrollment":                  true, // native relay storage
 	"CreateRelayReset":                       true, // native relay storage
+	"DeferRelayOutboxGroup":                  true, // federation_relay_push_holds.go
 	"ExportRelayState":                       true, // native relay storage
+	"HasSendableRelayOutboxEvents":           true, // federation_relay_push_holds.go
+	"HoldRelayPushQuarantine":                true, // federation_relay_push_holds.go
 	"InstallRelayReset":                      true, // native relay storage
 	"PendingRelayDeliveries":                 true, // native relay storage
 	"RecordRelayCheckpointOmissions":         true, // native relay storage
@@ -133,6 +138,7 @@ var alreadyImplemented = map[string]bool{
 	"RelayPendingReplacementRootEpoch":       true, // native relay storage
 	"RelayRootRollbackActive":                true, // native relay storage
 	"RelayRootRollbackState":                 true, // native relay storage
+	"ReopenedRelayIssuesAfter":               true, // federation_relay_push_holds.go
 	"RewindRelayArtifactDeliveries":          true, // native relay storage
 	"RewindRelayDeliveries":                  true, // native relay storage
 	"SetRelayBindingConfig":                  true, // native relay storage

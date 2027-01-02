@@ -67,6 +67,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
 		db.RelayResetSupersededMetadataKey(project.UID, "00000000000000000000000016"),
 		feddb.RelayResetBootstrapMetadataKey(project.UID, "00000000000000000000000016"),
+		db.RelayPushHoldKey("00000000000000000000000016", 1),
 	} {
 		_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, key, "source-federation-state")
 		require.NoError(t, err)
@@ -95,7 +96,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		require.True(t, inputKinds[kind], "source export should contain %s", kind)
 	}
 	require.True(t, rootTransitionFound, "source export should contain a root-key transition")
-	for _, prefix := range []string{db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.DisplacedRelayReceiptPrefix, db.FederationLeaveFencePrefix, db.PrivateIssuePrefix, db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix} {
+	for _, prefix := range []string{db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.DisplacedRelayReceiptPrefix, db.FederationLeaveFencePrefix, db.PrivateIssuePrefix, db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix, db.RelayPushHoldMetadataPrefix} {
 		found := false
 		for key := range inputMetaKeys {
 			found = found || strings.HasPrefix(key, prefix)
@@ -122,7 +123,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 			for _, prefix := range []string{
 				db.RootKeyTransitionMetadataPrefix, db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.FederationLeaveFencePrefix, db.PrivateIssuePrefix,
 				db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.DisplacedRelayReceiptPrefix,
-				db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix,
+				db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix, db.RelayPushHoldMetadataPrefix,
 			} {
 				assert.False(t, strings.HasPrefix(metadata.Key, prefix), "standalone copy retained source metadata %q", metadata.Key)
 			}

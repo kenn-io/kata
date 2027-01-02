@@ -27,12 +27,14 @@ type RelayResetBackend interface {
 	// PostgreSQL locks the row for the rest of the transaction.
 	RelayBinding(ctx context.Context, projectID int64) (db.FederationBinding, error)
 	// RelayUpstreamDeliveriesOwed reports an unacknowledged outbox row for the
-	// project's upstream hop.
-	RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string) (bool, error)
+	// project's upstream hop. When ignoreHeld is true, rows protected by an
+	// active per-task push hold are excluded.
+	RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string, ignoreHeld bool) (bool, error)
 	// RelayLocalEventsAwaitingReceipt lists this instance's own events in the
 	// upstream hop's current epoch that have no root receipt yet, in outbox
-	// order.
-	RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]RelayEventRef, error)
+	// order. When ignoreHeld is true, rows protected by an active push hold
+	// are excluded.
+	RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string, ignoreHeld bool) ([]RelayEventRef, error)
 	// PendingClaimRequestsOpen reports an unresolved, unrejected claim request.
 	PendingClaimRequestsOpen(ctx context.Context, projectID int64) (bool, error)
 	// RelayDownstreamDeliveriesOwed reports an unacknowledged outbox row owed
@@ -193,7 +195,7 @@ type RelayResetBackend interface {
 	RelayOutboxMaxID(ctx context.Context, projectUID, stream string) (int64, error)
 
 	// Backup catch-up preservation of unaccepted local or forwarded work.
-	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string, allowForwarded bool) ([]RelayPreservedEvent, []RelayPreservedArtifact, bool, error)
+	RelayPendingLocalEvents(ctx context.Context, projectID int64, projectUID, bindingUID string, epoch int64, originUID string, allowForwarded, ignoreHeld bool) ([]RelayPreservedEvent, []RelayPreservedArtifact, bool, error)
 	RequeueLocalRelayEvent(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedEvent, upstreamGrant db.FederationEnrollment) error
 	RequeueLocalRelayArtifact(ctx context.Context, projectID int64, projectUID string, preserved RelayPreservedArtifact, grants ...db.FederationEnrollment) error
 	RetireLocalRelayOutbox(ctx context.Context, bindingUID string, throughEpoch int64) error

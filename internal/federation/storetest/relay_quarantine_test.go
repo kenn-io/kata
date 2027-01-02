@@ -24,11 +24,14 @@ import (
 
 type countedRelayQuarantineStore struct {
 	db.Storage
+	db.RelayArtifactStorage
 	pendingCalls, acceptCalls int
 }
 
 func (s *countedRelayQuarantineStore) PendingRelayDeliveries(ctx context.Context, binding, stream string, limit int) ([]db.RelayEnvelope, error) {
-	s.pendingCalls++
+	if stream == db.RelayStreamEvent {
+		s.pendingCalls++
+	}
 	return s.Storage.PendingRelayDeliveries(ctx, binding, stream, limit)
 }
 func (s *countedRelayQuarantineStore) AcceptRelayDeliveries(ctx context.Context, binding string, batch db.RelayBatch) (db.RelayAcceptance, error) {
@@ -68,7 +71,10 @@ func TestRelayUnknownEventQuarantine(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, pending, 1)
 				require.Equal(t, source.EventUID, pending[0].SourceUID)
-				counted := &countedRelayQuarantineStore{Storage: personal.Store}
+				counted := &countedRelayQuarantineStore{
+					Storage:              personal.Store,
+					RelayArtifactStorage: personal.Store.(db.RelayArtifactStorage),
+				}
 				require.Error(t, federation.SyncFederationOnce(t.Context(), counted, binding, personal.Credential))
 				quarantines, err := personal.Store.ActiveFederationQuarantinesByProject(t.Context(), personal.Project.ID)
 				require.NoError(t, err)

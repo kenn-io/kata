@@ -72,5 +72,8 @@ func retireProjectFederationUIDStateTx(ctx context.Context, tx *sql.Tx, projectU
 	if err := deleteProjectRelayMetadata(ctx, tx, projectUID); err != nil {
 		return fmt.Errorf("retire project relay metadata: %w", err)
 	}
+	if err := feddb.DeleteRelayPushHoldsByProjectTx(ctx, tx, projectUID); err != nil {
+		return fmt.Errorf("retire project relay push holds: %w", err)
+	}
 	return nil
 }

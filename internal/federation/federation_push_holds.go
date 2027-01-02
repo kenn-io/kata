@@ -2,12 +2,9 @@ package federation
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/api"
@@ -24,69 +21,17 @@ const (
 	maxActiveFederationPushQuarantines = 20
 )
 
-// Subjects that are not issues. Everything about cron depends on the project's
-// shared definitions and controls, so it travels as one group.
 const (
-	federationCronSubject    = "cron"
-	federationProjectSubject = "project"
+	federationCronSubject    = db.FederationCronSubject
+	federationProjectSubject = db.FederationProjectSubject
 )
 
-// federationLinkListKeys are the issue lists that a links_changed event carries.
-var federationLinkListKeys = []string{
-	"blocks_added_uids", "blocks_removed_uids",
-	"blocked_by_added_uids", "blocked_by_removed_uids",
-	"related_added_uids", "related_removed_uids",
-}
+var federationLinkListKeys = db.FederationLinkListKeys
 
 // federationPushSubjects names what an event is about, and the other subjects it
-// joins to that one. Events that share a
-// subject are sent, held and released together, because the hub can read one
-// without the other as a different change: a close without its reopen starts
-// the next occurrence of a repeating task.
-//
-// Links inside a creation, a snapshot or a move do not join their peers. The
-// hub accepts those while the peer is missing.
+// joins to that one.
 func federationPushSubjects(ev db.Event) (subject string, joined []string) {
-	if strings.HasPrefix(ev.Type, "cron.") {
-		return federationCronSubject, nil
-	}
-	payload := db.PayloadMap([]byte(ev.Payload))
-	if ev.IssueUID == nil || *ev.IssueUID == "" {
-		var diff map[string]jsontext.Value
-		if json.Unmarshal(payload["diff"], &diff) == nil {
-			for key := range diff {
-				if db.CronControlKey(key) {
-					return federationCronSubject, nil
-				}
-			}
-		}
-		return federationProjectSubject, nil
-	}
-	subject = *ev.IssueUID
-	// Kata creates recurring tasks for a cron job, and their number grows with
-	// every interval, so a hub that refuses them refuses them as one group.
-	if recurring, err := db.PayloadHasNativeRecurringState(ev.Type, string(ev.Payload)); err == nil && recurring {
-		joined = append(joined, federationCronSubject)
-	}
-	switch ev.Type {
-	case "issue.created", "issue.snapshot", "issue.moved":
-		return subject, joined
-	}
-	if ev.RelatedIssueUID != nil && *ev.RelatedIssueUID != "" {
-		joined = append(joined, *ev.RelatedIssueUID)
-	}
-	for _, key := range []string{"from_uid", "from_issue_uid", "to_uid", "to_issue_uid", "parent_set_uid", "parent_removed_uid"} {
-		if uid, ok := db.StringValue(payload[key]); ok && uid != "" {
-			joined = append(joined, uid)
-		}
-	}
-	for _, key := range federationLinkListKeys {
-		var uids []string
-		if json.Unmarshal(payload[key], &uids) == nil {
-			joined = append(joined, uids...)
-		}
-	}
-	return subject, joined
+	return db.FederationPushSubjects(ev)
 }
 
 // pushGroup is a set of events that share subjects, directly or through each

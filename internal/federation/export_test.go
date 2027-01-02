@@ -1,6 +1,17 @@
 package federation
 
-import "time"
+import (
+	"time"
+
+	"go.kenn.io/kata/internal/db"
+)
+
+// SetRelayMaxAcceptEnvelopesForTest overrides the maximum relay accept batch
+// size for the duration of a test and returns a restore function.
+func SetRelayMaxAcceptEnvelopesForTest(limit int) func() {
+	previous := db.SetRelayMaxAcceptEnvelopes(limit)
+	return func() { db.SetRelayMaxAcceptEnvelopes(previous) }
+}
 
 // SetRelaySyncTurnBudgetForTest lowers the batches one relay sync turn moves
 // per stream and the deliveries per batch, so a small project exceeds a turn.

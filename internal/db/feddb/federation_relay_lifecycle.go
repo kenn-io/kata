@@ -18,7 +18,7 @@ func (p RelayResetProtocol) ValidateLifecycle(ctx context.Context, projectID int
 	if err != nil || config == nil {
 		return err
 	}
-	if err := p.ValidateUpstreamWork(ctx, projectID, projectUID, config, nil); err != nil {
+	if err := p.ValidateUpstreamWork(ctx, projectID, projectUID, config, nil, false); err != nil {
 		return err
 	}
 	owed, err := p.Backend.RelayDownstreamDeliveriesOwed(ctx, projectUID)
@@ -65,15 +65,15 @@ func (p RelayResetProtocol) spokeConfig(ctx context.Context, projectID int64) (s
 // unacknowledged upstream deliveries, hop-acknowledged local events still
 // awaiting their root receipt, and unresolved claim requests. A checkpoint
 // being installed may attest events in rootAccepted instead.
-func (p RelayResetProtocol) ValidateUpstreamWork(ctx context.Context, projectID int64, projectUID string, config *db.RelayBindingConfig, rootAccepted map[string]string) error {
-	owed, err := p.Backend.RelayUpstreamDeliveriesOwed(ctx, projectUID, config.BindingUID)
+func (p RelayResetProtocol) ValidateUpstreamWork(ctx context.Context, projectID int64, projectUID string, config *db.RelayBindingConfig, rootAccepted map[string]string, ignoreHeld bool) error {
+	owed, err := p.Backend.RelayUpstreamDeliveriesOwed(ctx, projectUID, config.BindingUID, ignoreHeld)
 	if err != nil {
 		return err
 	}
 	if owed {
 		return db.ErrFederationResetBlockedByPendingPush
 	}
-	awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, projectUID, config.BindingUID, config.ResetEpoch, p.InstanceUID)
+	awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, projectUID, config.BindingUID, config.ResetEpoch, p.InstanceUID, ignoreHeld)
 	if err != nil {
 		return err
 	}

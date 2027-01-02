@@ -12,24 +12,68 @@ import (
 )
 
 func hasRelayResetRollbackBlockerTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID, bindingUID, authorityUID string, epoch int64) (bool, error) {
-	var blocked bool
-	// Probe idx_relay_outbox_pending for earlier-epoch upstream work and check
-	// open claim requests first.
-	err := tx.QueryRowContext(ctx,
+	var claimOpen bool
+	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS(
-			SELECT 1 FROM federation_relay_outbox
-			WHERE binding_uid=$1
-			  AND stream IN ('events','receipts','artifacts')
-			  AND reset_epoch<>$2
-			  AND acknowledged=0
-		) OR EXISTS(
 			SELECT 1 FROM pending_claim_requests
-			WHERE project_id=$3 AND rejected_at IS NULL AND resolved_at IS NULL
+			WHERE project_id=$1 AND rejected_at IS NULL AND resolved_at IS NULL
 		)`,
-		bindingUID, epoch, projectID,
-	).Scan(&blocked)
-	if err != nil || blocked {
-		return blocked, err
+		projectID,
+	).Scan(&claimOpen); err != nil || claimOpen {
+		return claimOpen, err
+	}
+	heldUIDs, err := HeldRelaySourceUIDsTx(ctx, tx, bindingUID)
+	if err != nil {
+		return false, err
+	}
+	if len(heldUIDs) == 0 {
+		var earlierPending bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM federation_relay_outbox
+				WHERE binding_uid=$1
+				  AND stream IN ('events','receipts','artifacts')
+				  AND reset_epoch<>$2
+				  AND acknowledged=0
+			)`,
+			bindingUID, epoch,
+		).Scan(&earlierPending); err != nil || earlierPending {
+			return earlierPending, err
+		}
+	} else {
+		rows, err := tx.QueryContext(ctx,
+			`SELECT stream, source_uid FROM federation_relay_outbox
+			 WHERE binding_uid=$1
+			   AND stream IN ('events','receipts','artifacts')
+			   AND reset_epoch<>$2
+			   AND acknowledged=0`,
+			bindingUID, epoch,
+		)
+		if err != nil {
+			return false, err
+		}
+		earlierPending := false
+		for rows.Next() {
+			var stream, sourceUID string
+			if err := rows.Scan(&stream, &sourceUID); err != nil {
+				_ = rows.Close()
+				return false, err
+			}
+			if stream != db.RelayStreamEvent || !heldUIDs[sourceUID] {
+				earlierPending = true
+				break
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		if earlierPending {
+			return true, nil
+		}
 	}
 	// For downstream enrollments, match RelayDeliverySupersedable: receipts,
 	// artifacts, root-receipted events, root-authored events (which came from

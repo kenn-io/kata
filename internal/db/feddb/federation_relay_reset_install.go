@@ -233,7 +233,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		if err != nil {
 			return err
 		}
-		if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, acceptedOrReceipted); err != nil {
+		if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, acceptedOrReceipted, true); err != nil {
 			return err
 		}
 	}
@@ -281,7 +281,7 @@ func (p RelayResetProtocol) preparePreservedLocalInstall(
 		return false, nil
 	}
 	allowForwarded := canPreserveLocal && nextEpoch > relayCfg.ResetEpoch
-	pendingLocal, pendingArtifacts, hasOther, err := p.Backend.RelayPendingLocalEvents(ctx, install.projectID, install.projectUID, relayCfg.BindingUID, relayCfg.ResetEpoch, p.InstanceUID, allowForwarded)
+	pendingLocal, pendingArtifacts, hasOther, err := p.Backend.RelayPendingLocalEvents(ctx, install.projectID, install.projectUID, relayCfg.BindingUID, relayCfg.ResetEpoch, p.InstanceUID, allowForwarded, true)
 	if err != nil {
 		return false, err
 	}
@@ -316,7 +316,7 @@ func (p RelayResetProtocol) preparePreservedLocalInstall(
 	acceptedOrPreserved := make(map[string]string, len(acceptedOrReceipted)+len(preservedByUID))
 	maps.Copy(acceptedOrPreserved, acceptedOrReceipted)
 	maps.Copy(acceptedOrPreserved, preservedByUID)
-	awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, relayCfg.BindingUID, relayCfg.ResetEpoch, p.InstanceUID)
+	awaiting, err := p.Backend.RelayLocalEventsAwaitingReceipt(ctx, install.projectUID, relayCfg.BindingUID, relayCfg.ResetEpoch, p.InstanceUID, true)
 	if err != nil {
 		return false, err
 	}

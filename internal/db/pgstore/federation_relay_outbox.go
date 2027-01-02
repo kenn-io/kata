@@ -119,7 +119,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 	if stream == db.RelayStreamArtifact {
 		limit = min(limit, 32)
 	}
-	var output []db.RelayEnvelope
+	output := []db.RelayEnvelope{}
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		output = []db.RelayEnvelope{}
 		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
@@ -149,7 +149,15 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		if err := tx.QueryRowContext(ctx, `SELECT emitted_through FROM federation_relay_cursors WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 FOR UPDATE`, bindingUID, stream, grant.RelayResetEpoch).Scan(&emittedThrough); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,envelope FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND acknowledged=0 AND id>$4 ORDER BY id LIMIT $5`, bindingUID, stream, grant.RelayResetEpoch, superseded.BoundaryFor(stream, grant.RelayResetEpoch, grant.RelayResetEpoch), limit)
+		var heldUIDs map[string]bool
+		if stream == db.RelayStreamEvent && db.RelaySkipActiveHolds(ctx) {
+			heldUIDs, err = feddb.HeldRelaySourceUIDsTx(ctx, tx, bindingUID)
+			if err != nil {
+				return err
+			}
+		}
+		queryLimit := limit + len(heldUIDs)
+		rows, err := tx.QueryContext(ctx, `SELECT id,source_uid,envelope FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND acknowledged=0 AND id>$4 ORDER BY id LIMIT $5`, bindingUID, stream, grant.RelayResetEpoch, superseded.BoundaryFor(stream, grant.RelayResetEpoch, grant.RelayResetEpoch), queryLimit)
 		if err != nil {
 			return err
 		}
@@ -162,8 +170,14 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		var declaredBytes int64
 		for rows.Next() {
 			var id int64
-			var raw string
-			if err = rows.Scan(&id, &raw); err != nil {
+			var sourceUID, raw string
+			if err = rows.Scan(&id, &sourceUID, &raw); err != nil {
+				break
+			}
+			if heldUIDs[sourceUID] {
+				continue
+			}
+			if len(output) >= limit {
 				break
 			}
 			var e db.RelayEnvelope
@@ -272,15 +286,64 @@ func (d *Store) AckRelayDeliveries(ctx context.Context, bindingUID string, epoch
 		// Rows at or below the acknowledged cursor were settled earlier, and rows
 		// at or below the superseded boundary were never offered in this epoch.
 		settled := max(acknowledgedThrough, boundary)
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4 AND id<=$5 AND acknowledged=0 AND emitted=0`, bindingUID, stream, epoch, settled, through).Scan(&count); err != nil {
-			return err
+		var heldUIDs map[string]bool
+		if stream == db.RelayStreamEvent {
+			heldUIDs, err = feddb.HeldRelaySourceUIDsTx(ctx, tx, bindingUID)
+			if err != nil {
+				return err
+			}
 		}
-		if count != 0 {
-			return fmt.Errorf("%w: relay ack skips an un-emitted delivery", db.ErrFederationIngestValidation)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=1 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4 AND id<=$5 AND acknowledged=0 AND (id>$6 OR emitted=1)`, bindingUID, stream, epoch, acknowledgedThrough, through, boundary); err != nil {
-			return err
+		if len(heldUIDs) == 0 {
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4 AND id<=$5 AND acknowledged=0 AND emitted=0`, bindingUID, stream, epoch, settled, through).Scan(&count); err != nil {
+				return err
+			}
+			if count != 0 {
+				return fmt.Errorf("%w: relay ack skips an un-emitted delivery", db.ErrFederationIngestValidation)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=1 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4 AND id<=$5 AND acknowledged=0 AND (id>$6 OR emitted=1)`, bindingUID, stream, epoch, acknowledgedThrough, through, boundary); err != nil {
+				return err
+			}
+		} else {
+			if heldUIDs[e.SourceUID] {
+				return fmt.Errorf("%w: relay ack targets a held delivery", db.ErrFederationIngestValidation)
+			}
+			rows, err := tx.QueryContext(ctx, `SELECT id,source_uid,emitted FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4 AND id<=$5 AND acknowledged=0`, bindingUID, stream, epoch, acknowledgedThrough, through)
+			if err != nil {
+				return err
+			}
+			var ackIDs []int64
+			for rows.Next() {
+				var rowID int64
+				var sourceUID string
+				var rowEmitted int
+				if err := rows.Scan(&rowID, &sourceUID, &rowEmitted); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				if heldUIDs[sourceUID] {
+					continue
+				}
+				if rowID > settled && rowEmitted == 0 {
+					_ = rows.Close()
+					return fmt.Errorf("%w: relay ack skips an un-emitted delivery", db.ErrFederationIngestValidation)
+				}
+				if rowID > boundary || rowEmitted == 1 {
+					ackIDs = append(ackIDs, rowID)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			for _, rowID := range ackIDs {
+				if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=1 WHERE id=$1`, rowID); err != nil {
+					return err
+				}
+			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET acknowledged_through=$1 WHERE binding_uid=$2 AND stream=$3 AND reset_epoch=$4`, through, bindingUID, stream, epoch)
 		return err

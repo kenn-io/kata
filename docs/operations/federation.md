@@ -82,7 +82,7 @@ Roles apply to a single project, not an entire daemon.
 | Epoch | A numbered generation of one relay connection's delivery streams that changes during a reset. |
 | Replay horizon | The event boundary before which a direct spoke needs baseline snapshots instead of ordinary replay. |
 | Lease | An optional reservation for coordinating edits to an existing issue. The API capability and stored events use the name `claim`. |
-| Quarantine | A recorded batch rejection that requires operator recovery. A relay quarantine stops automatic sync for that project. |
+| Quarantine | A recorded batch rejection that requires operator recovery. A relay pull quarantine stops automatic sync for that project; a relay push hold keeps only the refused task group waiting while unrelated tasks continue syncing. |
 
 ## Moving issues between projects
 
@@ -1341,7 +1341,9 @@ Installing a reset is blocked by any of the following:
 - Open lease requests that are neither resolved nor rejected.
 - Event deliveries this relay still owes a downstream enrollment that the root
   has not accepted.
-- Active quarantine or a retained external-root binding.
+- Active pull or project-wide quarantine, or a retained external-root binding.
+  (Per-task relay push holds survive unrelated root resets so held tasks can be
+  retried afterward, while still blocking detach or archive.)
 
 A matching event UID and content hash attested by the incoming checkpoint can
 satisfy the local or downstream event check. Downstream receipt deliveries stay
@@ -3248,12 +3250,16 @@ that a separate pull failure is repaired.
 
 Negotiated project relays quarantine rejected canonical data in either
 direction. The retained range names hop sequence numbers, and the event UID
-list identifies the unchanged source events. Quarantine pauses delivery in both
-directions until resolved. Upgrade the incompatible recipient or
-resolve the validation failure, then retry explicitly. Retry keeps every source
-UID and hash, reset epoch, and emitted-prefix acknowledgement intact. If the
-recipient still rejects the batch, Kata quarantines it again. Local project
-catalog, transport, and root claim audit records stay in their own journals.
+list identifies the unchanged source events. Pull quarantines pause delivery in
+both directions until resolved. For outbound push rejections, a relay isolates
+the refused task (along with any linked tasks or overlapping close/reopen span)
+into a per-task push hold and skips it on subsequent pushes so unrelated tasks
+keep syncing in both directions. Upgrade the incompatible recipient or resolve
+the validation failure, then retry explicitly. Retry keeps every source UID and
+hash intact and re-queues held tasks at the end of the active epoch if later
+healthy tasks or an unrelated reset already advanced past them. If the recipient
+still rejects the batch, Kata quarantines it again. Local project catalog,
+transport, and root claim audit records stay in their own journals.
 
 Relay quarantine cannot use legacy skip. The request returns
 `federation_quarantine_skip_unsupported` without changing delivery state.
